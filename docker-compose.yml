@@ -1,0 +1,24 @@
+services:
+  pmp-mvp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: pmp-mvp
+    ports:
+      - "${PMP_PORT:-8080}:8080"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - TZ=Asia/Shanghai
+      - PMP_HOST=0.0.0.0
+      - PMP_PORT=8080
+      - PMP_DB_PATH=/app/data/pmp_mvp.db
+      # 可选：接入 OpenAI 兼容协议大模型（未配置时自动使用确定性规则简报降级）
+      - AI_BASE_URL=${AI_BASE_URL:-}
+      - AI_API_KEY=${AI_API_KEY:-}
+      - AI_MODEL=${AI_MODEL:-gpt-4o-mini}
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

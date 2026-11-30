@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+*.db
+data/
+.git/
+.DS_Store
+tests/
+Dockerfile
+docker-compose.yml
+.env

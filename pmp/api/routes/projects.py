@@ -1,0 +1,118 @@
+"""项目、基线、收支台账、变更整改与决算路由。"""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Request, status
+
+from pmp.api.schemas import (
+    BaselineInput,
+    ChangeRiskCreateRequest,
+    ChangeRiskHandleRequest,
+    LedgerCreateRequest,
+    ProgressUpdateRequest,
+    ProjectCreateRequest,
+    SettlementUpdateRequest,
+    TimesheetSettleRequest,
+    TransitionRequest,
+    to_dict,
+)
+
+
+router = APIRouter(prefix="/api", tags=["项目与闭环管理"])
+
+
+@router.get("/projects")
+def list_projects(
+    request: Request,
+    business_type: str = "",
+    scale_level: str = "",
+    status_filter: str = "",
+    alert_level: str = "",
+    branch: str = "",
+    keyword: str = "",
+):
+    # 兼容前端查询参数名 status
+    st = request.query_params.get("status", status_filter)
+    items = request.app.state.container.queries.list_projects(
+        business_type=business_type,
+        scale_level=scale_level,
+        status=st,
+        alert_level=alert_level,
+        branch=branch,
+        keyword=keyword,
+    )
+    return {"items": items}
+
+
+@router.post("/projects", status_code=status.HTTP_201_CREATED)
+def create_project(request: Request, body: ProjectCreateRequest):
+    return request.app.state.container.commands.create_project(to_dict(body))
+
+
+@router.get("/projects/{project_id}")
+def get_project_detail(request: Request, project_id: int):
+    return request.app.state.container.queries.get_project_detail(project_id)
+
+
+@router.get("/projects/{project_id}/anomaly")
+def get_project_anomaly(request: Request, project_id: int):
+    return request.app.state.container.queries.get_project_anomaly_panel(project_id)
+
+
+@router.post("/projects/{project_id}/transition")
+def transition_project(request: Request, project_id: int, body: TransitionRequest):
+    return request.app.state.container.commands.transition_status(
+        project_id=project_id,
+        target_status=body.target_status,
+        operator=body.operator,
+        reason=body.reason,
+        project_code=body.project_code,
+    )
+
+
+@router.post("/projects/{project_id}/baselines", status_code=status.HTTP_201_CREATED)
+def create_baseline(request: Request, project_id: int, body: BaselineInput):
+    return request.app.state.container.commands.create_or_adjust_baseline(project_id, to_dict(body))
+
+
+@router.post("/projects/{project_id}/progress")
+def update_progress(request: Request, project_id: int, body: ProgressUpdateRequest):
+    return request.app.state.container.commands.update_progress(
+        project_id=project_id,
+        actual_elapsed_days=body.actual_elapsed_days,
+        milestones=body.milestones,
+        operator=body.operator,
+        reason=body.reason,
+        etc_cost=body.etc_cost,
+    )
+
+
+@router.post("/projects/{project_id}/ledgers", status_code=status.HTTP_201_CREATED)
+def add_ledger(request: Request, project_id: int, body: LedgerCreateRequest):
+    return request.app.state.container.commands.add_ledger_entry(project_id, to_dict(body))
+
+
+@router.post("/projects/{project_id}/timesheets/settle")
+def settle_timesheets(request: Request, project_id: int, body: TimesheetSettleRequest):
+    return request.app.state.container.commands.settle_timesheets(
+        project_id=project_id,
+        operator=body.operator,
+        month_label=body.month_label,
+    )
+
+
+@router.post("/projects/{project_id}/changes", status_code=status.HTTP_201_CREATED)
+def add_change_or_risk(request: Request, project_id: int, body: ChangeRiskCreateRequest):
+    return request.app.state.container.commands.add_change_or_risk(project_id, to_dict(body))
+
+
+@router.post("/changes/{record_id}/handle")
+def handle_change_or_risk(request: Request, record_id: int, body: ChangeRiskHandleRequest):
+    raw = {k: v for k, v in to_dict(body).items() if v is not None}
+    return request.app.state.container.commands.handle_change_or_risk(record_id, raw)
+
+
+@router.put("/projects/{project_id}/settlement")
+def update_settlement(request: Request, project_id: int, body: SettlementUpdateRequest):
+    raw = {k: v for k, v in to_dict(body).items() if v is not None}
+    return request.app.state.container.commands.update_settlement(project_id, raw)

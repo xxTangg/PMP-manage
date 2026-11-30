@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>销售项目管理 MVP — 经营预警与异常闭环工作台</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo">PM</div>
+        <div>
+          <div class="brand-title">销售项目管理 MVP</div>
+          <div class="brand-sub">异常识别 · 资金预判 · 责任闭环</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" id="main-nav">
+        <button class="nav-item active" data-view="dashboard"><span class="nav-dot"></span><span>1. 经营驾驶舱 / 预警看板</span></button>
+        <button class="nav-item" data-view="projects"><span class="nav-dot"></span><span>2. 项目台账与立项</span></button>
+        <button class="nav-item" data-view="detail"><span class="nav-dot"></span><span>3. 项目详情工作台</span></button>
+        <button class="nav-item" data-view="timesheet"><span class="nav-dot"></span><span>4. 一日一填报（快捷工时）</span></button>
+        <button class="nav-item" data-view="settlement"><span class="nav-dot"></span><span>5. 决算与复盘归档</span></button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="operator-box">
+          <label for="global-operator">当前操作人（留痕）</label>
+          <input id="global-operator" type="text" value="钱总 / 项目管理部" />
+        </div>
+        <div class="rule-badge">FastAPI · 离线 ECharts · AI 就绪</div>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <header class="topbar">
+        <div>
+          <h1 id="page-title">经营驾驶舱 / 预警看板</h1>
+          <p id="page-subtitle" class="muted">经营异常可识别 · 资金风险可预判 · 管理责任可追踪</p>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn btn-secondary" id="btn-open-ai-briefing">AI 经营风险简报</button>
+          <button class="btn btn-secondary" id="btn-refresh">刷新数据</button>
+          <button class="btn btn-primary" id="btn-open-new-project">+ 新建项目 / 立项基线</button>
+        </div>
+      </header>
+
+      <div id="toast-container" class="toast-container"></div>
+
+      <section id="view-dashboard" class="view-section active"></section>
+      <section id="view-projects" class="view-section"></section>
+      <section id="view-detail" class="view-section"></section>
+      <section id="view-timesheet" class="view-section"></section>
+      <section id="view-settlement" class="view-section"></section>
+    </main>
+  </div>
+
+  <!-- 异常归因与整改闭环抽屉 -->
+  <div id="drawer-anomaly" class="drawer hidden">
+    <div class="drawer-backdrop" id="drawer-anomaly-backdrop"></div>
+    <div class="drawer-panel">
+      <div class="modal-header">
+        <div>
+          <h3 id="drawer-anomaly-title">异常归因与整改闭环</h3>
+          <div id="drawer-anomaly-sub" class="muted">发现异常 → 定位原因 → 责任人/措施/期限跟踪</div>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <button class="btn btn-secondary btn-sm" id="btn-drawer-open-detail">进入项目工作台</button>
+          <button class="icon-btn" id="btn-close-anomaly">✕</button>
+        </div>
+      </div>
+      <div id="drawer-anomaly-body" class="drawer-body"></div>
+    </div>
+  </div>
+
+  <!-- AI 经营风险简报弹窗 -->
+  <div id="modal-ai-briefing" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h3>经营风险简报（面向管理层）</h3>
+          <span id="ai-briefing-mode" class="badge badge-蓝" style="margin-top:4px;">确定性规则降级模式</span>
+        </div>
+        <button class="icon-btn" id="btn-close-ai-briefing">✕</button>
+      </div>
+      <div class="modal-body">
+        <pre id="ai-briefing-body" style="white-space:pre-wrap; font-family:inherit; margin:0; line-height:1.7;"></pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- 新建项目 / 立项基线弹窗 -->
+  <div id="modal-new-project" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <h3>新建销售项目与立项基线</h3>
+        <button class="icon-btn" id="btn-close-new-project">✕</button>
+      </div>
+      <form id="form-new-project" class="modal-body">
+        <div class="form-grid">
+          <div class="form-field"><label>项目名称 *</label><input name="name" required placeholder="例如：某能源集团智慧供应链平台建设" /></div>
+          <div class="form-field"><label>项目编号（直接立项执行时必填）</label><input name="project_code" placeholder="例如：XM-2026-088（商机筹备可留空）" /></div>
+          <div class="form-field"><label>初始阶段</label>
+            <select name="status" id="new-proj-status">
+              <option value="已立项执行">已立项执行（同步录入首版基线）</option>
+              <option value="商机筹备">商机筹备（未立项，受规则1拦截保护）</option>
+            </select>
+          </div>
+          <div class="form-field"><label>业务类型（9类）</label><select name="business_type" id="new-proj-business-type"></select></div>
+          <div class="form-field"><label>项目来源</label><select name="source" id="new-proj-source"></select></div>
+          <div class="form-field"><label>决策属性</label><select name="decision_type" id="new-proj-decision"></select></div>
+          <div class="form-field"><label>规模分级</label><select name="scale_level" id="new-proj-scale"></select></div>
+          <div class="form-field"><label>所属分支机构</label><select name="branch" id="new-proj-branch"></select></div>
+          <div class="form-field"><label>合同金额 / 预计收入（元）*</label><input name="contract_amount" type="number" step="1000" required value="2000000" /></div>
+          <div class="form-field"><label>毛利控制线（%）</label><input name="target_margin_rate" type="number" step="0.5" value="22" /></div>
+          <div class="form-field"><label>项目经理 *</label><input name="project_manager" required value="陈志远" /></div>
+          <div class="form-field"><label>计划工期（天）</label><input name="planned_duration_days" type="number" value="120" /></div>
+        </div>
+        <div id="new-proj-baseline-box" class="sub-panel">
+          <h4>首版目标基线预算（v1）</h4>
+          <div class="form-grid cols-5">
+            <div class="form-field"><label>人力成本（元）</label><input name="labor_budget" type="number" value="700000" /></div>
+            <div class="form-field"><label>分包/外协（元）</label><input name="subcontract_budget" type="number" value="350000" /></div>
+            <div class="form-field"><label>软硬件/采购（元）</label><input name="procurement_budget" type="number" value="300000" /></div>
+            <div class="form-field"><label>差旅/专项（元）</label><input name="travel_special_budget" type="number" value="80000" /></div>
+            <div class="form-field"><label>间接/税费（元）</label><input name="indirect_tax_budget" type="number" value="70000" /></div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" id="btn-cancel-new-project">取消</button>
+          <button type="submit" class="btn btn-primary">确认建档并保存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/vendor/echarts.min.js"></script>
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>

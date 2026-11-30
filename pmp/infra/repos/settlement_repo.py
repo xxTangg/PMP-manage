@@ -1,0 +1,122 @@
+"""验收、决算与归档关闭单仓储。"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from typing import Any, Dict, Optional
+
+from pmp.domain.config import DEFAULT_ARCHIVE_CHECKLIST
+from pmp.domain.models import SettlementAndCloseout
+from pmp.infra.database import now_iso
+from pmp.infra.repos.audit_repo import AuditRepo
+
+
+class SettlementRepo:
+    @staticmethod
+    def _from_row(row: sqlite3.Row) -> SettlementAndCloseout:
+        return SettlementAndCloseout(
+            id=row["id"],
+            project_id=row["project_id"],
+            pre_acceptance_status=row["pre_acceptance_status"],
+            pre_acceptance_date=row["pre_acceptance_date"],
+            final_acceptance_status=row["final_acceptance_status"],
+            final_acceptance_date=row["final_acceptance_date"],
+            settlement_status=row["settlement_status"],
+            final_revenue=row["final_revenue"],
+            final_cost=row["final_cost"],
+            final_profit=row["final_profit"],
+            final_margin_rate=row["final_margin_rate"],
+            receivable_cleared=bool(row["receivable_cleared"]),
+            archive_checklist=json.loads(row["archive_checklist_json"] or "[]"),
+            archive_completed=bool(row["archive_completed"]),
+            retrospective_notes=row["retrospective_notes"],
+            abnormal_close_approved=bool(row["abnormal_close_approved"]),
+            abnormal_close_reason=row["abnormal_close_reason"],
+            closed_at=row["closed_at"],
+            updated_by=row["updated_by"],
+            updated_at=row["updated_at"],
+        )
+
+    @classmethod
+    def get(cls, conn: sqlite3.Connection, project_id: int) -> Optional[SettlementAndCloseout]:
+        row = conn.execute("SELECT * FROM settlement_and_closeout WHERE project_id = ?", (project_id,)).fetchone()
+        return cls._from_row(row) if row else None
+
+    @classmethod
+    def map_all(cls, conn: sqlite3.Connection) -> Dict[int, SettlementAndCloseout]:
+        """批量预加载全部决算单（消除 N+1）。"""
+        rows = conn.execute("SELECT * FROM settlement_and_closeout").fetchall()
+        return {int(r["project_id"]): cls._from_row(r) for r in rows}
+
+    @classmethod
+    def upsert(
+        cls,
+        conn: sqlite3.Connection,
+        project_id: int,
+        updates: Dict[str, Any],
+        operator: str,
+        reason: str = "更新验收与决算单",
+    ) -> SettlementAndCloseout:
+        ts = now_iso()
+        existing = cls.get(conn, project_id)
+        if not existing:
+            conn.execute(
+                "INSERT INTO settlement_and_closeout (project_id, archive_checklist_json, updated_by, updated_at) VALUES (?, ?, ?, ?)",
+                (project_id, json.dumps(DEFAULT_ARCHIVE_CHECKLIST, ensure_ascii=False), operator, ts),
+            )
+            existing = cls.get(conn, project_id)
+            assert existing is not None
+        before = existing.to_dict()
+
+        checklist = updates.get("archive_checklist", before["archive_checklist"])
+        archive_completed = bool(checklist) and all(bool(item.get("checked")) for item in checklist)
+        if "archive_completed" in updates and not checklist:
+            archive_completed = bool(updates["archive_completed"])
+
+        final_revenue = float(updates.get("final_revenue", before["final_revenue"]))
+        final_cost = float(updates.get("final_cost", before["final_cost"]))
+        final_profit = round(final_revenue - final_cost, 2)
+        final_margin_rate = round((final_profit / final_revenue) * 100.0, 2) if final_revenue > 0 else 0.0
+
+        conn.execute(
+            """
+            UPDATE settlement_and_closeout
+            SET pre_acceptance_status = ?, pre_acceptance_date = ?,
+                final_acceptance_status = ?, final_acceptance_date = ?,
+                settlement_status = ?, final_revenue = ?, final_cost = ?,
+                final_profit = ?, final_margin_rate = ?, receivable_cleared = ?,
+                archive_checklist_json = ?, archive_completed = ?,
+                retrospective_notes = ?, abnormal_close_approved = ?,
+                abnormal_close_reason = ?, closed_at = ?, updated_by = ?, updated_at = ?
+            WHERE project_id = ?
+            """,
+            (
+                updates.get("pre_acceptance_status", before["pre_acceptance_status"]),
+                updates.get("pre_acceptance_date", before["pre_acceptance_date"]),
+                updates.get("final_acceptance_status", before["final_acceptance_status"]),
+                updates.get("final_acceptance_date", before["final_acceptance_date"]),
+                updates.get("settlement_status", before["settlement_status"]),
+                final_revenue,
+                final_cost,
+                final_profit,
+                final_margin_rate,
+                int(bool(updates.get("receivable_cleared", before["receivable_cleared"]))),
+                json.dumps(checklist, ensure_ascii=False),
+                int(archive_completed),
+                updates.get("retrospective_notes", before["retrospective_notes"]),
+                int(bool(updates.get("abnormal_close_approved", before["abnormal_close_approved"]))),
+                updates.get("abnormal_close_reason", before["abnormal_close_reason"]),
+                updates.get("closed_at", before["closed_at"]),
+                operator,
+                ts,
+                project_id,
+            ),
+        )
+        updated = cls.get(conn, project_id)
+        assert updated is not None
+        AuditRepo.write(
+            conn, project_id, "SettlementAndCloseout", updated.id, "UPDATE_SETTLEMENT",
+            operator, reason, before, updated.to_dict(),
+        )
+        return updated
