@@ -1,4 +1,4 @@
-"""FastAPI 应用工厂：注册路由、统一确定性规则异常映射与静态前端托管。"""
+"""FastAPI 应用工厂：注册全部业务路由、防前端旧模块缓存中间件与静态托管。"""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from pmp.api.deps import AppContainer
-from pmp.api.routes import ai, dashboard, projects, timesheets
+from pmp.api.routes import ai, dashboard, fields, projects, timesheets
 from pmp.domain.rules import RuleViolationError
 from pmp.infra.database import DEFAULT_DB_PATH
 
@@ -23,10 +23,21 @@ STATIC_DIR = os.path.join(
 def create_app(db_path: str = DEFAULT_DB_PATH, seed: bool = True) -> FastAPI:
     app = FastAPI(
         title="销售项目管理办法 MVP",
-        description="确定性规则引擎 + 离线 ECharts 经营看板 + 异常归因整改闭环 + AI 外挂扩展层",
-        version="2.0.0",
+        description="1:1 对齐《销售项目管理办法》：确定性规则引擎 + 双层管理字段 + 离线 ECharts + AI 外挂扩展层",
+        version="2.1.1",
     )
     app.state.container = AppContainer.build(db_path=db_path, seed=seed)
+
+    @app.middleware("http")
+    async def no_cache_frontend_assets(request: Request, call_next):
+        response = await call_next(request)
+        path = request.url.path
+        if not path.startswith("/vendor/") and (
+            path == "/" or path.endswith((".html", ".js", ".css"))
+        ):
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+            response.headers["Pragma"] = "no-cache"
+        return response
 
     @app.exception_handler(RuleViolationError)
     async def rule_violation_handler(_: Request, exc: RuleViolationError) -> JSONResponse:
@@ -43,6 +54,7 @@ def create_app(db_path: str = DEFAULT_DB_PATH, seed: bool = True) -> FastAPI:
     app.include_router(dashboard.router)
     app.include_router(projects.router)
     app.include_router(timesheets.router)
+    app.include_router(fields.router)
     app.include_router(ai.router)
 
     if os.path.isdir(STATIC_DIR):

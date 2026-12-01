@@ -13,10 +13,122 @@ class AIToolRegistry:
     def __init__(self, queries: AnalyticsQuery) -> None:
         self.queries = queries
         self._handlers: Dict[str, Callable[..., Any]] = {
-            "get_dashboard": lambda **_: self.queries.get_dashboard(),
-            "list_projects": lambda **kw: self.queries.list_projects(**kw),
+            "get_dashboard": lambda **_: self._compact_dashboard(),
+            "list_projects": lambda **kw: self._compact_projects(**kw),
             "get_project_anomaly_panel": lambda project_id: self.queries.get_project_anomaly_panel(int(project_id)),
+            "get_project_detail": lambda project_id: self._compact_detail(int(project_id)),
+            "get_overdue_and_loans_summary": lambda **_: self._overdue_and_loans(),
+            "list_timesheets": lambda **kw: self.queries.list_timesheets(
+                project_id=int(kw["project_id"]) if kw.get("project_id") else None,
+                review_status=kw.get("review_status") or None,
+            )[:40],
         }
+
+    def _compact_dashboard(self) -> Dict[str, Any]:
+        dash = self.queries.get_dashboard()
+        return {
+            "kpi": dash["kpi"],
+            "high_risk_projects": dash["high_risk_projects"],
+            "overdue_projects": dash["overdue_projects"],
+            "overdue_aging_buckets": dash["charts"]["overdue_aging_buckets"],
+        }
+
+    def _compact_projects(self, **kw: Any) -> List[Dict[str, Any]]:
+        rows = self.queries.list_projects(
+            business_type=kw.get("business_type") or "",
+            scale_level=kw.get("scale_level") or "",
+            branch=kw.get("branch") or "",
+            status=kw.get("status") or "",
+            alert_level=kw.get("alert_level") or "",
+            keyword=kw.get("keyword") or "",
+        )
+        out = []
+        for item in rows:
+            p = item["project"]
+            m = item["metrics"]
+            rec = m.get("receivable") or {}
+            sch = m.get("schedule") or {}
+            loan = m.get("subcontract_loan") or {}
+            out.append(
+                {
+                    "id": p["id"],
+                    "project_code": p["project_code"],
+                    "name": p["name"],
+                    "business_type": p["business_type"],
+                    "scale_level": p["scale_level"],
+                    "branch": p["branch"],
+                    "status": p["status"],
+                    "project_manager": p["project_manager"],
+                    "contract_amount": m["contract_amount"],
+                    "target_cost": m["target_cost"],
+                    "actual_cost": m["actual_cost"],
+                    "eac_cost": m["eac_cost"],
+                    "eac_overrun_pct": m["eac_overrun_pct"],
+                    "estimated_margin_rate": m["estimated_margin_rate"],
+                    "target_margin_rate": m["target_margin_rate"],
+                    "received_amount": m["received_amount"],
+                    "overdue_amount": rec.get("total_overdue_amount", 0.0),
+                    "max_overdue_months": rec.get("max_overdue_months", 0.0),
+                    "supervision_level": rec.get("supervision_level", "正常"),
+                    "net_cash_flow": m["net_cash_flow"],
+                    "delay_ratio_pct": sch.get("delay_ratio_pct", 0.0),
+                    "overall_alert_level": m["overall_alert_level"],
+                    "top_overrun_category": m["top_overrun_category"],
+                    "subcontract_loan_alert": loan.get("alert_level", "蓝"),
+                    "unrepaid_loan_amount": loan.get("outstanding_loan_amount", 0.0),
+                    "max_loan_days": loan.get("max_outstanding_days", 0),
+                }
+            )
+        return out
+
+    def _compact_detail(self, project_id: int) -> Dict[str, Any]:
+        d = self.queries.get_project_detail(project_id)
+        return {
+            "project": d["project"],
+            "metrics": d["metrics"],
+            "settlement": d["settlement"],
+            "changes_and_risks": (d.get("changes_and_risks") or [])[:15],
+        }
+
+    def _overdue_and_loans(self) -> Dict[str, Any]:
+        rows = self.queries.list_projects()
+        overdue = []
+        loans = []
+        for item in rows:
+            p = item["project"]
+            m = item["metrics"]
+            rec = m.get("receivable") or {}
+            loan = m.get("subcontract_loan") or {}
+            overdue_amt = float(rec.get("total_overdue_amount", 0.0) or 0.0)
+            if overdue_amt > 0:
+                overdue.append(
+                    {
+                        "id": p["id"],
+                        "name": p["name"],
+                        "branch": p["branch"],
+                        "project_manager": p["project_manager"],
+                        "overdue_amount": overdue_amt,
+                        "max_overdue_months": rec.get("max_overdue_months", 0.0),
+                        "supervision_level": rec.get("supervision_level", "正常"),
+                    }
+                )
+            unrepaid = float(loan.get("outstanding_loan_amount", 0.0) or 0.0)
+            if unrepaid > 0:
+                max_days = int(loan.get("max_outstanding_days", loan.get("max_loan_days", 0)) or 0)
+                loans.append(
+                    {
+                        "id": p["id"],
+                        "name": p["name"],
+                        "branch": p["branch"],
+                        "project_manager": p["project_manager"],
+                        "unrepaid_loan_amount": unrepaid,
+                        "max_loan_days": max_days,
+                        "subcontract_loan_alert": loan.get("status_label") or loan.get("alert_level", "正常"),
+                    }
+                )
+        overdue.sort(key=lambda x: (-float(x["max_overdue_months"]), -float(x["overdue_amount"])))
+        loans.sort(key=lambda x: (-int(x["max_loan_days"]), -float(x["unrepaid_loan_amount"])))
+        return {"overdue_projects": overdue, "active_subcontract_loans": loans}
 
     @staticmethod
     def tool_schemas() -> List[Dict[str, Any]]:
@@ -25,7 +137,7 @@ class AIToolRegistry:
                 "type": "function",
                 "function": {
                     "name": "get_dashboard",
-                    "description": "获取全局经营驾驶舱 KPI、风险矩阵、回款逾期4档督办分布与月度现金流趋势。",
+                    "description": "获取全局经营驾驶舱 KPI、红橙预警项目清单、逾期回款 4 档督办汇总。",
                     "parameters": {"type": "object", "properties": {}},
                 },
             },
@@ -33,11 +145,12 @@ class AIToolRegistry:
                 "type": "function",
                 "function": {
                     "name": "list_projects",
-                    "description": "按业务类型、分支机构、项目状态、预警等级筛选项目并获取确定性 EAC 与回款指标。",
+                    "description": "按业务类型、规模档位、分支机构、项目状态、预警等级或关键词筛选项目并获取确定性 EAC、毛利率、回款与分包借款指标。",
                     "parameters": {
                         "type": "object",
                         "properties": {
                             "business_type": {"type": "string"},
+                            "scale_level": {"type": "string", "enum": ["重大", "中型", "小型", "零星"]},
                             "branch": {"type": "string"},
                             "status": {"type": "string"},
                             "alert_level": {"type": "string", "enum": ["蓝", "黄", "橙", "红"]},
@@ -50,11 +163,45 @@ class AIToolRegistry:
                 "type": "function",
                 "function": {
                     "name": "get_project_anomaly_panel",
-                    "description": "获取单个项目的异常归因详情（EAC超支、5大成本分项偏差、逾期回款节点与整改任务清单）。",
+                    "description": "获取单个项目的异常归因详情（EAC超支、成本分项偏差、逾期回款节点与在途整改任务）。",
                     "parameters": {
                         "type": "object",
                         "properties": {"project_id": {"type": "integer"}},
                         "required": ["project_id"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "get_project_detail",
+                    "description": "获取单个项目的完整台账详情（含决算状态、变更留痕、分包借款记录与客户满意度）。",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"project_id": {"type": "integer"}},
+                        "required": ["project_id"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "get_overdue_and_loans_summary",
+                    "description": "专项汇总所有存在逾期回款（含逾期月数与督办档位）以及未结清分包借款（含90天红灯监控）的项目清单。",
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "list_timesheets",
+                    "description": "查询工时填报与审核记录，可按项目 ID 或审核状态（待审核/已审核/已退回）过滤。",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "project_id": {"type": "integer"},
+                            "review_status": {"type": "string", "enum": ["待审核", "已审核", "已退回"]},
+                        },
                     },
                 },
             },

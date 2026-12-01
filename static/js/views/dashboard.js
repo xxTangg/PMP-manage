@@ -1,13 +1,13 @@
 /** 视图 1：经营驾驶舱 / 预警看板（P0 3图 + P1 趋势图 + 异常闭环清单） */
 
-import { alertBadge, api, esc, fmtMoney } from "../api.js";
-import { openAnomalyDrawer } from "../anomaly_drawer.js";
+import { alertBadge, api, esc, fmtMoney } from "../api.js?v=2.3.0";
+import { openAnomalyDrawer } from "../anomaly_drawer.js?v=2.3.0";
 import {
   renderDashboardForecastCharts,
   renderMonthlyTrendChart,
   renderOverdueAgingChart,
   renderRiskMatrixChart,
-} from "../charts.js";
+} from "../charts.js?v=2.3.0";
 
 export async function renderDashboard() {
   const data = await api("/api/dashboard");

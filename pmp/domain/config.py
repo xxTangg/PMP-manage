@@ -1,25 +1,58 @@
-"""制度常量、状态机、预警阈值与成本分项归类映射（统一收口）。"""
+"""《销售项目管理办法》(版次:1) 制度常量、9类业务、规模分级线、11项成本科目与预警阈值配置。"""
 
 from __future__ import annotations
 
-BUSINESS_TYPES = [
-    "系统集成",
-    "软件开发",
-    "运维服务",
-    "咨询规划",
-    "数据治理",
-    "云与基础设施",
-    "安全合规",
-    "智能硬件",
-    "联合研发",
+from typing import Dict, List, Tuple
+
+# 第二条 & 第三条(四)：9 类业务类型（原文 1:1）
+BUSINESS_TYPES: List[str] = [
+    "软件销售类项目",
+    "软件技术类项目",
+    "网络安全类项目",
+    "咨询服务类项目",
+    "系统集成类项目",
+    "算力服务类项目",
+    "设备销售类项目",
+    "系统运维项目",
+    "定向任务项目",
 ]
 
-PROJECT_SOURCES = ["集团外", "集团内", "内部"]
-DECISION_TYPES = ["战略", "非战略"]
-SCALE_LEVELS = ["重大", "中型", "小型", "零星"]
-BRANCHES = ["华东分公司", "华北分公司", "华南分公司", "西南分公司", "总部直属"]
+# 各业务类型默认行业毛利控制线 (%)（第五条参考基线，可在项目上覆盖）
+DEFAULT_MARGIN_BY_BUSINESS_TYPE: Dict[str, float] = {
+    "软件销售类项目": 35.0,
+    "软件技术类项目": 25.0,
+    "网络安全类项目": 25.0,
+    "咨询服务类项目": 30.0,
+    "系统集成类项目": 18.0,
+    "算力服务类项目": 20.0,
+    "设备销售类项目": 12.0,
+    "系统运维项目": 22.0,
+    "定向任务项目": 10.0,
+}
 
-PROJECT_STATUSES = [
+# 第三条(一)：项目来源（原文 1:1）
+PROJECT_SOURCES: List[str] = ["母公司内项目", "集团内项目", "集团外项目"]
+
+# 第三条(二)：决策属性
+DECISION_TYPES: List[str] = ["战略性项目", "非战略性项目"]
+
+# 第三条(三)：项目规模分级及金额划档线（元）
+SCALE_LEVELS: List[str] = ["重大", "中型", "小型", "零星"]
+SCALE_THRESHOLDS: List[Tuple[float, str]] = [
+    (10_000_000.0, "重大"),  # ≥ 1000 万元
+    (3_000_000.0, "中型"),   # 300 万 ~ 1000 万元
+    (300_000.0, "小型"),     # 30 万 ~ 300 万元
+    (0.0, "零星"),           # < 30 万元
+]
+
+# 第七条：正式立项依据类型
+INITIATION_BASIS_TYPES: List[str] = ["生效合同", "中标通知书", "委托函"]
+
+# 分支机构
+BRANCHES: List[str] = ["华东分公司", "华北分公司", "华南分公司", "西南分公司", "总部直属"]
+
+# 生命周期状态（第五条商机立项 → 第七条正式立项 → 第十二章验收/决算/关闭）
+PROJECT_STATUSES: List[str] = [
     "商机筹备",
     "已立项执行",
     "验收中",
@@ -28,7 +61,7 @@ PROJECT_STATUSES = [
     "已终止",
 ]
 
-ALLOWED_STATUS_TRANSITIONS = {
+ALLOWED_STATUS_TRANSITIONS: Dict[str, List[str]] = {
     "商机筹备": ["已立项执行", "已终止"],
     "已立项执行": ["验收中", "决算中", "已终止"],
     "验收中": ["决算中", "已立项执行", "已终止"],
@@ -39,56 +72,164 @@ ALLOWED_STATUS_TRANSITIONS = {
 
 SEALED_STATUSES = {"决算中", "已关闭", "已终止"}
 
-ALERT_LEVELS = ["蓝", "黄", "橙", "红"]
-ALERT_SEVERITY = {"蓝": 0, "黄": 1, "橙": 2, "红": 3}
+ALERT_LEVELS: List[str] = ["蓝", "黄", "橙", "红"]
+ALERT_SEVERITY: Dict[str, int] = {"蓝": 0, "黄": 1, "橙": 2, "红": 3}
 
-# 进度滞后四级预警阈值 (%)
+# 第十七条 & 第四十四条：进度滞后四级预警阈值 (%)
 SCHEDULE_DELAY_YELLOW_PCT = 25.0
 SCHEDULE_DELAY_ORANGE_PCT = 50.0
 SCHEDULE_DELAY_RED_PCT = 75.0
 
-# 成本 / EAC 超支预警阈值 (%)
+# 第三十七条 & 第四十四条：成本超支与毛利底线 (%)
 COST_OVERRUN_ORANGE_PCT = 5.0
 COST_OVERRUN_RED_PCT = 10.0
+MARGIN_CRITICAL_FLOOR_PCT = 3.0  # 第四十四条三级成本风险：毛利率低于 3%
 
-# 回款逾期分级阈值 (天, 按 30 天 = 1 个月)
-RECEIVABLE_OVERDUE_LEVELS = [
+# 第十二条 & 第四十四条：变更分级比例阈值 (%)
+CHANGE_IMPORTANT_PCT = 10.0
+CHANGE_MAJOR_PCT = 20.0
+
+# 第四十九条 & 第四十四条：回款逾期四级督办阈值 (天)
+RECEIVABLE_OVERDUE_LEVELS: List[Tuple[int, str, str]] = [
     (270, "公司层面督办", "红"),
     (180, "项目管理部督办", "红"),
     (90, "重点督办", "橙"),
     (30, "1个月提示", "黄"),
 ]
 
-# 5 大标准成本分项与台账细类归口映射
-STANDARD_COST_CATEGORIES = [
-    "人力成本",
-    "分包/外协",
-    "软硬件/采购",
-    "差旅/专项",
-    "间接/税费",
+# 第二十七条：分包项目借款最长天数
+SUBCONTRACT_LOAN_MAX_DAYS = 90
+
+# 附件 5 / 8 / 13：11 项标准成本科目（原文 1:1）
+STANDARD_COST_ITEMS: List[Dict[str, str]] = [
+    {"code": "1.1", "name": "自有员工成本", "group": "直接成本", "summary_field": "labor_budget"},
+    {"code": "1.2", "name": "劳务派遣成本", "group": "直接成本", "summary_field": "labor_budget"},
+    {"code": "1.3", "name": "外协服务费", "group": "直接成本", "summary_field": "subcontract_budget"},
+    {"code": "1.4", "name": "软硬件采购/租赁费", "group": "直接成本", "summary_field": "procurement_budget"},
+    {"code": "1.5", "name": "项目专项费用", "group": "直接成本", "summary_field": "travel_special_budget"},
+    {"code": "1.6", "name": "其他直接费(差旅/招待/交通)", "group": "直接成本", "summary_field": "travel_special_budget"},
+    {"code": "2.1", "name": "职能管理分摊成本", "group": "间接成本", "summary_field": "indirect_tax_budget"},
+    {"code": "2.2", "name": "办公运营公摊成本", "group": "间接成本", "summary_field": "indirect_tax_budget"},
+    {"code": "3.1", "name": "不可预见预备费", "group": "预备费", "summary_field": "indirect_tax_budget"},
+    {"code": "4.1", "name": "专线费用", "group": "其他费用", "summary_field": "travel_special_budget"},
+    {"code": "4.2", "name": "税费", "group": "其他费用", "summary_field": "indirect_tax_budget"},
 ]
 
-COST_CATEGORY_MAP = {
-    "人工分摊": "人力成本",
-    "人力成本": "人力成本",
-    "外协分包": "分包/外协",
-    "分包/外协": "分包/外协",
-    "采购分包": "软硬件/采购",
-    "软硬件/采购": "软硬件/采购",
-    "硬件采购": "软硬件/采购",
-    "差旅专项": "差旅/专项",
-    "差旅/专项": "差旅/专项",
-    "间接税费": "间接/税费",
-    "间接/税费": "间接/税费",
+STANDARD_COST_ITEM_NAMES: List[str] = [x["name"] for x in STANDARD_COST_ITEMS]
+
+# 兼容旧细类名称归口到 11 项标准科目
+COST_CATEGORY_MAP: Dict[str, str] = {
+    "自有员工成本": "自有员工成本",
+    "人工分摊": "自有员工成本",
+    "人力成本": "自有员工成本",
+    "劳务派遣成本": "劳务派遣成本",
+    "劳务外包": "劳务派遣成本",
+    "外协服务费": "外协服务费",
+    "分包/外协": "外协服务费",
+    "外协分包": "外协服务费",
+    "软硬件采购/租赁费": "软硬件采购/租赁费",
+    "软硬件/采购": "软硬件采购/租赁费",
+    "采购分包": "软硬件采购/租赁费",
+    "项目专项费用": "项目专项费用",
+    "其他直接费(差旅/招待/交通)": "其他直接费(差旅/招待/交通)",
+    "差旅/专项": "其他直接费(差旅/招待/交通)",
+    "差旅专项": "其他直接费(差旅/招待/交通)",
+    "职能管理分摊成本": "职能管理分摊成本",
+    "办公运营公摊成本": "办公运营公摊成本",
+    "不可预见预备费": "不可预见预备费",
+    "专线费用": "专线费用",
+    "税费": "税费",
+    "间接/税费": "税费",
+    "间接税费": "税费",
 }
 
-DEFAULT_ARCHIVE_CHECKLIST = [
-    {"key": "initiation_baseline", "label": "立项审批与目标基线文件", "checked": False},
-    {"key": "contract_docs", "label": "合同协议及补充协议", "checked": False},
-    {"key": "acceptance_report", "label": "预验收与正式验收报告", "checked": False},
-    {"key": "settlement_report", "label": "项目决算核算报告", "checked": False},
-    {"key": "change_risk_log", "label": "变更审批与风险闭环记录", "checked": False},
-    {"key": "retrospective_summary", "label": "项目复盘总结材料", "checked": False},
+# 附件 17：决算利润偏差 5 大标准归因
+PROFIT_VARIANCE_REASONS: List[str] = [
+    "成本超支",
+    "收入减少",
+    "资金成本",
+    "分摊调整",
+    "管理因素",
+]
+
+# 第五十条 & 第五十三条：决算归档清单（原文 1:1 精简版）
+DEFAULT_ARCHIVE_CHECKLIST: List[Dict[str, object]] = [
+    {"key": "initiation_baseline", "label": "立项材料与项目整体实施策划方案", "checked": False},
+    {"key": "contract_docs", "label": "投标文件、项目合同及补充协议", "checked": False},
+    {"key": "acceptance_report", "label": "内部预验收、客户正式验收文件与满意度反馈表", "checked": False},
+    {"key": "settlement_report", "label": "项目成本决算报告、回款与发票记录", "checked": False},
+    {"key": "change_risk_log", "label": "变更审批文件、风险管控记录与工时分摊表", "checked": False},
+    {"key": "retrospective_summary", "label": "项目经营复盘报告（涉密项目含载体移交）", "checked": False},
+]
+
+# 预置可配置管理字段（按业务类型/规模分级动态管控）
+DEFAULT_MANAGEMENT_FIELDS: List[Dict[str, object]] = [
+    {
+        "field_key": "confidential_level",
+        "label": "项目密级",
+        "field_type": "select",
+        "options": ["非密", "内部", "秘密", "机密"],
+        "applicable_business_types": [],
+        "applicable_scale_levels": [],
+        "required_stage": "已立项执行",
+        "show_in_list": True,
+        "sort_order": 10,
+    },
+    {
+        "field_key": "san_zhong_yi_da_no",
+        "label": "三重一大决策文号",
+        "field_type": "text",
+        "options": [],
+        "applicable_business_types": [],
+        "applicable_scale_levels": ["重大"],
+        "required_stage": "已立项执行",
+        "show_in_list": False,
+        "sort_order": 20,
+    },
+    {
+        "field_key": "compute_spec",
+        "label": "算力/机柜租期与规格",
+        "field_type": "text",
+        "options": [],
+        "applicable_business_types": ["算力服务类项目"],
+        "applicable_scale_levels": [],
+        "required_stage": "已立项执行",
+        "show_in_list": False,
+        "sort_order": 30,
+    },
+    {
+        "field_key": "framework_contract_no",
+        "label": "信息化服务框架协议编号",
+        "field_type": "text",
+        "options": [],
+        "applicable_business_types": ["定向任务项目"],
+        "applicable_scale_levels": [],
+        "required_stage": "已立项执行",
+        "show_in_list": False,
+        "sort_order": 40,
+    },
+    {
+        "field_key": "security_level",
+        "label": "等保/安全合规级别",
+        "field_type": "select",
+        "options": ["等保二级", "等保三级", "关基保护", "常规合规"],
+        "applicable_business_types": ["网络安全类项目"],
+        "applicable_scale_levels": [],
+        "required_stage": "选填",
+        "show_in_list": False,
+        "sort_order": 50,
+    },
+    {
+        "field_key": "warranty_months",
+        "label": "质保/维保期（月）",
+        "field_type": "number",
+        "options": [],
+        "applicable_business_types": ["系统集成类项目", "设备销售类项目", "系统运维项目"],
+        "applicable_scale_levels": [],
+        "required_stage": "选填",
+        "show_in_list": False,
+        "sort_order": 60,
+    },
 ]
 
 DEFAULT_TARGET_MARGIN_RATE = 20.0

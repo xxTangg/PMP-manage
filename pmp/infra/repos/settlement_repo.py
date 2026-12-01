@@ -1,4 +1,4 @@
-"""验收、决算与归档关闭单仓储。"""
+"""验收、决算与归档关闭单仓储（含附件 17 利润偏差 5 大归因）。"""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from pmp.infra.repos.audit_repo import AuditRepo
 class SettlementRepo:
     @staticmethod
     def _from_row(row: sqlite3.Row) -> SettlementAndCloseout:
+        keys = set(row.keys())
         return SettlementAndCloseout(
             id=row["id"],
             project_id=row["project_id"],
@@ -30,6 +31,9 @@ class SettlementRepo:
             receivable_cleared=bool(row["receivable_cleared"]),
             archive_checklist=json.loads(row["archive_checklist_json"] or "[]"),
             archive_completed=bool(row["archive_completed"]),
+            profit_variance_reasons=json.loads(row["profit_variance_reasons_json"] or "[]")
+            if "profit_variance_reasons_json" in keys
+            else [],
             retrospective_notes=row["retrospective_notes"],
             abnormal_close_approved=bool(row["abnormal_close_approved"]),
             abnormal_close_reason=row["abnormal_close_reason"],
@@ -45,7 +49,6 @@ class SettlementRepo:
 
     @classmethod
     def map_all(cls, conn: sqlite3.Connection) -> Dict[int, SettlementAndCloseout]:
-        """批量预加载全部决算单（消除 N+1）。"""
         rows = conn.execute("SELECT * FROM settlement_and_closeout").fetchall()
         return {int(r["project_id"]): cls._from_row(r) for r in rows}
 
@@ -74,6 +77,7 @@ class SettlementRepo:
         if "archive_completed" in updates and not checklist:
             archive_completed = bool(updates["archive_completed"])
 
+        reasons = updates.get("profit_variance_reasons", before["profit_variance_reasons"])
         final_revenue = float(updates.get("final_revenue", before["final_revenue"]))
         final_cost = float(updates.get("final_cost", before["final_cost"]))
         final_profit = round(final_revenue - final_cost, 2)
@@ -87,8 +91,9 @@ class SettlementRepo:
                 settlement_status = ?, final_revenue = ?, final_cost = ?,
                 final_profit = ?, final_margin_rate = ?, receivable_cleared = ?,
                 archive_checklist_json = ?, archive_completed = ?,
-                retrospective_notes = ?, abnormal_close_approved = ?,
-                abnormal_close_reason = ?, closed_at = ?, updated_by = ?, updated_at = ?
+                profit_variance_reasons_json = ?, retrospective_notes = ?,
+                abnormal_close_approved = ?, abnormal_close_reason = ?,
+                closed_at = ?, updated_by = ?, updated_at = ?
             WHERE project_id = ?
             """,
             (
@@ -104,6 +109,7 @@ class SettlementRepo:
                 int(bool(updates.get("receivable_cleared", before["receivable_cleared"]))),
                 json.dumps(checklist, ensure_ascii=False),
                 int(archive_completed),
+                json.dumps(reasons or [], ensure_ascii=False),
                 updates.get("retrospective_notes", before["retrospective_notes"]),
                 int(bool(updates.get("abnormal_close_approved", before["abnormal_close_approved"]))),
                 updates.get("abnormal_close_reason", before["abnormal_close_reason"]),

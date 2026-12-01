@@ -1,9 +1,9 @@
-"""工时记录仓储。"""
+"""工时记录仓储（支持自有人员与劳务外包区分）。"""
 
 from __future__ import annotations
 
 import sqlite3
-from typing import Any, List, Optional
+from typing import List, Optional
 
 from pmp.domain.models import TimesheetEntry
 from pmp.infra.database import now_iso
@@ -13,10 +13,12 @@ from pmp.infra.repos.audit_repo import AuditRepo
 class TimesheetRepo:
     @staticmethod
     def _from_row(row: sqlite3.Row) -> TimesheetEntry:
+        keys = set(row.keys())
         return TimesheetEntry(
             id=row["id"],
             project_id=row["project_id"],
             employee_name=row["employee_name"],
+            staff_type=row["staff_type"] if "staff_type" in keys else "自有人员",
             work_date=row["work_date"],
             hours=row["hours"],
             work_content=row["work_content"],
@@ -56,14 +58,15 @@ class TimesheetRepo:
         cur = conn.execute(
             """
             INSERT INTO timesheet_entries (
-                project_id, employee_name, work_date, hours, work_content,
+                project_id, employee_name, staff_type, work_date, hours, work_content,
                 review_status, daily_rate, allocated_cost, reviewer, reviewed_at,
                 settled_to_ledger, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 entry.project_id,
                 entry.employee_name.strip(),
+                entry.staff_type or "自有人员",
                 entry.work_date,
                 float(entry.hours),
                 entry.work_content.strip(),
@@ -80,7 +83,7 @@ class TimesheetRepo:
         created = cls._from_row(conn.execute("SELECT * FROM timesheet_entries WHERE id = ?", (entry_id,)).fetchone())
         AuditRepo.write(
             conn, entry.project_id, "TimesheetEntry", entry_id, "CREATE_TIMESHEET", operator,
-            f"{entry.employee_name} {entry.work_date} {entry.hours}h", {}, created.to_dict(),
+            f"{entry.employee_name}({entry.staff_type}) {entry.work_date} {entry.hours}h", {}, created.to_dict(),
         )
         return created
 

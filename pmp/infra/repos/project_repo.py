@@ -1,4 +1,4 @@
-"""项目主档仓储。"""
+"""项目主档仓储（支持附件 3/4 核心字段、满意度评分与 custom_fields）。"""
 
 from __future__ import annotations
 
@@ -15,18 +15,33 @@ from pmp.infra.repos.audit_repo import AuditRepo
 class ProjectRepo:
     @staticmethod
     def _from_row(row: sqlite3.Row) -> Project:
+        keys = set(row.keys())
         return Project(
             id=row["id"],
             project_code=row["project_code"],
+            opportunity_code=row["opportunity_code"] if "opportunity_code" in keys else "",
+            contract_no=row["contract_no"] if "contract_no" in keys else "",
+            initiation_basis=row["initiation_basis"] if "initiation_basis" in keys else "",
             name=row["name"],
+            customer_name=row["customer_name"] if "customer_name" in keys else "",
             source=row["source"],
             decision_type=row["decision_type"],
             scale_level=row["scale_level"],
             business_type=row["business_type"],
             contract_amount=row["contract_amount"],
+            contract_amount_excl_tax=row["contract_amount_excl_tax"] if "contract_amount_excl_tax" in keys else 0.0,
             target_margin_rate=row["target_margin_rate"],
             project_manager=row["project_manager"],
+            sales_owner=row["sales_owner"] if "sales_owner" in keys else "",
+            tech_owner=row["tech_owner"] if "tech_owner" in keys else "",
             branch=row["branch"],
+            start_date=row["start_date"] if "start_date" in keys else "",
+            end_date=row["end_date"] if "end_date" in keys else "",
+            is_confidential=bool(row["is_confidential"]) if "is_confidential" in keys else False,
+            confidential_approved=bool(row["confidential_approved"]) if "confidential_approved" in keys else False,
+            low_margin_approved=bool(row["low_margin_approved"]) if "low_margin_approved" in keys else False,
+            satisfaction_score=row["satisfaction_score"] if "satisfaction_score" in keys else None,
+            custom_fields=json.loads(row["custom_fields_json"] or "{}") if "custom_fields_json" in keys else {},
             status=row["status"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
@@ -52,28 +67,52 @@ class ProjectRepo:
         cur = conn.execute(
             """
             INSERT INTO projects (
-                project_code, name, source, decision_type, scale_level, business_type,
-                contract_amount, target_margin_rate, project_manager, branch, status,
-                created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                project_code, opportunity_code, contract_no, initiation_basis,
+                name, customer_name, source, decision_type, scale_level, business_type,
+                contract_amount, contract_amount_excl_tax, target_margin_rate,
+                project_manager, sales_owner, tech_owner, branch,
+                start_date, end_date, is_confidential, confidential_approved,
+                low_margin_approved, satisfaction_score, custom_fields_json,
+                status, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 project.project_code.strip(),
+                project.opportunity_code.strip(),
+                project.contract_no.strip(),
+                project.initiation_basis.strip(),
                 project.name.strip(),
+                project.customer_name.strip(),
                 project.source,
                 project.decision_type,
                 project.scale_level,
                 project.business_type,
                 float(project.contract_amount),
+                float(project.contract_amount_excl_tax),
                 float(project.target_margin_rate),
                 project.project_manager.strip(),
+                project.sales_owner.strip(),
+                project.tech_owner.strip(),
                 project.branch,
+                project.start_date.strip(),
+                project.end_date.strip(),
+                int(bool(project.is_confidential)),
+                int(bool(project.confidential_approved)),
+                int(bool(project.low_margin_approved)),
+                project.satisfaction_score,
+                json.dumps(project.custom_fields or {}, ensure_ascii=False),
                 project.status,
                 ts,
                 ts,
             ),
         )
         project_id = int(cur.lastrowid)
+        # 若未指定商机编号，自动生成标准商机立项编号（附件 3）
+        if not project.opportunity_code.strip():
+            opp_code = f"SJ-{ts[:4]}-{project_id:04d}"
+            conn.execute("UPDATE projects SET opportunity_code = ? WHERE id = ?", (opp_code, project_id))
+            project.opportunity_code = opp_code
+
         conn.execute(
             """
             INSERT INTO settlement_and_closeout (
@@ -104,15 +143,26 @@ class ProjectRepo:
         before = existing.to_dict()
         ts = now_iso()
         allowed = {
-            "project_code", "name", "source", "decision_type", "scale_level",
-            "business_type", "contract_amount", "target_margin_rate",
-            "project_manager", "branch", "status",
+            "project_code", "opportunity_code", "contract_no", "initiation_basis",
+            "name", "customer_name", "source", "decision_type", "scale_level",
+            "business_type", "contract_amount", "contract_amount_excl_tax",
+            "target_margin_rate", "project_manager", "sales_owner", "tech_owner",
+            "branch", "start_date", "end_date", "is_confidential",
+            "confidential_approved", "low_margin_approved", "satisfaction_score", "status",
         }
         clauses, params = [], []
         for k, v in updates.items():
-            if k in allowed:
+            if k == "custom_fields" and isinstance(v, dict):
+                merged_cf = dict(existing.custom_fields or {})
+                merged_cf.update(v)
+                clauses.append("custom_fields_json = ?")
+                params.append(json.dumps(merged_cf, ensure_ascii=False))
+            elif k in allowed:
                 clauses.append(f"{k} = ?")
-                params.append(v)
+                if k in ("is_confidential", "confidential_approved", "low_margin_approved"):
+                    params.append(int(bool(v)))
+                else:
+                    params.append(v)
         clauses.append("updated_at = ?")
         params.extend([ts, project_id])
         conn.execute(f"UPDATE projects SET {', '.join(clauses)} WHERE id = ?", params)

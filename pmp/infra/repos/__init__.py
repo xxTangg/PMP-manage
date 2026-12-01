@@ -3,6 +3,7 @@
 from pmp.infra.repos.audit_repo import AuditRepo
 from pmp.infra.repos.baseline_repo import BaselineRepo
 from pmp.infra.repos.change_risk_repo import ChangeRiskRepo
+from pmp.infra.repos.field_def_repo import FieldDefRepo
 from pmp.infra.repos.ledger_repo import LedgerRepo
 from pmp.infra.repos.project_repo import ProjectRepo
 from pmp.infra.repos.settlement_repo import SettlementRepo
@@ -12,6 +13,7 @@ __all__ = [
     "AuditRepo",
     "BaselineRepo",
     "ChangeRiskRepo",
+    "FieldDefRepo",
     "LedgerRepo",
     "ProjectRepo",
     "SettlementRepo",

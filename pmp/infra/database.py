@@ -1,4 +1,4 @@
-"""SQLite 数据库连接、Schema 初始化与 UnitOfWork 统一事务管理。"""
+"""SQLite 数据库连接、Schema 初始化与平滑列迁移（含 field_definitions 表）。"""
 
 from __future__ import annotations
 
@@ -25,15 +25,29 @@ PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS projects (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     project_code TEXT NOT NULL DEFAULT '',
+    opportunity_code TEXT NOT NULL DEFAULT '',
+    contract_no TEXT NOT NULL DEFAULT '',
+    initiation_basis TEXT NOT NULL DEFAULT '',
     name TEXT NOT NULL,
+    customer_name TEXT NOT NULL DEFAULT '',
     source TEXT NOT NULL,
     decision_type TEXT NOT NULL,
     scale_level TEXT NOT NULL,
     business_type TEXT NOT NULL,
     contract_amount REAL NOT NULL DEFAULT 0,
+    contract_amount_excl_tax REAL NOT NULL DEFAULT 0,
     target_margin_rate REAL NOT NULL DEFAULT 20.0,
     project_manager TEXT NOT NULL,
+    sales_owner TEXT NOT NULL DEFAULT '',
+    tech_owner TEXT NOT NULL DEFAULT '',
     branch TEXT NOT NULL,
+    start_date TEXT NOT NULL DEFAULT '',
+    end_date TEXT NOT NULL DEFAULT '',
+    is_confidential INTEGER NOT NULL DEFAULT 0,
+    confidential_approved INTEGER NOT NULL DEFAULT 0,
+    low_margin_approved INTEGER NOT NULL DEFAULT 0,
+    satisfaction_score REAL,
+    custom_fields_json TEXT NOT NULL DEFAULT '{}',
     status TEXT NOT NULL DEFAULT '商机筹备',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -53,6 +67,7 @@ CREATE TABLE IF NOT EXISTS baseline_plans (
     planned_duration_days INTEGER NOT NULL DEFAULT 90,
     actual_elapsed_days INTEGER NOT NULL DEFAULT 0,
     etc_cost REAL NOT NULL DEFAULT 0,
+    cost_items_json TEXT NOT NULL DEFAULT '{}',
     milestones_json TEXT NOT NULL DEFAULT '[]',
     payment_plan_json TEXT NOT NULL DEFAULT '[]',
     change_reason TEXT NOT NULL DEFAULT '',
@@ -65,6 +80,7 @@ CREATE TABLE IF NOT EXISTS timesheet_entries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     project_id INTEGER NOT NULL,
     employee_name TEXT NOT NULL,
+    staff_type TEXT NOT NULL DEFAULT '自有人员',
     work_date TEXT NOT NULL,
     hours REAL NOT NULL,
     work_content TEXT NOT NULL,
@@ -131,6 +147,7 @@ CREATE TABLE IF NOT EXISTS settlement_and_closeout (
     receivable_cleared INTEGER NOT NULL DEFAULT 0,
     archive_checklist_json TEXT NOT NULL DEFAULT '[]',
     archive_completed INTEGER NOT NULL DEFAULT 0,
+    profit_variance_reasons_json TEXT NOT NULL DEFAULT '[]',
     retrospective_notes TEXT NOT NULL DEFAULT '',
     abnormal_close_approved INTEGER NOT NULL DEFAULT 0,
     abnormal_close_reason TEXT NOT NULL DEFAULT '',
@@ -138,6 +155,21 @@ CREATE TABLE IF NOT EXISTS settlement_and_closeout (
     updated_by TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL,
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS field_definitions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    field_key TEXT NOT NULL UNIQUE,
+    label TEXT NOT NULL,
+    field_type TEXT NOT NULL DEFAULT 'text',
+    options_json TEXT NOT NULL DEFAULT '[]',
+    applicable_business_types_json TEXT NOT NULL DEFAULT '[]',
+    applicable_scale_levels_json TEXT NOT NULL DEFAULT '[]',
+    required_stage TEXT NOT NULL DEFAULT '选填',
+    show_in_list INTEGER NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 100,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS audit_logs (
@@ -179,7 +211,6 @@ class Database:
 
     @contextmanager
     def read_session(self) -> Iterator[sqlite3.Connection]:
-        """单连接只读会话，配合批量查询彻底消除 N+1 连接开销。"""
         conn = self.connect()
         try:
             yield conn
@@ -188,7 +219,6 @@ class Database:
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
-        """UnitOfWork 单一原子事务上下文：跨多表写入要么全部提交、要么全部回滚。"""
         conn = self.connect()
         try:
             yield conn
@@ -207,7 +237,24 @@ class Database:
     def init_schema(self) -> None:
         with self.transaction() as conn:
             conn.executescript(SCHEMA_SQL)
+            for col, col_def in [
+                ("opportunity_code", "TEXT NOT NULL DEFAULT ''"),
+                ("contract_no", "TEXT NOT NULL DEFAULT ''"),
+                ("initiation_basis", "TEXT NOT NULL DEFAULT ''"),
+                ("customer_name", "TEXT NOT NULL DEFAULT ''"),
+                ("sales_owner", "TEXT NOT NULL DEFAULT ''"),
+                ("tech_owner", "TEXT NOT NULL DEFAULT ''"),
+                ("contract_amount_excl_tax", "REAL NOT NULL DEFAULT 0"),
+                ("start_date", "TEXT NOT NULL DEFAULT ''"),
+                ("end_date", "TEXT NOT NULL DEFAULT ''"),
+                ("is_confidential", "INTEGER NOT NULL DEFAULT 0"),
+                ("confidential_approved", "INTEGER NOT NULL DEFAULT 0"),
+                ("low_margin_approved", "INTEGER NOT NULL DEFAULT 0"),
+                ("satisfaction_score", "REAL"),
+                ("custom_fields_json", "TEXT NOT NULL DEFAULT '{}'"),
+            ]:
+                self._ensure_column(conn, "projects", col, col_def)
             self._ensure_column(conn, "baseline_plans", "etc_cost", "REAL NOT NULL DEFAULT 0")
-            self._ensure_column(conn, "change_and_risk_records", "owner", "TEXT NOT NULL DEFAULT ''")
-            self._ensure_column(conn, "change_and_risk_records", "due_date", "TEXT NOT NULL DEFAULT ''")
-            self._ensure_column(conn, "change_and_risk_records", "progress_pct", "INTEGER NOT NULL DEFAULT 0")
+            self._ensure_column(conn, "baseline_plans", "cost_items_json", "TEXT NOT NULL DEFAULT '{}'")
+            self._ensure_column(conn, "timesheet_entries", "staff_type", "TEXT NOT NULL DEFAULT '自有人员'")
+            self._ensure_column(conn, "settlement_and_closeout", "profit_variance_reasons_json", "TEXT NOT NULL DEFAULT '[]'")

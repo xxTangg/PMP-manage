@@ -1,9 +1,9 @@
-/** 视图 3：项目详情工作台（3 Tab：概览预测与成本结构 / 工时收支 / 变更整改与审计） */
+/** 视图 3：项目详情工作台（EAC 预测 + 11 项成本偏差 + 涉密/满意度/自定义管理字段 + 90 天分包借款） */
 
-import { state, todayStr } from "../state.js";
-import { alertBadge, api, esc, fmtFullMoney, fmtMoney, getOperator, refreshProjectsCache, toast } from "../api.js";
-import { openAnomalyDrawer } from "../anomaly_drawer.js";
-import { renderSingleProjectCharts } from "../charts.js";
+import { state, todayStr } from "../state.js?v=2.3.0";
+import { alertBadge, api, esc, fmtFullMoney, fmtMoney, getOperator, refreshProjectsCache, toast } from "../api.js?v=2.3.0";
+import { openAnomalyDrawer } from "../anomaly_drawer.js?v=2.3.0";
+import { renderSingleProjectCharts } from "../charts.js?v=2.3.0";
 
 export async function renderProjectDetail(switchView) {
   if (!state.projectsCache.length) await refreshProjectsCache();
@@ -19,45 +19,55 @@ export async function renderProjectDetail(switchView) {
   const p = detail.project;
   const m = detail.metrics;
   const bl = detail.current_baseline;
+  const loan = m.subcontract_loan || { outstanding_loan_amount: 0, max_loan_days: 0, overdue_90_days: false };
   const sealed = p.status === "决算中" || p.status === "已关闭" || p.status === "已终止";
   const el = document.getElementById("view-detail");
 
   el.innerHTML = `
     <div class="card" style="padding:12px 16px;">
-      <div class="filter-bar" style="margin-bottom:0; justify-content:space-between;">
+      <div class="filter-bar" style="margin-bottom:8px; justify-content:space-between;">
         <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
           <strong>切换项目：</strong>
           <select id="detail-project-picker" style="min-width:290px;">
-            ${state.projectsCache.map((x) => `<option value="${x.project.id}" ${x.project.id === p.id ? "selected" : ""}>[${esc(x.project.project_code || "未编号")}] ${esc(x.project.name)} (${esc(x.project.status)})</option>`).join("")}
+            ${state.projectsCache.map((x) => `<option value="${x.project.id}" ${x.project.id === p.id ? "selected" : ""}>[${esc(x.project.project_code || x.project.opportunity_code || "未编号")}] ${esc(x.project.name)} (${esc(x.project.status)})</option>`).join("")}
           </select>
           ${alertBadge(m.overall_alert_level, m.alert_reasons.join(" / ") || "综合健康")}
           <span class="badge ${sealed ? "badge-sealed" : "badge-status"}">${esc(p.status)}</span>
+          ${p.is_confidential ? `<span class="badge ${p.confidential_approved ? "badge-ok" : "badge-红"}">${p.confidential_approved ? "涉密·已定密" : "涉密·待保密办审核"}</span>` : ""}
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <button class="btn btn-secondary btn-sm" id="btn-detail-anomaly">异常归因与整改闭环</button>
-          ${p.status === "商机筹备" ? `<button class="btn btn-primary btn-sm" id="btn-initiate-project">立项转入执行</button>` : ""}
+          ${p.status === "商机筹备" ? `<button class="btn btn-primary btn-sm" id="btn-initiate-project">正式立项转入执行</button>` : ""}
           ${p.status === "已立项执行" ? `<button class="btn btn-secondary btn-sm" data-trans="验收中">推进至验收中</button>` : ""}
           ${(p.status === "已立项执行" || p.status === "验收中") ? `<button class="btn btn-danger btn-sm" data-trans="决算中">进入决算封口</button>` : ""}
           ${p.status === "决算中" ? `<button class="btn btn-primary btn-sm" id="btn-goto-settlement">前往决算复盘与关闭</button>` : ""}
         </div>
       </div>
+      <div class="muted" style="display:flex; flex-wrap:wrap; gap:14px;">
+        <span>商机编号：<strong>${esc(p.opportunity_code || "-")}</strong></span>
+        <span>甲方单位：<strong>${esc(p.customer_name || "未填")}</strong></span>
+        <span>合同号：<strong>${esc(p.contract_no || "-")}</strong>（${esc(p.initiation_basis || "商机阶段")}）</span>
+        <span>分类：<strong>${esc(p.business_type)} · ${esc(p.scale_level)} · ${esc(p.source)} · ${esc(p.decision_type)}</strong></span>
+        <span>满意度：<strong>${p.satisfaction_score != null ? p.satisfaction_score + "分" : "待评价"}</strong></span>
+      </div>
     </div>
 
-    ${p.status === "商机筹备" ? `<div class="banner banner-yellow"><span>规则 1 提示：该项目尚未完成立项或缺少项目编号，系统已自动锁定工时填报、成本/采购录入与变更申请。</span></div>` : ""}
-    ${sealed ? `<div class="banner banner-red"><span>规则 5 封口生效：项目当前处于「${esc(p.status)}」，系统强制拦截新增变更申请、基线预算调整与新增采购/实际成本录入（允许补充回款到账）。</span></div>` : ""}
+    ${p.status === "商机筹备" ? `<div class="banner banner-yellow"><span>第 7/8/61 条提示：该项目尚处商机筹备阶段，系统已锁定工时、成本与变更。正式立项前须录入基线、编号及必填管理字段${p.is_confidential && !p.confidential_approved ? "，且须先通过保密办定密审核" : ""}。</span></div>` : ""}
+    ${loan.overdue_90_days ? `<div class="banner banner-red"><span>第 27 条分包借款红线预警：该项目存在在途分包借款 ${fmtMoney(loan.outstanding_loan_amount)}，最长已达 ${loan.max_loan_days} 天（超过 90 天上限），客户回款到账后须优先冲抵！</span></div>` : ""}
+    ${sealed ? `<div class="banner banner-red"><span>第 50 条封口生效：项目当前处于「${esc(p.status)}」，系统强制拦截新增变更、基线调整与新增采购/成本/借款（允许补充回款与借款冲抵）。</span></div>` : ""}
 
     <div class="kpi-grid">
-      <div class="kpi-card info"><div class="kpi-label">合同金额 / 已确认收入</div><div class="kpi-value">${fmtMoney(m.contract_amount)}</div><div class="kpi-sub">已确认收入 ${fmtMoney(m.recognized_revenue)}</div></div>
-      <div class="kpi-card ${m.cost_alert_level === "红" ? "danger" : m.cost_alert_level === "橙" ? "warn" : "ok"}"><div class="kpi-label">预计完工成本 (EAC)</div><div class="kpi-value">${fmtMoney(m.eac_cost)}</div><div class="kpi-sub">目标 ${fmtMoney(m.target_cost)} · 已发 ${fmtMoney(m.actual_cost)} + 剩余 ${fmtMoney(m.etc_cost)}</div></div>
+      <div class="kpi-card info"><div class="kpi-label">合同金额（含税） / 确认收入</div><div class="kpi-value">${fmtMoney(m.contract_amount)}</div><div class="kpi-sub">已确认收入 ${fmtMoney(m.recognized_revenue)}</div></div>
+      <div class="kpi-card ${m.cost_alert_level === "红" ? "danger" : m.cost_alert_level === "橙" ? "warn" : "ok"}"><div class="kpi-label">预计完工成本 (EAC)</div><div class="kpi-value">${fmtMoney(m.eac_cost)}</div><div class="kpi-sub">目标 ${fmtMoney(m.target_cost)} · 已发 ${fmtMoney(m.actual_cost)} + ETC ${fmtMoney(m.etc_cost)}</div></div>
       <div class="kpi-card ${m.margin_alert ? "danger" : "ok"}"><div class="kpi-label">预计完工毛利率</div><div class="kpi-value ${m.margin_alert ? "text-red" : "text-green"}">${m.estimated_margin_rate}%</div><div class="kpi-sub">控制线 ${m.target_margin_rate}% · ${esc(m.margin_status)}</div></div>
-      <div class="kpi-card ${m.net_cash_flow < 0 ? "danger" : "ok"}"><div class="kpi-label">净现金流（回款 − 现金支出）</div><div class="kpi-value ${m.net_cash_flow < 0 ? "text-red" : "text-green"}">${fmtMoney(m.net_cash_flow)}</div><div class="kpi-sub">回款 ${fmtMoney(m.received_amount)} · 支出 ${fmtMoney(m.cash_outflow_amount)}</div></div>
-      <div class="kpi-card ${m.schedule.alert_level === "红" ? "danger" : m.schedule.alert_level === "橙" ? "warn" : "info"}"><div class="kpi-label">进度偏差（规则 2）</div><div class="kpi-value">${m.schedule.delay_ratio_pct > 0 ? "+" : ""}${m.schedule.delay_ratio_pct}%</div><div class="kpi-sub">${m.schedule.actual_elapsed_days} / ${m.schedule.planned_duration_days} 天 · ${alertBadge(m.schedule.alert_level, m.schedule.label)}</div></div>
+      <div class="kpi-card ${m.net_cash_flow < 0 ? "danger" : "ok"}"><div class="kpi-label">净现金流（回款 − 现金支出）</div><div class="kpi-value ${m.net_cash_flow < 0 ? "text-red" : "text-green"}">${fmtMoney(m.net_cash_flow)}</div><div class="kpi-sub">回款 ${fmtMoney(m.received_amount)} · 在途借款 ${fmtMoney(loan.outstanding_loan_amount)}</div></div>
+      <div class="kpi-card ${m.schedule.alert_level === "红" ? "danger" : m.schedule.alert_level === "橙" ? "warn" : "info"}"><div class="kpi-label">进度偏差（第 17/44 条）</div><div class="kpi-value">${m.schedule.delay_ratio_pct > 0 ? "+" : ""}${m.schedule.delay_ratio_pct}%</div><div class="kpi-sub">${m.schedule.actual_elapsed_days}/${m.schedule.planned_duration_days}天 · ${esc(m.schedule.supervision_owner)}</div></div>
     </div>
 
     <div class="tabs">
-      <button class="tab-btn ${state.detailTab === "overview" ? "active" : ""}" data-tab="overview">概览、EAC 预测与成本结构偏差</button>
-      <button class="tab-btn ${state.detailTab === "cost" ? "active" : ""}" data-tab="cost">工时、人工分摊与收支台账</button>
-      <button class="tab-btn ${state.detailTab === "change" ? "active" : ""}" data-tab="change">变更、整改闭环与审计留痕</button>
+      <button class="tab-btn ${state.detailTab === "overview" ? "active" : ""}" data-tab="overview">概览、EAC 预测与管理字段</button>
+      <button class="tab-btn ${state.detailTab === "cost" ? "active" : ""}" data-tab="cost">工时、分包借款与收支台账</button>
+      <button class="tab-btn ${state.detailTab === "change" ? "active" : ""}" data-tab="change">变更自动分级、整改与审计</button>
     </div>
 
     <div id="detail-tab-body"></div>
@@ -117,6 +127,14 @@ export async function renderProjectDetail(switchView) {
 function renderOverviewTab(container, detail, bl, reload) {
   const p = detail.project;
   const m = detail.metrics;
+  const fieldDefs = (state.meta.management_fields || []).filter((f) => {
+    if (!f.is_active) return false;
+    if (f.applicable_business_types.length && !f.applicable_business_types.includes(p.business_type)) return false;
+    if (f.applicable_scale_levels.length && !f.applicable_scale_levels.includes(p.scale_level)) return false;
+    return true;
+  });
+  const cf = p.custom_fields || {};
+
   container.innerHTML = `
     <div class="grid-2">
       <div class="card">
@@ -128,11 +146,39 @@ function renderOverviewTab(container, detail, bl, reload) {
       </div>
       <div class="card">
         <div class="card-header">
-          <h3><span class="tag-p1">P1</span>项目成本结构与预算偏差图</h3>
+          <h3><span class="tag-p1">P1</span>标准成本科目预算偏差图（附件 5/13）</h3>
           <span class="muted">主要失控项：<strong class="${m.top_overrun_category !== "无超支分项" ? "text-red" : "text-green"}">${esc(m.top_overrun_category)}</strong></span>
         </div>
         <div id="chart-cost-structure" class="chart-box-sm"></div>
       </div>
+    </div>
+
+    <!-- 自定义管理字段、满意度与涉密定密维护 -->
+    <div class="card">
+      <div class="card-header">
+        <h3>项目专项管理字段、客户满意度（附件 19）与涉密定密</h3>
+        <span class="muted">动态加载适用于「${esc(p.business_type)} / ${esc(p.scale_level)}」的管理字段</span>
+      </div>
+      <form id="form-profile-cf" class="form-grid">
+        <div class="form-field"><label>客户满意度得分（0~100，&lt;80橙灯）</label><input name="satisfaction_score" type="number" step="0.5" min="0" max="100" value="${p.satisfaction_score ?? ""}" placeholder="例如 92" /></div>
+        <div class="form-field"><label>合同编号</label><input name="contract_no" value="${esc(p.contract_no || "")}" /></div>
+        <div class="form-field" style="justify-content:center;">
+          <label><input type="checkbox" name="confidential_approved" ${p.confidential_approved ? "checked" : ""} /> 涉密项目已获保密办定密审核</label>
+        </div>
+        ${fieldDefs.map((f) => {
+          const val = cf[f.field_key] ?? "";
+          if (f.field_type === "select") {
+            return `<div class="form-field"><label>${esc(f.label)} <span class="muted">(${esc(f.required_stage)})</span></label>
+              <select data-edit-cf="${esc(f.field_key)}">
+                <option value="">请选择</option>
+                ${f.options.map((o) => `<option value="${esc(o)}" ${String(val) === o ? "selected" : ""}>${esc(o)}</option>`).join("")}
+              </select></div>`;
+          }
+          const itype = f.field_type === "number" ? "number" : f.field_type === "date" ? "date" : "text";
+          return `<div class="form-field"><label>${esc(f.label)} <span class="muted">(${esc(f.required_stage)})</span></label><input type="${itype}" data-edit-cf="${esc(f.field_key)}" value="${esc(val)}" /></div>`;
+        }).join("")}
+        <div style="grid-column:1 / -1;"><button class="btn btn-primary btn-sm" type="submit">保存主档与管理字段</button></div>
+      </form>
     </div>
 
     <div class="grid-2">
@@ -158,17 +204,18 @@ function renderOverviewTab(container, detail, bl, reload) {
             <div class="form-field"><label>预计剩余完工成本 ETC（元）</label><input name="etc_cost" type="number" step="1000" value="${bl.etc_cost || 0}" style="width:170px;" /></div>
             <button class="btn btn-primary btn-sm" type="submit">保存进度与 ETC 并重算 EAC</button>
           </form>
-        ` : `<p class="muted">当前项目尚无目标基线，请在右侧表单录入首版基线（v1）。</p>`}
+        ` : `<p class="muted">当前项目尚无目标基线，请在右侧录入首版基线（v1）。</p>`}
       </div>
 
       <div class="card">
         <div class="card-header"><h3>录入 / 调整目标基线（自动保留历史版本）</h3></div>
         <form id="form-baseline" class="form-grid">
-          <div class="form-field"><label>人力预算（元）</label><input name="labor_budget" type="number" value="${bl ? bl.labor_budget : 300000}" /></div>
-          <div class="form-field"><label>分包/外协（元）</label><input name="subcontract_budget" type="number" value="${bl ? bl.subcontract_budget : 150000}" /></div>
-          <div class="form-field"><label>软硬件/采购（元）</label><input name="procurement_budget" type="number" value="${bl ? bl.procurement_budget : 120000}" /></div>
-          <div class="form-field"><label>差旅/专项（元）</label><input name="travel_special_budget" type="number" value="${bl ? bl.travel_special_budget : 40000}" /></div>
-          <div class="form-field"><label>间接/税费（元）</label><input name="indirect_tax_budget" type="number" value="${bl ? bl.indirect_tax_budget : 40000}" /></div>
+          <div class="form-field"><label>1.1 自有员工成本（元）</label><input name="ci_own_labor" type="number" value="${bl?.cost_items?.["自有员工成本"] ?? bl?.labor_budget ?? 300000}" /></div>
+          <div class="form-field"><label>1.2 劳务派遣成本（元）</label><input name="ci_dispatch_labor" type="number" value="${bl?.cost_items?.["劳务派遣成本"] ?? 0}" /></div>
+          <div class="form-field"><label>1.3 外协服务费（元）</label><input name="ci_subcontract" type="number" value="${bl?.cost_items?.["外协服务费"] ?? bl?.subcontract_budget ?? 150000}" /></div>
+          <div class="form-field"><label>1.4 软硬件采购/租赁（元）</label><input name="ci_procurement" type="number" value="${bl?.cost_items?.["软硬件采购/租赁费"] ?? bl?.procurement_budget ?? 120000}" /></div>
+          <div class="form-field"><label>1.6 差旅/其他直接费（元）</label><input name="ci_travel" type="number" value="${bl?.cost_items?.["其他直接费(差旅/招待/交通)"] ?? bl?.travel_special_budget ?? 40000}" /></div>
+          <div class="form-field"><label>4.2 税费与公摊（元）</label><input name="ci_tax" type="number" value="${bl?.cost_items?.["税费"] ?? bl?.indirect_tax_budget ?? 40000}" /></div>
           <div class="form-field"><label>计划工期（天）</label><input name="planned_duration_days" type="number" value="${bl ? bl.planned_duration_days : 120}" /></div>
           <div class="form-field" style="grid-column:1 / -1;"><label>基线制定/调整依据 *</label><input name="change_reason" required placeholder="例如：立项评审通过 / 补充协议调整目标成本" /></div>
           <div style="grid-column:1 / -1;"><button class="btn btn-primary btn-sm" type="submit">保存为新版本基线</button></div>
@@ -196,6 +243,31 @@ function renderOverviewTab(container, detail, bl, reload) {
   `;
 
   renderSingleProjectCharts("chart-single-forecast", "chart-cost-structure", m);
+
+  document.getElementById("form-profile-cf").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const customFields = {};
+    e.target.querySelectorAll("[data-edit-cf]").forEach((inp) => {
+      customFields[inp.dataset.editCf] = inp.type === "number" && inp.value !== "" ? Number(inp.value) : inp.value;
+    });
+    const scoreRaw = fd.get("satisfaction_score");
+    try {
+      await api(`/api/projects/${p.id}/profile`, {
+        method: "PUT",
+        body: JSON.stringify({
+          contract_no: fd.get("contract_no"),
+          confidential_approved: Boolean(fd.get("confidential_approved")),
+          satisfaction_score: scoreRaw !== "" ? Number(scoreRaw) : null,
+          custom_fields: customFields,
+          operator: getOperator(),
+          reason: "更新主档扩展信息与自定义管理字段",
+        }),
+      });
+      toast("主档与管理字段已更新并重算风险");
+      reload();
+    } catch (err) { toast(err.message, "err"); }
+  });
 
   const fp = document.getElementById("form-progress");
   if (fp) {
@@ -225,11 +297,14 @@ function renderOverviewTab(container, detail, bl, reload) {
       await api(`/api/projects/${p.id}/baselines`, {
         method: "POST",
         body: JSON.stringify({
-          labor_budget: Number(fd.get("labor_budget")),
-          subcontract_budget: Number(fd.get("subcontract_budget")),
-          procurement_budget: Number(fd.get("procurement_budget")),
-          travel_special_budget: Number(fd.get("travel_special_budget")),
-          indirect_tax_budget: Number(fd.get("indirect_tax_budget")),
+          cost_items: {
+            "自有员工成本": Number(fd.get("ci_own_labor") || 0),
+            "劳务派遣成本": Number(fd.get("ci_dispatch_labor") || 0),
+            "外协服务费": Number(fd.get("ci_subcontract") || 0),
+            "软硬件采购/租赁费": Number(fd.get("ci_procurement") || 0),
+            "其他直接费(差旅/招待/交通)": Number(fd.get("ci_travel") || 0),
+            "税费": Number(fd.get("ci_tax") || 0),
+          },
           planned_duration_days: Number(fd.get("planned_duration_days")),
           actual_elapsed_days: bl ? bl.actual_elapsed_days : 0,
           etc_cost: bl ? bl.etc_cost : 0,
@@ -247,21 +322,24 @@ function renderOverviewTab(container, detail, bl, reload) {
 
 function renderCostTab(container, detail, reload) {
   const p = detail.project;
+  const costCats = (state.meta.standard_cost_items || []).map((x) => x.name);
+
   container.innerHTML = `
     <div class="grid-2">
       <div class="card">
         <div class="card-header">
-          <h3>月度人工成本分摊归集</h3>
+          <h3>月度人工成本分摊归集（附件 9：自有 / 劳务分列）</h3>
           <button class="btn btn-primary btn-sm" id="btn-settle-labor">一键归集已审核工时 (${detail.pending_labor_count}条 · ${fmtFullMoney(detail.pending_labor_allocation)})</button>
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>日期</th><th>人员</th><th>工时</th><th>分摊快照</th><th>审核状态</th><th>归集状态</th></tr></thead>
+            <thead><tr><th>日期</th><th>人员 / 类别</th><th>工时</th><th>分摊快照</th><th>审核状态</th><th>归集</th></tr></thead>
             <tbody>
               ${detail.timesheets.length === 0 ? `<tr><td colspan="6" class="muted">暂无工时记录，可前往「一日一填报」录入</td></tr>` :
                 detail.timesheets.map((t) => `<tr>
-                  <td>${esc(t.work_date)}</td><td>${esc(t.employee_name)}</td><td>${t.hours}h</td>
-                  <td>${fmtFullMoney(t.allocated_cost)}</td>
+                  <td>${esc(t.work_date)}</td>
+                  <td>${esc(t.employee_name)}<div class="muted">${esc(t.staff_type || "自有人员")}</div></td>
+                  <td>${t.hours}h</td><td>${fmtFullMoney(t.allocated_cost)}</td>
                   <td><span class="badge ${t.review_status === "已审核" ? "badge-ok" : t.review_status === "异常" ? "badge-红" : "badge-黄"}">${esc(t.review_status)}</span></td>
                   <td>${t.settled_to_ledger ? "已归集" : "待归集"}</td>
                 </tr>`).join("")}
@@ -271,23 +349,25 @@ function renderCostTab(container, detail, reload) {
       </div>
 
       <div class="card">
-        <div class="card-header"><h3>新增成本 / 收入 / 回款 / 现金支出流水</h3></div>
+        <div class="card-header"><h3>新增成本 / 收入 / 回款 / 现金支出 / 分包借款流水</h3></div>
         <form id="form-ledger" class="form-grid">
-          <div class="form-field"><label>台账类型（区分权责与现金口径）</label>
+          <div class="form-field"><label>台账类型（含第 27 条分包借款）</label>
             <select name="entry_type">
-              <option value="实际成本">实际成本（权责口径 · 受规则1/5拦截）</option>
+              <option value="实际成本">实际成本（权责口径 · 受第7/50条拦截）</option>
               <option value="现金支出">现金支出（现金流出 · 计算资金缺口）</option>
+              <option value="分包借款">分包借款（第27条 · 期限≤90天）</option>
+              <option value="借款冲抵">借款冲抵（回款到账优先冲抵）</option>
               <option value="收入确认">收入确认（权责口径）</option>
               <option value="开票记录">开票记录</option>
               <option value="回款到账">回款到账（现金流入）</option>
             </select>
           </div>
-          <div class="form-field"><label>细类（对应 5 大成本分项）</label>
+          <div class="form-field"><label>标准科目（附件 5/13）</label>
             <select name="category">
-              <option value="人力成本">人力成本</option><option value="分包/外协">分包/外协</option>
-              <option value="软硬件/采购">软硬件/采购</option><option value="差旅/专项">差旅/专项</option>
-              <option value="间接/税费">间接/税费</option><option value="阶段结算">阶段结算</option>
+              ${costCats.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("")}
+              <option value="阶段结算">阶段结算</option>
               <option value="合同回款">合同回款</option>
+              <option value="外协加急付款借款">外协加急付款借款</option>
             </select>
           </div>
           <div class="form-field"><label>金额（元）*</label><input name="amount" type="number" step="0.01" required placeholder="例如 150000" /></div>
@@ -302,11 +382,11 @@ function renderCostTab(container, detail, reload) {
       <div class="card-header"><h3>成本与收支流水台账</h3></div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>发生日期</th><th>类型</th><th>细类</th><th>金额</th><th>说明/依据</th><th>操作人</th></tr></thead>
+          <thead><tr><th>发生日期</th><th>类型</th><th>科目/细类</th><th>金额</th><th>说明/依据</th><th>操作人</th></tr></thead>
           <tbody>
             ${detail.ledgers.length === 0 ? `<tr><td colspan="6" class="muted">暂无台账流水</td></tr>` :
               detail.ledgers.map((l) => {
-                const badgeCls = l.entry_type === "实际成本" ? "badge-橙" : l.entry_type === "现金支出" ? "badge-红" : l.entry_type === "回款到账" ? "badge-ok" : "badge-蓝";
+                const badgeCls = l.entry_type === "实际成本" ? "badge-橙" : l.entry_type === "现金支出" || l.entry_type === "分包借款" ? "badge-红" : l.entry_type === "回款到账" || l.entry_type === "借款冲抵" ? "badge-ok" : "badge-蓝";
                 return `<tr>
                   <td>${esc(l.occurred_date)}</td><td><span class="badge ${badgeCls}">${esc(l.entry_type)}</span></td>
                   <td>${esc(l.category)}</td><td><strong>${fmtFullMoney(l.amount)}</strong></td>
@@ -322,7 +402,7 @@ function renderCostTab(container, detail, reload) {
   document.getElementById("btn-settle-labor").addEventListener("click", async () => {
     try {
       await api(`/api/projects/${p.id}/timesheets/settle`, { method: "POST", body: JSON.stringify({ operator: getOperator() }) });
-      toast("已审核工时已按分摊快照归集至实际成本台账");
+      toast("已按自有/劳务分列归集至实际成本台账");
       reload();
     } catch (err) { toast(err.message, "err"); }
   });
@@ -353,16 +433,13 @@ function renderChangeTab(container, detail, reload) {
   container.innerHTML = `
     <div class="grid-2">
       <div class="card">
-        <div class="card-header"><h3>发起变更申请 / 登记整改任务</h3></div>
+        <div class="card-header"><h3>发起变更申请（第12条自动分级） / 登记整改任务</h3></div>
         <form id="form-change-risk" class="form-grid">
           <div class="form-field"><label>记录类型</label>
             <select name="record_type">
-              <option value="变更申请">变更申请（获批自动刷新基线版本）</option>
+              <option value="变更申请">变更申请（>10%自动升重要、>20%自动升重大）</option>
               <option value="风险预警">风险预警（责任人/期限/进度闭环）</option>
             </select>
-          </div>
-          <div class="form-field"><label>变更分级</label>
-            <select name="change_level"><option value="一般变更">一般变更</option><option value="重要变更">重要变更</option><option value="重大变更">重大变更</option></select>
           </div>
           <div class="form-field"><label>类别</label>
             <select name="category">
@@ -377,7 +454,7 @@ function renderChangeTab(container, detail, reload) {
           <div class="form-field"><label>整改/审批期限</label><input name="due_date" type="date" value="${todayStr()}" /></div>
           <div class="form-field"><label>预算影响（元）</label><input name="impact_budget_delta" type="number" value="0" /></div>
           <div class="form-field"><label>工期影响（天）</label><input name="impact_days_delta" type="number" value="0" /></div>
-          <div class="form-field" style="grid-column:1 / -1;"><label>标题 *</label><input name="title" required placeholder="例如：客户新增接口导致采购预算追加 20 万" /></div>
+          <div class="form-field" style="grid-column:1 / -1;"><label>标题 *</label><input name="title" required placeholder="例如：客户新增接口导致预算追加 40 万" /></div>
           <div class="form-field" style="grid-column:1 / -1;"><label>原因说明 / 整改措施</label><textarea name="rectification_plan" rows="2"></textarea></div>
           <div style="grid-column:1 / -1;"><button class="btn btn-primary btn-sm" type="submit">提交记录</button></div>
         </form>
@@ -439,7 +516,6 @@ function renderChangeTab(container, detail, reload) {
         method: "POST",
         body: JSON.stringify({
           record_type: fd.get("record_type"),
-          change_level: fd.get("change_level"),
           category: fd.get("category"),
           alert_level: fd.get("alert_level"),
           owner: fd.get("owner"),
@@ -452,7 +528,7 @@ function renderChangeTab(container, detail, reload) {
           operator: getOperator(),
         }),
       });
-      toast("变更/整改记录已提交并留痕");
+      toast("变更/整改记录已提交（已按第12条自动判定变更分级）");
       reload();
     } catch (err) { toast(err.message, "err"); }
   });

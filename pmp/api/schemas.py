@@ -1,4 +1,4 @@
-"""Pydantic 接口入参校验契约（同时可复用给 AI Tool Schema）。"""
+"""Pydantic 接口入参校验契约（支持两阶段建档、11 项成本、管理字段配置与附件 17 决算归因）。"""
 
 from __future__ import annotations
 
@@ -9,8 +9,33 @@ from pydantic import BaseModel, Field
 
 def to_dict(model: BaseModel) -> Dict[str, Any]:
     if hasattr(model, "model_dump"):
-        return model.model_dump()  # Pydantic v2
+        return model.model_dump()
     return model.dict()  # pragma: no cover
+
+
+class FieldDefinitionRequest(BaseModel):
+    field_key: str
+    label: str
+    field_type: str = "text"
+    options: List[str] = Field(default_factory=list)
+    applicable_business_types: List[str] = Field(default_factory=list)
+    applicable_scale_levels: List[str] = Field(default_factory=list)
+    required_stage: str = "选填"
+    show_in_list: bool = False
+    sort_order: int = 100
+    is_active: bool = True
+
+
+class FieldDefinitionUpdateRequest(BaseModel):
+    label: Optional[str] = None
+    field_type: Optional[str] = None
+    options: Optional[List[str]] = None
+    applicable_business_types: Optional[List[str]] = None
+    applicable_scale_levels: Optional[List[str]] = None
+    required_stage: Optional[str] = None
+    show_in_list: Optional[bool] = None
+    sort_order: Optional[int] = None
+    is_active: Optional[bool] = None
 
 
 class BaselineInput(BaseModel):
@@ -19,6 +44,7 @@ class BaselineInput(BaseModel):
     procurement_budget: float = 0.0
     travel_special_budget: float = 0.0
     indirect_tax_budget: float = 0.0
+    cost_items: Dict[str, float] = Field(default_factory=dict)
     planned_duration_days: int = 90
     actual_elapsed_days: int = 0
     etc_cost: float = 0.0
@@ -31,18 +57,47 @@ class BaselineInput(BaseModel):
 class ProjectCreateRequest(BaseModel):
     name: str
     project_code: str = ""
+    opportunity_code: str = ""
+    contract_no: str = ""
+    initiation_basis: str = ""
+    customer_name: str = ""
     status: str = "商机筹备"
-    source: str = "集团外"
-    decision_type: str = "非战略"
-    scale_level: str = "中型"
-    business_type: str = "系统集成"
+    source: str = "集团外项目"
+    decision_type: str = "非战略性项目"
+    scale_level: str = ""
+    business_type: str = "系统集成类项目"
     contract_amount: float = 0.0
-    target_margin_rate: float = 20.0
+    contract_amount_excl_tax: float = 0.0
+    target_margin_rate: Optional[float] = None
     project_manager: str = "未指定"
+    sales_owner: str = ""
+    tech_owner: str = ""
     branch: str = "华东分公司"
+    start_date: str = ""
+    end_date: str = ""
+    is_confidential: bool = False
+    confidential_approved: bool = False
+    low_margin_approved: bool = False
+    satisfaction_score: Optional[float] = None
+    custom_fields: Dict[str, Any] = Field(default_factory=dict)
     operator: Optional[str] = None
     reason: Optional[str] = None
     baseline: Optional[BaselineInput] = None
+
+
+class ProjectProfileUpdateRequest(BaseModel):
+    contract_no: Optional[str] = None
+    initiation_basis: Optional[str] = None
+    customer_name: Optional[str] = None
+    sales_owner: Optional[str] = None
+    tech_owner: Optional[str] = None
+    is_confidential: Optional[bool] = None
+    confidential_approved: Optional[bool] = None
+    low_margin_approved: Optional[bool] = None
+    satisfaction_score: Optional[float] = None
+    custom_fields: Optional[Dict[str, Any]] = None
+    operator: Optional[str] = None
+    reason: Optional[str] = None
 
 
 class TransitionRequest(BaseModel):
@@ -79,6 +134,7 @@ class TimesheetSettleRequest(BaseModel):
 class TimesheetBatchItem(BaseModel):
     project_id: int
     employee_name: Optional[str] = None
+    staff_type: str = "自有人员"
     work_date: Optional[str] = None
     hours: float
     daily_rate: float = 1200.0
@@ -136,6 +192,7 @@ class SettlementUpdateRequest(BaseModel):
     receivable_cleared: Optional[bool] = None
     archive_checklist: Optional[List[Dict[str, Any]]] = None
     archive_completed: Optional[bool] = None
+    profit_variance_reasons: Optional[List[str]] = None
     retrospective_notes: Optional[str] = None
     abnormal_close_approved: Optional[bool] = None
     abnormal_close_reason: Optional[str] = None

@@ -1,74 +1,210 @@
-/** 新建项目弹窗与 AI 经营风险简报弹窗 */
+/** 两阶段建档弹窗（商机立项 / 正式立项 + 自动规模划档 + 动态管理字段 + 里程碑与回款计划） & AI 经营简报弹窗 */
 
-import { state, todayStr } from "./state.js";
-import { api, esc, getOperator, refreshProjectsCache, toast } from "./api.js";
+import { addDaysStr, state, todayStr } from "./state.js?v=2.3.0";
+import { api, esc, getOperator, refreshProjectsCache, toast } from "./api.js?v=2.3.0";
+import { renderMarkdown } from "./markdown.js?v=2.3.0";
+
+function calcScaleLevel(amount) {
+  const v = Number(amount || 0);
+  if (v >= 10000000) return "重大 (≥1000万)";
+  if (v >= 3000000) return "中型 (300~1000万)";
+  if (v >= 300000) return "小型 (30~300万)";
+  return "零星 (<30万)";
+}
+
+function calcScaleRaw(amount) {
+  const v = Number(amount || 0);
+  if (v >= 10000000) return "重大";
+  if (v >= 3000000) return "中型";
+  if (v >= 300000) return "小型";
+  return "零星";
+}
 
 export function setupNewProjectModal(onProjectCreated) {
   const modal = document.getElementById("modal-new-project");
-  const open = () => modal.classList.remove("hidden");
+  const form = document.getElementById("form-new-project");
+  let milestones = [
+    { name: "需求确认与方案评审", planned_days: 30, status: "未开始" },
+    { name: "系统交付与客户终验", planned_days: 90, status: "未开始" },
+  ];
+  let payments = [
+    { name: "首付款(30%)", planned_date: addDaysStr(15), amount: 900000 },
+    { name: "里程碑款(40%)", planned_date: addDaysStr(75), amount: 1200000 },
+    { name: "终验款(30%)", planned_date: addDaysStr(120), amount: 900000 },
+  ];
+
   const close = () => modal.classList.add("hidden");
+
+  const renderDynamicFields = () => {
+    const bt = document.getElementById("new-proj-business-type").value;
+    const amt = Number(form.querySelector("[name='contract_amount']").value || 0);
+    const scale = calcScaleRaw(amt);
+    const stage = document.getElementById("new-proj-status").value;
+    document.getElementById("new-proj-scale-preview").textContent = calcScaleLevel(amt);
+
+    const defs = (state.meta.management_fields || []).filter((f) => {
+      if (!f.is_active) return false;
+      if (f.applicable_business_types.length && !f.applicable_business_types.includes(bt)) return false;
+      if (f.applicable_scale_levels.length && !f.applicable_scale_levels.includes(scale)) return false;
+      return true;
+    });
+
+    const box = document.getElementById("new-proj-custom-fields");
+    if (!defs.length) {
+      box.innerHTML = `<div class="muted">当前业务类型与规模无额外专项管理字段。</div>`;
+      return;
+    }
+    const stageOrder = { "选填": 0, "商机筹备": 1, "已立项执行": 2, "决算中": 4 };
+    box.innerHTML = `<div class="form-grid">${defs.map((f) => {
+      const isReq = (stageOrder[f.required_stage] || 0) > 0 && (stageOrder[stage] || 0) >= (stageOrder[f.required_stage] || 0);
+      const labelHtml = `${esc(f.label)}${isReq ? ' <span class="text-red">*</span>' : ""}`;
+      if (f.field_type === "select") {
+        return `<div class="form-field"><label>${labelHtml}</label>
+          <select data-cf-key="${esc(f.field_key)}" ${isReq ? "required" : ""}>
+            <option value="">请选择</option>
+            ${f.options.map((o) => `<option value="${esc(o)}">${esc(o)}</option>`).join("")}
+          </select></div>`;
+      }
+      const inpType = f.field_type === "number" ? "number" : f.field_type === "date" ? "date" : "text";
+      return `<div class="form-field"><label>${labelHtml}</label><input type="${inpType}" data-cf-key="${esc(f.field_key)}" ${isReq ? "required" : ""} /></div>`;
+    }).join("")}</div>`;
+  };
+
+  const renderPlanTables = () => {
+    const msBox = document.getElementById("new-proj-milestones");
+    msBox.innerHTML = milestones.map((m, i) => `
+      <div style="display:flex; gap:8px; margin-bottom:6px; align-items:center;">
+        <input data-ms-idx="${i}" data-ms-f="name" value="${esc(m.name)}" placeholder="里程碑阶段名称" style="flex:2; padding:5px 8px; border:1px solid var(--border); border-radius:6px;" />
+        <input data-ms-idx="${i}" data-ms-f="planned_days" type="number" value="${m.planned_days}" placeholder="计划天数" style="width:95px; padding:5px 8px; border:1px solid var(--border); border-radius:6px;" />
+        <button type="button" class="btn btn-secondary btn-sm" data-ms-del="${i}">删</button>
+      </div>`).join("");
+    msBox.querySelectorAll("[data-ms-idx]").forEach((inp) => {
+      inp.addEventListener("change", () => {
+        const i = Number(inp.dataset.msIdx);
+        milestones[i][inp.dataset.msF] = inp.dataset.msF === "planned_days" ? Number(inp.value) : inp.value;
+      });
+    });
+    msBox.querySelectorAll("[data-ms-del]").forEach((b) => {
+      b.addEventListener("click", () => { milestones.splice(Number(b.dataset.msDel), 1); renderPlanTables(); });
+    });
+
+    const pyBox = document.getElementById("new-proj-payments");
+    pyBox.innerHTML = payments.map((p, i) => `
+      <div style="display:flex; gap:8px; margin-bottom:6px; align-items:center;">
+        <input data-py-idx="${i}" data-py-f="name" value="${esc(p.name)}" placeholder="回款节点" style="flex:1.5; padding:5px 8px; border:1px solid var(--border); border-radius:6px;" />
+        <input data-py-idx="${i}" data-py-f="planned_date" type="date" value="${esc(p.planned_date)}" style="width:140px; padding:5px 8px; border:1px solid var(--border); border-radius:6px;" />
+        <input data-py-idx="${i}" data-py-f="amount" type="number" value="${p.amount}" placeholder="金额(元)" style="width:125px; padding:5px 8px; border:1px solid var(--border); border-radius:6px;" />
+        <button type="button" class="btn btn-secondary btn-sm" data-py-del="${i}">删</button>
+      </div>`).join("");
+    pyBox.querySelectorAll("[data-py-idx]").forEach((inp) => {
+      inp.addEventListener("change", () => {
+        const i = Number(inp.dataset.pyIdx);
+        payments[i][inp.dataset.pyF] = inp.dataset.pyF === "amount" ? Number(inp.value) : inp.value;
+      });
+    });
+    pyBox.querySelectorAll("[data-py-del]").forEach((b) => {
+      b.addEventListener("click", () => { payments.splice(Number(b.dataset.pyDel), 1); renderPlanTables(); });
+    });
+  };
+
+  const open = async () => {
+    state.meta = await api("/api/meta");
+    const fill = (id, arr) => {
+      const target = document.getElementById(id);
+      if (target) target.innerHTML = (arr || []).map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
+    };
+    fill("new-proj-business-type", state.meta.business_types);
+    fill("new-proj-source", state.meta.project_sources);
+    fill("new-proj-decision", state.meta.decision_types);
+    fill("new-proj-branch", state.meta.branches);
+    fill("new-proj-basis", state.meta.initiation_basis_types);
+    renderDynamicFields();
+    renderPlanTables();
+    modal.classList.remove("hidden");
+  };
 
   document.getElementById("btn-open-new-project").addEventListener("click", open);
   document.getElementById("btn-close-new-project").addEventListener("click", close);
   document.getElementById("btn-cancel-new-project").addEventListener("click", close);
 
-  const fill = (id, arr) => {
-    document.getElementById(id).innerHTML = arr.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
-  };
-  fill("new-proj-business-type", state.meta.business_types);
-  fill("new-proj-source", state.meta.project_sources);
-  fill("new-proj-decision", state.meta.decision_types);
-  fill("new-proj-scale", state.meta.scale_levels);
-  fill("new-proj-branch", state.meta.branches);
+  document.getElementById("btn-add-ms-row").addEventListener("click", () => {
+    milestones.push({ name: "新里程碑节点", planned_days: 30, status: "未开始" });
+    renderPlanTables();
+  });
+  document.getElementById("btn-add-py-row").addEventListener("click", () => {
+    payments.push({ name: "新回款节点", planned_date: addDaysStr(60), amount: 500000 });
+    renderPlanTables();
+  });
 
   const statusSel = document.getElementById("new-proj-status");
   const blBox = document.getElementById("new-proj-baseline-box");
   statusSel.addEventListener("change", () => {
     blBox.style.display = statusSel.value === "已立项执行" ? "block" : "none";
+    renderDynamicFields();
   });
 
-  document.getElementById("form-new-project").addEventListener("submit", async (e) => {
+  document.getElementById("new-proj-business-type").addEventListener("change", (e) => {
+    const defMargin = (state.meta.default_margin_by_business_type || {})[e.target.value];
+    if (defMargin != null) form.querySelector("[name='target_margin_rate']").value = defMargin;
+    renderDynamicFields();
+  });
+  form.querySelector("[name='contract_amount']").addEventListener("input", renderDynamicFields);
+
+  form.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const fd = new FormData(e.target);
+    const fd = new FormData(form);
     const st = fd.get("status");
-    const contractAmt = Number(fd.get("contract_amount"));
+    const customFields = {};
+    form.querySelectorAll("[data-cf-key]").forEach((inp) => {
+      if (inp.value !== "") customFields[inp.dataset.cfKey] = inp.type === "number" ? Number(inp.value) : inp.value;
+    });
+
     const payload = {
       name: fd.get("name"),
       project_code: fd.get("project_code"),
+      contract_no: fd.get("contract_no"),
+      initiation_basis: fd.get("initiation_basis"),
+      customer_name: fd.get("customer_name"),
       status: st,
       business_type: fd.get("business_type"),
       source: fd.get("source"),
       decision_type: fd.get("decision_type"),
-      scale_level: fd.get("scale_level"),
       branch: fd.get("branch"),
-      contract_amount: contractAmt,
+      contract_amount: Number(fd.get("contract_amount")),
       target_margin_rate: Number(fd.get("target_margin_rate")),
       project_manager: fd.get("project_manager"),
+      sales_owner: fd.get("sales_owner"),
+      tech_owner: fd.get("tech_owner"),
+      is_confidential: Boolean(fd.get("is_confidential")),
+      confidential_approved: Boolean(fd.get("confidential_approved")),
+      custom_fields: customFields,
       operator: getOperator(),
     };
+
     if (st === "已立项执行") {
       payload.baseline = {
-        labor_budget: Number(fd.get("labor_budget")),
-        subcontract_budget: Number(fd.get("subcontract_budget")),
-        procurement_budget: Number(fd.get("procurement_budget")),
-        travel_special_budget: Number(fd.get("travel_special_budget")),
-        indirect_tax_budget: Number(fd.get("indirect_tax_budget")),
-        planned_duration_days: Number(fd.get("planned_duration_days")),
+        cost_items: {
+          "自有员工成本": Number(fd.get("ci_own_labor") || 0),
+          "劳务派遣成本": Number(fd.get("ci_dispatch_labor") || 0),
+          "外协服务费": Number(fd.get("ci_subcontract") || 0),
+          "软硬件采购/租赁费": Number(fd.get("ci_procurement") || 0),
+          "其他直接费(差旅/招待/交通)": Number(fd.get("ci_travel") || 0),
+          "税费": Number(fd.get("ci_tax") || 0),
+        },
+        planned_duration_days: Number(fd.get("planned_duration_days") || 120),
         actual_elapsed_days: 0,
         etc_cost: 0,
-        milestones: [{ name: "立项启动", planned_days: 15, status: "已完成" }],
-        payment_plan: [
-          { name: "首付款(40%)", planned_date: todayStr(), amount: Math.round(contractAmt * 0.4) },
-          { name: "验收款(60%)", planned_date: todayStr(), amount: Math.round(contractAmt * 0.6) },
-        ],
-        change_reason: "立项评审首版基线 v1",
+        milestones: milestones.filter((m) => m.name.trim()),
+        payment_plan: payments.filter((p) => p.name.trim() && p.amount > 0),
+        change_reason: "立项评审首版基线 v1（含里程碑与回款计划）",
       };
     }
+
     try {
       const created = await api("/api/projects", { method: "POST", body: JSON.stringify(payload) });
-      toast(`项目「${created.project.name}」创建成功`);
+      toast(`项目「${created.project.name}」创建成功（自动划档：${created.project.scale_level}项目）`);
       close();
-      e.target.reset();
+      form.reset();
       await refreshProjectsCache();
       onProjectCreated(created.project.id);
     } catch (err) { toast(err.message, "err"); }
@@ -79,18 +215,132 @@ export function setupAIBriefingModal() {
   const modal = document.getElementById("modal-ai-briefing");
   const body = document.getElementById("ai-briefing-body");
   const modeTag = document.getElementById("ai-briefing-mode");
-  const close = () => modal.classList.add("hidden");
+  const latencyEl = document.getElementById("ai-briefing-latency");
+  const reasoningBox = document.getElementById("ai-briefing-reasoning");
+  const reasoningText = document.getElementById("ai-briefing-reasoning-text");
+  const btnRegen = document.getElementById("btn-ai-regen");
+  const btnCopy = document.getElementById("btn-ai-copy");
+  const btnTest = document.getElementById("btn-ai-test");
+
+  let lastMarkdown = "";
+  let activeController = null;
+
+  const close = () => {
+    if (activeController) {
+      activeController.abort();
+      activeController = null;
+    }
+    modal.classList.add("hidden");
+  };
+
+  const runStreamBriefing = async () => {
+    if (activeController) activeController.abort();
+    activeController = new AbortController();
+
+    lastMarkdown = "";
+    let reasoningAcc = "";
+    reasoningBox.classList.add("hidden");
+    reasoningText.textContent = "";
+    latencyEl.textContent = "";
+    modeTag.className = "badge badge-蓝";
+    modeTag.textContent = "正在生成经营简报...";
+    body.innerHTML = `<p class="muted">正在实时汇总确定性经营指标并生成简报...</p>`;
+    btnRegen.disabled = true;
+
+    try {
+      const resp = await fetch("/api/ai/briefing/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: activeController.signal,
+      });
+      if (!resp.ok || !resp.body) {
+        throw new Error(`流式接口返回异常 (${resp.status})`);
+      }
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let buffer = "";
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split("\n\n");
+        buffer = parts.pop() || "";
+
+        for (const chunk of parts) {
+          const line = chunk.trim();
+          if (!line.startsWith("data:")) continue;
+          let ev;
+          try {
+            ev = JSON.parse(line.slice(5).trim());
+          } catch {
+            continue;
+          }
+          if (ev.type === "meta") {
+            if (ev.mode === "llm") {
+              modeTag.className = "badge badge-ok";
+              modeTag.textContent = `DeepSeek 实时分析 · ${ev.model}`;
+            } else {
+              modeTag.className = "badge badge-蓝";
+              modeTag.textContent = "确定性规则引擎汇编";
+            }
+          } else if (ev.type === "reasoning" && ev.delta) {
+            reasoningAcc += ev.delta;
+            reasoningBox.classList.remove("hidden");
+            reasoningText.textContent = reasoningAcc;
+          } else if (ev.type === "content" && ev.delta) {
+            lastMarkdown += ev.delta;
+            body.innerHTML = renderMarkdown(lastMarkdown);
+          } else if (ev.type === "done" && typeof ev.latency_ms === "number") {
+            latencyEl.textContent = ev.latency_ms > 0 ? `耗时 ${(ev.latency_ms / 1000).toFixed(1)}s` : "实时汇编";
+          }
+        }
+      }
+      if (!lastMarkdown) {
+        body.innerHTML = `<div class="banner banner-red">未收到简报内容，请点击“重新生成”重试。</div>`;
+      }
+    } catch (err) {
+      if (err.name === "AbortError") return;
+      modeTag.className = "badge badge-红";
+      modeTag.textContent = "生成失败";
+      body.innerHTML = `<div class="banner banner-red">${esc(err.message)}</div>`;
+    } finally {
+      btnRegen.disabled = false;
+    }
+  };
 
   document.getElementById("btn-close-ai-briefing").addEventListener("click", close);
-  document.getElementById("btn-open-ai-briefing").addEventListener("click", async () => {
+  document.getElementById("modal-ai-briefing-backdrop").addEventListener("click", close);
+  document.getElementById("btn-open-ai-briefing").addEventListener("click", () => {
     modal.classList.remove("hidden");
-    body.textContent = "正在基于确定性规则数据生成经营风险简报...";
+    runStreamBriefing();
+  });
+  btnRegen.addEventListener("click", runStreamBriefing);
+
+  btnCopy.addEventListener("click", async () => {
+    if (!lastMarkdown) {
+      toast("暂无可复制的简报内容", "info");
+      return;
+    }
     try {
-      const res = await api("/api/ai/briefing", { method: "POST" });
-      modeTag.textContent = res.mode === "llm" ? `大模型模式 (${res.model})` : "确定性规则降级模式";
-      body.textContent = res.content;
+      await navigator.clipboard.writeText(lastMarkdown);
+      toast("简报内容已复制到剪贴板");
+    } catch {
+      toast("浏览器未授权剪贴板，请手动选中复制", "info");
+    }
+  });
+
+  btnTest.addEventListener("click", async () => {
+    btnTest.disabled = true;
+    btnTest.textContent = "检测中...";
+    try {
+      const res = await api("/api/ai/test", { method: "POST" });
+      toast(res.message, res.ok ? "ok" : "info");
     } catch (err) {
-      body.textContent = "生成失败：" + err.message;
+      toast(err.message, "err");
+    } finally {
+      btnTest.disabled = false;
+      btnTest.textContent = "测试模型连接";
     }
   });
 }

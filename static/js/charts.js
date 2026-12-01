@@ -1,7 +1,7 @@
 /** 5 张核心离线 ECharts 图表封装（防裁切、防标签重叠、四色图例与双行轴标签） */
 
-import { ALERT_COLORS } from "./state.js";
-import { esc, fmtMoney, shortName, toWan } from "./api.js";
+import { ALERT_COLORS } from "./state.js?v=2.3.0";
+import { esc, fmtMoney, shortName, toWan } from "./api.js?v=2.3.0";
 
 const chartInstances = {};
 

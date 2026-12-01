@@ -1,7 +1,7 @@
-/** 视图 4：“一日一填报”快捷工时页 */
+/** 视图 4：“一日一填报”快捷工时页（附件 9/12：区分自有人员与劳务外包） */
 
-import { state, todayStr } from "../state.js";
-import { api, esc, fmtFullMoney, getOperator, refreshProjectsCache, toast } from "../api.js";
+import { state, todayStr } from "../state.js?v=2.3.0";
+import { api, esc, fmtFullMoney, getOperator, refreshProjectsCache, toast } from "../api.js?v=2.3.0";
 
 export async function renderTimesheetView() {
   await refreshProjectsCache();
@@ -13,6 +13,10 @@ export async function renderTimesheetView() {
   const el = document.getElementById("view-timesheet");
 
   el.innerHTML = `
+    <div class="banner banner-blue">
+      <span>第 31/32 条节点提醒：分支机构每月 3 日前上报上月工时 → 项目管理部与经营管理部双签《自有/劳务外包人工成本分摊表》→ 次月 12 日内交财资部入账。</span>
+    </div>
+
     <div class="card">
       <div class="card-header">
         <h3>一日一填报 — 极简批量提交</h3>
@@ -30,6 +34,12 @@ export async function renderTimesheetView() {
             </select>
           </div>
           <div class="form-field"><label>人员</label><input data-qrow="${idx}" data-field="employee_name" value="${esc(row.employee_name)}" /></div>
+          <div class="form-field"><label>人员类别（附件9）</label>
+            <select data-qrow="${idx}" data-field="staff_type">
+              <option value="自有人员" ${row.staff_type !== "劳务外包" ? "selected" : ""}>自有人员</option>
+              <option value="劳务外包" ${row.staff_type === "劳务外包" ? "selected" : ""}>劳务外包</option>
+            </select>
+          </div>
           <div class="form-field"><label>日期</label><input type="date" data-qrow="${idx}" data-field="work_date" value="${esc(row.work_date)}" /></div>
           <div class="form-field"><label>工时（小时）</label><input type="number" step="0.5" data-qrow="${idx}" data-field="hours" value="${row.hours}" /></div>
           <div class="form-field"><label>人天单价（元）</label><input type="number" step="50" data-qrow="${idx}" data-field="daily_rate" value="${row.daily_rate}" /></div>
@@ -46,12 +56,13 @@ export async function renderTimesheetView() {
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>日期</th><th>项目</th><th>人员</th><th>工时</th><th>分摊快照</th><th>工作内容</th><th>状态</th><th>操作</th></tr></thead>
+          <thead><tr><th>日期</th><th>项目</th><th>人员 / 类别</th><th>工时</th><th>分摊快照</th><th>工作内容</th><th>状态</th><th>操作</th></tr></thead>
           <tbody>
             ${tsRes.items.map((t) => `<tr>
               <td>${esc(t.work_date)}</td>
               <td><strong>${esc(t.project_name)}</strong><div class="muted">${esc(t.project_code)}</div></td>
-              <td>${esc(t.employee_name)}</td><td>${t.hours}h</td><td>${fmtFullMoney(t.allocated_cost)}</td>
+              <td>${esc(t.employee_name)}<div class="muted">${esc(t.staff_type || "自有人员")}</div></td>
+              <td>${t.hours}h</td><td>${fmtFullMoney(t.allocated_cost)}</td>
               <td>${esc(t.work_content)}</td>
               <td><span class="badge ${t.review_status === "已审核" ? "badge-ok" : t.review_status === "异常" ? "badge-红" : "badge-黄"}">${esc(t.review_status)}</span></td>
               <td>
@@ -77,6 +88,7 @@ export async function renderTimesheetView() {
     state.quickRows.push({
       project_id: activeProjects[0] ? activeProjects[0].project.id : "",
       employee_name: "林晓峰",
+      staff_type: "自有人员",
       work_date: todayStr(),
       hours: 8,
       daily_rate: 1400,
@@ -91,6 +103,7 @@ export async function renderTimesheetView() {
       return {
         project_id: Number(selEl ? selEl.value : r.project_id),
         employee_name: r.employee_name,
+        staff_type: r.staff_type || "自有人员",
         work_date: r.work_date,
         hours: Number(r.hours),
         daily_rate: Number(r.daily_rate),
@@ -100,7 +113,7 @@ export async function renderTimesheetView() {
     try {
       await api("/api/timesheets/batch", { method: "POST", body: JSON.stringify({ entries: payloadRows, operator: getOperator() }) });
       toast(`已批量提交 ${payloadRows.length} 条工时记录`);
-      state.quickRows = [{ project_id: "", employee_name: "林晓峰", work_date: todayStr(), hours: 8, daily_rate: 1400, work_content: "" }];
+      state.quickRows = [{ project_id: "", employee_name: "林晓峰", staff_type: "自有人员", work_date: todayStr(), hours: 8, daily_rate: 1400, work_content: "" }];
       renderTimesheetView();
     } catch (err) { toast(err.message, "err"); }
   });

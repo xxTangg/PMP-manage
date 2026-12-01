@@ -13,10 +13,16 @@ services:
       - PMP_HOST=0.0.0.0
       - PMP_PORT=8080
       - PMP_DB_PATH=/app/data/pmp_mvp.db
-      # 可选：接入 OpenAI 兼容协议大模型（未配置时自动使用确定性规则简报降级）
+      # 接入 DeepSeek API（在同目录 .env 文件中填入 DEEPSEEK_API_KEY 即可自动生效）
+      - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
+      - DEEPSEEK_BASE_URL=${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      - DEEPSEEK_MODEL=${DEEPSEEK_MODEL:-deepseek-flash}
+      # 兼容自定义 OpenAI 协议网关 / 内网私有模型（若配置则覆盖上方 DeepSeek 默认项）
       - AI_BASE_URL=${AI_BASE_URL:-}
       - AI_API_KEY=${AI_API_KEY:-}
-      - AI_MODEL=${AI_MODEL:-gpt-4o-mini}
+      - AI_MODEL=${AI_MODEL:-}
+      - AI_REASONING_EFFORT=${AI_REASONING_EFFORT:-}
+      - AI_TIMEOUT_SEC=${AI_TIMEOUT_SEC:-60}
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true

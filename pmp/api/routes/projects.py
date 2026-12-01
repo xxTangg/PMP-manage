@@ -1,4 +1,4 @@
-"""项目、基线、收支台账、变更整改与决算路由。"""
+"""项目、主档扩展、基线、收支台账、变更整改与决算路由。"""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from pmp.api.schemas import (
     LedgerCreateRequest,
     ProgressUpdateRequest,
     ProjectCreateRequest,
+    ProjectProfileUpdateRequest,
     SettlementUpdateRequest,
     TimesheetSettleRequest,
     TransitionRequest,
@@ -31,7 +32,6 @@ def list_projects(
     branch: str = "",
     keyword: str = "",
 ):
-    # 兼容前端查询参数名 status
     st = request.query_params.get("status", status_filter)
     items = request.app.state.container.queries.list_projects(
         business_type=business_type,
@@ -52,6 +52,12 @@ def create_project(request: Request, body: ProjectCreateRequest):
 @router.get("/projects/{project_id}")
 def get_project_detail(request: Request, project_id: int):
     return request.app.state.container.queries.get_project_detail(project_id)
+
+
+@router.put("/projects/{project_id}/profile")
+def update_project_profile(request: Request, project_id: int, body: ProjectProfileUpdateRequest):
+    raw = {k: v for k, v in to_dict(body).items() if v is not None}
+    return request.app.state.container.commands.update_project_profile(project_id, raw)
 
 
 @router.get("/projects/{project_id}/anomaly")

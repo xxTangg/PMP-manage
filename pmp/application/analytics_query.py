@@ -1,4 +1,4 @@
-"""只读查询与经营分析聚合用例（单连接批量预加载，彻底消除 N+1）。"""
+"""只读查询与经营分析聚合用例（1:1 对齐制度元数据、11项成本偏差、质量满意度、90天分包借款与可配置字段）。"""
 
 from __future__ import annotations
 
@@ -11,14 +11,19 @@ from pmp.domain.config import (
     BRANCHES,
     BUSINESS_TYPES,
     DECISION_TYPES,
+    DEFAULT_MARGIN_BY_BUSINESS_TYPE,
+    INITIATION_BASIS_TYPES,
+    PROFIT_VARIANCE_REASONS,
     PROJECT_SOURCES,
     PROJECT_STATUSES,
     SCALE_LEVELS,
+    STANDARD_COST_ITEMS,
 )
 from pmp.domain.models import BaselinePlan, ChangeAndRiskRecord, CostAndCashLedger, Project, SettlementAndCloseout
 from pmp.domain.rules import (
     compute_overall_alert,
     evaluate_cost_and_margin,
+    evaluate_quality_alert,
     evaluate_receivable_overdue,
     evaluate_schedule_alert,
     get_rule_governance_spec,
@@ -28,6 +33,7 @@ from pmp.infra.repos import (
     AuditRepo,
     BaselineRepo,
     ChangeRiskRepo,
+    FieldDefRepo,
     LedgerRepo,
     ProjectRepo,
     SettlementRepo,
@@ -41,18 +47,28 @@ class AnalyticsQuery:
     def __init__(self, db: Database) -> None:
         self.db = db
 
-    @staticmethod
-    def get_metadata() -> Dict[str, Any]:
+    def get_metadata(self) -> Dict[str, Any]:
+        with self.db.read_session() as conn:
+            fields = [f.to_dict() for f in FieldDefRepo.list_all(conn, active_only=False)]
         return {
             "business_types": BUSINESS_TYPES,
+            "default_margin_by_business_type": DEFAULT_MARGIN_BY_BUSINESS_TYPE,
             "project_sources": PROJECT_SOURCES,
             "decision_types": DECISION_TYPES,
             "scale_levels": SCALE_LEVELS,
+            "initiation_basis_types": INITIATION_BASIS_TYPES,
             "project_statuses": PROJECT_STATUSES,
             "branches": BRANCHES,
             "alert_levels": ["蓝", "黄", "橙", "红"],
+            "standard_cost_items": STANDARD_COST_ITEMS,
+            "profit_variance_reasons": PROFIT_VARIANCE_REASONS,
+            "management_fields": fields,
             "rule_governance": get_rule_governance_spec(),
         }
+
+    def list_field_definitions(self, active_only: bool = False) -> List[Dict[str, Any]]:
+        with self.db.read_session() as conn:
+            return [f.to_dict() for f in FieldDefRepo.list_all(conn, active_only=active_only)]
 
     @staticmethod
     def _assemble_project_summary(
@@ -67,13 +83,16 @@ class AnalyticsQuery:
             baseline.planned_duration_days if baseline else 0,
             baseline.actual_elapsed_days if baseline else 0,
         )
-        cost_eval = evaluate_cost_and_margin(project, baseline, ledgers)
+        cost_eval = evaluate_cost_and_margin(project, baseline, ledgers, as_of=as_of)
         receivable_eval = evaluate_receivable_overdue(baseline, cost_eval["received_amount"], as_of=as_of)
+        quality_eval = evaluate_quality_alert(project.satisfaction_score)
 
         open_risks = [
             r for r in changes_risks if r.record_type == "风险预警" and r.approval_status != "已闭环"
         ]
-        overall = compute_overall_alert(schedule_eval, cost_eval, receivable_eval, [r.alert_level for r in open_risks])
+        overall = compute_overall_alert(
+            schedule_eval, cost_eval, receivable_eval, quality_eval, [r.alert_level for r in open_risks]
+        )
 
         return {
             "project": project.to_dict(),
@@ -82,6 +101,7 @@ class AnalyticsQuery:
                 **cost_eval,
                 "schedule": schedule_eval,
                 "receivable": receivable_eval,
+                "quality": quality_eval,
                 "overall_alert_level": overall["overall_alert_level"],
                 "alert_reasons": overall["alert_reasons"],
                 "open_risk_count": len(open_risks),
@@ -107,7 +127,6 @@ class AnalyticsQuery:
         keyword: str = "",
         as_of: Optional[date] = None,
     ) -> List[Dict[str, Any]]:
-        """单连接 5 次批量查询组装全部项目指标，彻底消除 N+1。"""
         with self.db.read_session() as conn:
             projects = ProjectRepo.list_all(conn)
             baselines_map = BaselineRepo.map_all_current(conn)
@@ -127,16 +146,18 @@ class AnalyticsQuery:
                 continue
             if branch and proj.branch != branch:
                 continue
-            if kw and kw not in proj.name.lower() and kw not in proj.project_code.lower() and kw not in proj.project_manager.lower():
+            if (
+                kw
+                and kw not in proj.name.lower()
+                and kw not in proj.project_code.lower()
+                and kw not in proj.project_manager.lower()
+                and kw not in proj.customer_name.lower()
+            ):
                 continue
 
             summary = self._assemble_project_summary(
-                proj,
-                baselines_map.get(pid),
-                ledgers_map.get(pid, []),
-                changes_map.get(pid, []),
-                settlements_map.get(pid),
-                as_of=as_of,
+                proj, baselines_map.get(pid), ledgers_map.get(pid, []),
+                changes_map.get(pid, []), settlements_map.get(pid), as_of=as_of,
             )
             if alert_level and summary["metrics"]["overall_alert_level"] != alert_level:
                 continue
@@ -200,6 +221,7 @@ class AnalyticsQuery:
                 "margin_status": m["margin_status"],
                 "delay_ratio_pct": m["schedule"]["delay_ratio_pct"],
                 "delay_days": m["schedule"]["delay_days"],
+                "schedule_supervision": m["schedule"]["supervision_owner"],
                 "received_amount": m["received_amount"],
                 "cash_outflow_amount": m["cash_outflow_amount"],
                 "net_cash_flow": m["net_cash_flow"],
@@ -207,6 +229,8 @@ class AnalyticsQuery:
                 "total_overdue_amount": m["receivable"]["total_overdue_amount"],
                 "supervision_level": m["receivable"]["supervision_level"],
                 "top_overrun_category": m["top_overrun_category"],
+                "subcontract_loan": m["subcontract_loan"],
+                "quality": m["quality"],
             },
             "overrun_categories": overrun_categories,
             "cost_structure_variance": m["cost_structure_variance"],
@@ -253,14 +277,14 @@ class AnalyticsQuery:
                     monthly_buckets[ym]["actual_cost"] += item.amount
                 elif item.entry_type == "回款到账":
                     monthly_buckets[ym]["received_amount"] += item.amount
-                elif item.entry_type == "现金支出":
+                elif item.entry_type in ("现金支出", "分包借款"):
                     monthly_buckets[ym]["cash_outflow"] += item.amount
 
         alert_counts = {"蓝": 0, "黄": 0, "橙": 0, "红": 0}
         status_counts = {s: 0 for s in PROJECT_STATUSES}
         by_business_type: Dict[str, Dict[str, Any]] = {}
         by_branch: Dict[str, Dict[str, Any]] = {}
-        totals = {k: 0.0 for k in ("contract", "target_cost", "actual_cost", "eac_cost", "received", "cash_outflow", "overdue")}
+        totals = {k: 0.0 for k in ("contract", "target_cost", "actual_cost", "eac_cost", "received", "cash_outflow", "overdue", "loan")}
 
         high_risk_projects, margin_abnormal_projects, overdue_projects = [], [], []
         risk_matrix, cost_profit_forecast = [], []
@@ -295,6 +319,7 @@ class AnalyticsQuery:
             totals["received"] += m["received_amount"]
             totals["cash_outflow"] += m["cash_outflow_amount"]
             totals["overdue"] += m["receivable"]["total_overdue_amount"]
+            totals["loan"] += m["subcontract_loan"]["outstanding_loan_amount"]
 
             for bucket, key_name, key_val in ((by_business_type, "business_type", p["business_type"]), (by_branch, "branch", p["branch"])):
                 if key_val not in bucket:
@@ -405,6 +430,7 @@ class AnalyticsQuery:
                 "total_cash_outflow": round(totals["cash_outflow"], 2),
                 "total_net_cash_flow": round(totals["received"] - totals["cash_outflow"], 2),
                 "total_overdue_amount": round(totals["overdue"], 2),
+                "total_outstanding_loan": round(totals["loan"], 2),
                 "overall_collection_rate_pct": round((totals["received"] / totals["contract"]) * 100.0, 1) if totals["contract"] > 0 else 0.0,
             },
             "rule_governance": get_rule_governance_spec(),

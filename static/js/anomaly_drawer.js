@@ -1,7 +1,8 @@
 /** 异常归因与整改闭环抽屉（发现异常 -> 定位原因 -> 跟踪处置 + AI 建议草案） */
 
-import { state, todayStr } from "./state.js";
-import { alertBadge, api, esc, fmtMoney, getOperator, toast } from "./api.js";
+import { state, todayStr } from "./state.js?v=2.3.0";
+import { alertBadge, api, esc, fmtMoney, getOperator, toast } from "./api.js?v=2.3.0";
+import { renderMarkdown } from "./markdown.js?v=2.3.0";
 
 let onNavigateToDetail = () => {};
 let onAfterMutate = () => {};
@@ -41,7 +42,7 @@ export async function openAnomalyDrawer(projectId) {
           <h4 style="margin:0;"><span class="step-badge">Step 1 · 发现异常</span>风险、预测超支与资金缺口</h4>
           <button class="btn btn-secondary btn-sm" id="btn-drawer-ai-advice">生成 AI 整改建议草案</button>
         </div>
-        <div id="drawer-ai-advice-box" class="banner banner-blue" style="display:none; white-space:pre-line;"></div>
+        <div id="drawer-ai-advice-box" class="ai-advice-card" style="display:none;"></div>
         <div class="kpi-grid" style="margin-bottom:0; grid-template-columns: repeat(2, 1fr);">
           <div class="kpi-card ${d.eac_overrun_pct > 10 ? "danger" : d.eac_overrun_pct > 5 ? "warn" : "ok"}">
             <div class="kpi-label">预计完工成本 (EAC) vs 目标基线</div>
@@ -157,16 +158,57 @@ export async function openAnomalyDrawer(projectId) {
       const btn = e.currentTarget;
       const box = document.getElementById("drawer-ai-advice-box");
       btn.disabled = true;
-      btn.textContent = "生成中...";
+      btn.textContent = "分析生成中...";
+      box.style.display = "block";
+      box.innerHTML = `<p class="muted" style="margin:0;">正在基于该项目成本、进度与逾期回款数据生成归因与整改建议...</p>`;
       try {
         const res = await api(`/api/ai/anomaly-advice/${projectId}`, { method: "POST" });
-        box.style.display = "block";
-        box.textContent = res.content;
+        const modeLabel = res.mode === "llm" ? `DeepSeek · ${esc(res.model)}` : "确定性规则引擎";
+        const modeCls = res.mode === "llm" ? "badge-ok" : "badge-蓝";
+        const latencyText = res.latency_ms > 0 ? `耗时 ${(res.latency_ms / 1000).toFixed(1)}s` : "";
+        const reasoningHtml = res.reasoning_content
+          ? `<details class="ai-reasoning"><summary>查看推理过程</summary><div class="ai-reasoning-text">${esc(res.reasoning_content)}</div></details>`
+          : "";
+        const rect = res.suggested_rectification || null;
+        box.innerHTML = `
+          <div class="ai-advice-header">
+            <div style="display:flex; gap:8px; align-items:center;">
+              <span class="badge ${modeCls}">${modeLabel}</span>
+              ${latencyText ? `<span class="muted">${latencyText}</span>` : ""}
+            </div>
+            ${rect ? `<button type="button" class="btn btn-primary btn-sm" id="btn-apply-ai-rect">采纳并一键回填到下方整改表单</button>` : ""}
+          </div>
+          ${reasoningHtml}
+          <div class="md-body">${renderMarkdown(res.content)}</div>
+        `;
+        const applyBtn = document.getElementById("btn-apply-ai-rect");
+        if (applyBtn && rect) {
+          applyBtn.addEventListener("click", () => {
+            const form = document.getElementById("form-drawer-rect");
+            if (!form) return;
+            const setVal = (name, val) => {
+              const el = form.querySelector(`[name='${name}']`);
+              if (el && val != null) el.value = val;
+            };
+            setVal("category", rect.category);
+            setVal("alert_level", rect.alert_level);
+            setVal("owner", rect.owner);
+            setVal("due_date", rect.due_date);
+            setVal("title", rect.title);
+            setVal("rectification_plan", rect.rectification_plan);
+            form.scrollIntoView({ behavior: "smooth", block: "center" });
+            form.classList.remove("form-highlight");
+            void form.offsetWidth;
+            form.classList.add("form-highlight");
+            toast("已将 AI 整改草案回填至下方表单，核对后点击「派发整改任务并留痕」即可落库");
+          });
+        }
       } catch (err) {
+        box.innerHTML = `<div class="banner banner-red" style="margin:0;">${esc(err.message)}</div>`;
         toast(err.message, "err");
       } finally {
         btn.disabled = false;
-        btn.textContent = "生成 AI 整改建议草案";
+        btn.textContent = "重新生成 AI 整改建议";
       }
     });
 

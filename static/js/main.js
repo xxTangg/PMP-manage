@@ -1,14 +1,16 @@
-/** 前端入口引导：路由切换与 5 大视图调度 */
+/** 前端入口引导：路由切换与 6 大视图调度 */
 
-import { state, VIEW_META } from "./state.js";
-import { api, refreshProjectsCache, toast } from "./api.js";
-import { initAnomalyDrawer } from "./anomaly_drawer.js";
-import { setupAIBriefingModal, setupNewProjectModal } from "./modals.js";
-import { renderDashboard } from "./views/dashboard.js";
-import { renderProjectsList } from "./views/projects.js";
-import { renderProjectDetail } from "./views/detail.js";
-import { renderTimesheetView } from "./views/timesheet.js";
-import { renderSettlementView } from "./views/settlement.js";
+import { state, VIEW_META } from "./state.js?v=2.3.0";
+import { api, refreshProjectsCache, toast } from "./api.js?v=2.3.0";
+import { initAnomalyDrawer } from "./anomaly_drawer.js?v=2.3.0";
+import { initAIAssistant } from "./assistant.js?v=2.3.0";
+import { setupAIBriefingModal, setupNewProjectModal } from "./modals.js?v=2.3.0";
+import { renderDashboard } from "./views/dashboard.js?v=2.3.0";
+import { renderProjectsList } from "./views/projects.js?v=2.3.0";
+import { renderProjectDetail } from "./views/detail.js?v=2.3.0";
+import { renderTimesheetView } from "./views/timesheet.js?v=2.3.0";
+import { renderSettlementView } from "./views/settlement.js?v=2.3.0";
+import { renderGovernanceView } from "./views/governance.js?v=2.3.0";
 
 export function switchView(viewName, projectId) {
   state.currentView = viewName;
@@ -34,6 +36,7 @@ export async function renderCurrentView() {
     else if (state.currentView === "detail") await renderProjectDetail(switchView);
     else if (state.currentView === "timesheet") await renderTimesheetView();
     else if (state.currentView === "settlement") await renderSettlementView();
+    else if (state.currentView === "governance") await renderGovernanceView();
   } catch (err) {
     toast(err.message, "err");
   }
@@ -43,6 +46,7 @@ async function boot() {
   state.meta = await api("/api/meta");
   setupNewProjectModal((pid) => switchView("detail", pid));
   setupAIBriefingModal();
+  initAIAssistant();
   initAnomalyDrawer({
     navigateToDetail: (pid) => switchView("detail", pid),
     afterMutate: () => renderCurrentView(),
@@ -60,4 +64,7 @@ async function boot() {
   await renderDashboard();
 }
 
-boot().catch((err) => toast("初始化失败：" + err.message, "err"));
+boot().catch((err) => {
+  console.error("[PMP boot error]", err);
+  toast("初始化失败：" + err.message, "err");
+});

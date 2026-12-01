@@ -1,7 +1,7 @@
 /** 视图 2：项目台账与筛选列表 */
 
-import { state } from "../state.js";
-import { alertBadge, api, esc, fmtMoney } from "../api.js";
+import { state } from "../state.js?v=2.3.0";
+import { alertBadge, api, esc, fmtMoney } from "../api.js?v=2.3.0";
 
 export async function renderProjectsList(switchView) {
   const q = new URLSearchParams();

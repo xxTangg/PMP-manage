@@ -1,4 +1,4 @@
-"""基线计划与版本快照仓储。"""
+"""基线计划与版本快照仓储（支持 11 项标准成本科目与 5 项汇总联动）。"""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import sqlite3
 from typing import Any, Dict, List, Optional
 
 from pmp.domain.models import BaselinePlan
+from pmp.domain.rules import summarize_cost_items
 from pmp.infra.database import now_iso
 from pmp.infra.repos.audit_repo import AuditRepo
 
@@ -14,7 +15,7 @@ from pmp.infra.repos.audit_repo import AuditRepo
 class BaselineRepo:
     @staticmethod
     def _from_row(row: sqlite3.Row) -> BaselinePlan:
-        keys = row.keys()
+        keys = set(row.keys())
         return BaselinePlan(
             id=row["id"],
             project_id=row["project_id"],
@@ -29,6 +30,7 @@ class BaselineRepo:
             planned_duration_days=row["planned_duration_days"],
             actual_elapsed_days=row["actual_elapsed_days"],
             etc_cost=row["etc_cost"] if "etc_cost" in keys else 0.0,
+            cost_items=json.loads(row["cost_items_json"] or "{}") if "cost_items_json" in keys else {},
             milestones=json.loads(row["milestones_json"] or "[]"),
             payment_plan=json.loads(row["payment_plan_json"] or "[]"),
             change_reason=row["change_reason"],
@@ -54,10 +56,7 @@ class BaselineRepo:
 
     @classmethod
     def map_all_current(cls, conn: sqlite3.Connection) -> Dict[int, BaselinePlan]:
-        """批量预加载全部项目的当前生效基线（消除 N+1）。"""
-        rows = conn.execute(
-            "SELECT * FROM baseline_plans WHERE is_current = 1 ORDER BY version ASC"
-        ).fetchall()
+        rows = conn.execute("SELECT * FROM baseline_plans WHERE is_current = 1 ORDER BY version ASC").fetchall()
         result: Dict[int, BaselinePlan] = {}
         for r in rows:
             bl = cls._from_row(r)
@@ -67,14 +66,22 @@ class BaselineRepo:
     @classmethod
     def create_version(cls, conn: sqlite3.Connection, plan: BaselinePlan, operator: str) -> BaselinePlan:
         ts = now_iso()
-        total = round(
-            float(plan.labor_budget)
-            + float(plan.subcontract_budget)
-            + float(plan.procurement_budget)
-            + float(plan.travel_special_budget)
-            + float(plan.indirect_tax_budget),
-            2,
-        )
+        if plan.cost_items:
+            sums = summarize_cost_items(plan.cost_items)
+            labor = sums["labor_budget"]
+            subcontract = sums["subcontract_budget"]
+            procurement = sums["procurement_budget"]
+            travel = sums["travel_special_budget"]
+            indirect = sums["indirect_tax_budget"]
+            total = sums["total_target_cost"]
+        else:
+            labor = float(plan.labor_budget)
+            subcontract = float(plan.subcontract_budget)
+            procurement = float(plan.procurement_budget)
+            travel = float(plan.travel_special_budget)
+            indirect = float(plan.indirect_tax_budget)
+            total = round(labor + subcontract + procurement + travel + indirect, 2)
+
         prev = cls.get_current(conn, plan.project_id)
         before = prev.to_dict() if prev else {}
         next_version = (prev.version + 1) if prev else 1
@@ -86,21 +93,22 @@ class BaselineRepo:
                 project_id, version, is_current, labor_budget, subcontract_budget,
                 procurement_budget, travel_special_budget, indirect_tax_budget,
                 total_target_cost, planned_duration_days, actual_elapsed_days, etc_cost,
-                milestones_json, payment_plan_json, change_reason, created_by, created_at
-            ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                cost_items_json, milestones_json, payment_plan_json, change_reason, created_by, created_at
+            ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 plan.project_id,
                 next_version,
-                float(plan.labor_budget),
-                float(plan.subcontract_budget),
-                float(plan.procurement_budget),
-                float(plan.travel_special_budget),
-                float(plan.indirect_tax_budget),
+                labor,
+                subcontract,
+                procurement,
+                travel,
+                indirect,
                 total,
                 int(plan.planned_duration_days),
                 int(plan.actual_elapsed_days),
                 float(plan.etc_cost),
+                json.dumps(plan.cost_items or {}, ensure_ascii=False),
                 json.dumps(plan.milestones, ensure_ascii=False),
                 json.dumps(plan.payment_plan, ensure_ascii=False),
                 plan.change_reason or f"基线 v{next_version}",
@@ -109,8 +117,7 @@ class BaselineRepo:
             ),
         )
         plan_id = int(cur.lastrowid)
-        row = conn.execute("SELECT * FROM baseline_plans WHERE id = ?", (plan_id,)).fetchone()
-        created = cls._from_row(row)
+        created = cls._from_row(conn.execute("SELECT * FROM baseline_plans WHERE id = ?", (plan_id,)).fetchone())
         AuditRepo.write(
             conn, plan.project_id, "BaselinePlan", plan_id,
             f"BASELINE_V{next_version}", operator, created.change_reason, before, created.to_dict(),
