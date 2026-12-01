@@ -22,6 +22,8 @@ class AIToolRegistry:
                 project_id=int(kw["project_id"]) if kw.get("project_id") else None,
                 review_status=kw.get("review_status") or None,
             )[:40],
+            "get_project_change_history": lambda project_id: self.queries.get_project_snapshots_and_diff(int(project_id)),
+            "get_policy_rules": lambda **_: self.queries.get_metadata()["rule_governance"],
         }
 
     def _compact_dashboard(self) -> Dict[str, Any]:
@@ -76,7 +78,9 @@ class AIToolRegistry:
                     "top_overrun_category": m["top_overrun_category"],
                     "subcontract_loan_alert": loan.get("alert_level", "蓝"),
                     "unrepaid_loan_amount": loan.get("outstanding_loan_amount", 0.0),
-                    "max_loan_days": loan.get("max_outstanding_days", 0),
+                    "max_loan_days": loan.get("max_loan_days", 0),
+                    "eac_reliable": m.get("eac_reliable", True),
+                    "data_gaps_count": len(item.get("data_gaps") or []),
                 }
             )
         return out
@@ -195,14 +199,34 @@ class AIToolRegistry:
                 "type": "function",
                 "function": {
                     "name": "list_timesheets",
-                    "description": "查询工时填报与审核记录，可按项目 ID 或审核状态（待审核/已审核/已退回）过滤。",
+                    "description": "查询工时填报与审核记录，可按项目 ID 或审核状态（草稿/已审核/异常）过滤。",
                     "parameters": {
                         "type": "object",
                         "properties": {
                             "project_id": {"type": "integer"},
-                            "review_status": {"type": "string", "enum": ["待审核", "已审核", "已退回"]},
+                            "review_status": {"type": "string", "enum": ["草稿", "已审核", "异常"]},
                         },
                     },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "get_project_change_history",
+                    "description": "获取单个项目的历史经营体检快照及最近两期变化复核对比（新增/改善/恶化/基线调整识别）。",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"project_id": {"type": "integer"}},
+                        "required": ["project_id"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "get_policy_rules",
+                    "description": "获取《销售项目管理办法》当前生效的确定性规则版本、阈值与条款说明。",
+                    "parameters": {"type": "object", "properties": {}},
                 },
             },
         ]

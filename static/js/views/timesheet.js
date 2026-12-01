@@ -1,4 +1,4 @@
-/** 视图 4：“一日一填报”快捷工时页（附件 9/12：区分自有人员与劳务外包） */
+/** 视图 4：“一日一填报”快捷工时页（附件 9/12：区分自有人员与劳务外包 + 审核 + 一键归集入账） */
 
 import { state, todayStr } from "../state.js?v=2.3.0";
 import { api, esc, fmtFullMoney, getOperator, refreshProjectsCache, toast } from "../api.js?v=2.3.0";
@@ -10,6 +10,8 @@ export async function renderTimesheetView() {
   );
   const tsRes = await api("/api/timesheets");
   const draftIds = tsRes.items.filter((t) => t.review_status === "草稿").map((t) => t.id);
+  const unsettledApproved = tsRes.items.filter((t) => t.review_status === "已审核" && !t.settled_to_ledger);
+  const unsettledProjectIds = [...new Set(unsettledApproved.map((t) => t.project_id))];
   const el = document.getElementById("view-timesheet");
 
   el.innerHTML = `
@@ -51,8 +53,11 @@ export async function renderTimesheetView() {
 
     <div class="card">
       <div class="card-header">
-        <h3>工时审核列表（共 ${tsRes.items.length} 条，待审核 ${draftIds.length} 条）</h3>
-        <button class="btn btn-success btn-sm" id="btn-approve-all-draft" ${draftIds.length === 0 ? "disabled" : ""}>项目经理一键审核全部草稿 (${draftIds.length})</button>
+        <h3>工时审核与成本归集（共 ${tsRes.items.length} 条，待审核 ${draftIds.length} 条，待归集 ${unsettledApproved.length} 条）</h3>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn btn-success btn-sm" id="btn-approve-all-draft" ${draftIds.length === 0 ? "disabled" : ""}>一键审核全部草稿 (${draftIds.length})</button>
+          <button class="btn btn-primary btn-sm" id="btn-settle-all-approved" ${unsettledApproved.length === 0 ? "disabled" : ""}>一键归集已审核工时入账 (${unsettledApproved.length})</button>
+        </div>
       </div>
       <div class="table-wrap">
         <table>
@@ -69,7 +74,9 @@ export async function renderTimesheetView() {
                 ${t.review_status === "草稿" ? `
                   <button class="btn btn-success btn-sm" data-ts-review="${t.id}" data-rstatus="已审核">通过</button>
                   <button class="btn btn-secondary btn-sm" data-ts-review="${t.id}" data-rstatus="异常">标记异常</button>
-                ` : `<span class="muted">${t.settled_to_ledger ? "已归集" : "待项目归集"}</span>`}
+                ` : (t.review_status === "已审核" && !t.settled_to_ledger ? `
+                  <button class="btn btn-primary btn-sm" data-ts-settle-proj="${t.project_id}">归集入账</button>
+                ` : `<span class="muted">${t.settled_to_ledger ? "已归集入账" : "异常待核查"}</span>`)}
               </td>
             </tr>`).join("")}
           </tbody>
@@ -128,6 +135,35 @@ export async function renderTimesheetView() {
       toast(`已一键审核通过 ${draftIds.length} 条工时`);
       renderTimesheetView();
     } catch (err) { toast(err.message, "err"); }
+  });
+
+  document.getElementById("btn-settle-all-approved").addEventListener("click", async () => {
+    if (!unsettledProjectIds.length) return;
+    try {
+      for (const pid of unsettledProjectIds) {
+        await api(`/api/projects/${pid}/timesheets/settle`, {
+          method: "POST",
+          body: JSON.stringify({ operator: getOperator() }),
+        });
+      }
+      toast(`已将 ${unsettledProjectIds.length} 个项目的已审核工时归集入实际成本台账`);
+      await refreshProjectsCache();
+      renderTimesheetView();
+    } catch (err) { toast(err.message, "err"); }
+  });
+
+  el.querySelectorAll("[data-ts-settle-proj]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await api(`/api/projects/${btn.dataset.tsSettleProj}/timesheets/settle`, {
+          method: "POST",
+          body: JSON.stringify({ operator: getOperator() }),
+        });
+        toast("该项目已审核工时已归集入实际成本台账");
+        await refreshProjectsCache();
+        renderTimesheetView();
+      } catch (err) { toast(err.message, "err"); }
+    });
   });
 
   el.querySelectorAll("[data-ts-review]").forEach((btn) => {

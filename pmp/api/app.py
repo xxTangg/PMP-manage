@@ -8,8 +8,9 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from pmp.ai.client import AIServiceError
 from pmp.api.deps import AppContainer
-from pmp.api.routes import ai, dashboard, fields, projects, timesheets
+from pmp.api.routes import ai, dashboard, fields, imports, projects, timesheets
 from pmp.domain.rules import RuleViolationError
 from pmp.infra.database import DEFAULT_DB_PATH
 
@@ -23,8 +24,8 @@ STATIC_DIR = os.path.join(
 def create_app(db_path: str = DEFAULT_DB_PATH, seed: bool = True) -> FastAPI:
     app = FastAPI(
         title="销售项目管理办法 MVP",
-        description="1:1 对齐《销售项目管理办法》：确定性规则引擎 + 双层管理字段 + 离线 ECharts + AI 外挂扩展层",
-        version="2.1.1",
+        description="AI 项目经营体检工作台：Excel 接入 + 确定性规则引擎 + 五问可解释异常 + 历史快照复核",
+        version="2.2.0",
     )
     app.state.container = AppContainer.build(db_path=db_path, seed=seed)
 
@@ -51,10 +52,15 @@ def create_app(db_path: str = DEFAULT_DB_PATH, seed: bool = True) -> FastAPI:
     async def value_error_handler(_: Request, exc: ValueError) -> JSONResponse:
         return JSONResponse(status_code=400, content={"error": str(exc)})
 
+    @app.exception_handler(AIServiceError)
+    async def ai_service_error_handler(_: Request, exc: AIServiceError) -> JSONResponse:
+        return JSONResponse(status_code=503, content={"error": str(exc), "error_code": "AI_SERVICE_ERROR"})
+
     app.include_router(dashboard.router)
     app.include_router(projects.router)
     app.include_router(timesheets.router)
     app.include_router(fields.router)
+    app.include_router(imports.router)
     app.include_router(ai.router)
 
     if os.path.isdir(STATIC_DIR):

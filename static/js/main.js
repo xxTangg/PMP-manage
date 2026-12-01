@@ -1,4 +1,4 @@
-/** 前端入口引导：路由切换与 6 大视图调度 */
+/** 前端入口引导：路由切换与视图调度 */
 
 import { state, VIEW_META } from "./state.js?v=2.3.0";
 import { api, refreshProjectsCache, toast } from "./api.js?v=2.3.0";
@@ -6,6 +6,7 @@ import { initAnomalyDrawer } from "./anomaly_drawer.js?v=2.3.0";
 import { initAIAssistant } from "./assistant.js?v=2.3.0";
 import { setupAIBriefingModal, setupNewProjectModal } from "./modals.js?v=2.3.0";
 import { renderDashboard } from "./views/dashboard.js?v=2.3.0";
+import { renderImportsView } from "./views/imports.js?v=2.3.0";
 import { renderProjectsList } from "./views/projects.js?v=2.3.0";
 import { renderProjectDetail } from "./views/detail.js?v=2.3.0";
 import { renderTimesheetView } from "./views/timesheet.js?v=2.3.0";
@@ -31,7 +32,8 @@ export function switchView(viewName, projectId) {
 
 export async function renderCurrentView() {
   try {
-    if (state.currentView === "dashboard") await renderDashboard();
+    if (state.currentView === "dashboard") await renderDashboard(switchView);
+    else if (state.currentView === "imports") await renderImportsView(switchView);
     else if (state.currentView === "projects") await renderProjectsList(switchView);
     else if (state.currentView === "detail") await renderProjectDetail(switchView);
     else if (state.currentView === "timesheet") await renderTimesheetView();
@@ -55,13 +57,16 @@ async function boot() {
   document.querySelectorAll(".nav-item").forEach((btn) => {
     btn.addEventListener("click", () => switchView(btn.dataset.view));
   });
+  const gotoImpBtn = document.getElementById("btn-goto-imports");
+  if (gotoImpBtn) gotoImpBtn.addEventListener("click", () => switchView("imports"));
+
   document.getElementById("btn-refresh").addEventListener("click", () => {
     renderCurrentView();
     toast("数据已刷新", "info");
   });
 
   await refreshProjectsCache();
-  await renderDashboard();
+  await renderDashboard(switchView);
 }
 
 boot().catch((err) => {

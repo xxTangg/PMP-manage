@@ -12,45 +12,49 @@
       <div class="brand">
         <div class="brand-logo">PM</div>
         <div>
-          <div class="brand-title">销售项目管理 MVP</div>
-          <div class="brand-sub">制度 1:1 对齐 · 异常闭环</div>
+          <div class="brand-title">项目经营体检</div>
+          <div class="brand-sub">经营异常识别与复核</div>
         </div>
       </div>
 
       <nav class="nav-list" id="main-nav">
-        <button class="nav-item active" data-view="dashboard"><span class="nav-dot"></span><span>1. 经营驾驶舱 / 预警看板</span></button>
-        <button class="nav-item" data-view="projects"><span class="nav-dot"></span><span>2. 项目台账与立项</span></button>
-        <button class="nav-item" data-view="detail"><span class="nav-dot"></span><span>3. 项目详情工作台</span></button>
-        <button class="nav-item" data-view="timesheet"><span class="nav-dot"></span><span>4. 一日一填报（快捷工时）</span></button>
-        <button class="nav-item" data-view="settlement"><span class="nav-dot"></span><span>5. 决算与复盘归档</span></button>
-        <button class="nav-item" data-view="governance"><span class="nav-dot"></span><span>6. 制度口径与管理字段</span></button>
+        <button class="nav-item active" data-view="dashboard"><span class="nav-dot"></span><span>经营总览</span></button>
+        <button class="nav-item" data-view="imports"><span class="nav-dot"></span><span>上传 / 更新 Excel</span></button>
+        <button class="nav-item" data-view="projects"><span class="nav-dot"></span><span>项目台账</span></button>
+        <button class="nav-item" data-view="detail"><span class="nav-dot"></span><span>单项目体检</span></button>
+        <div class="nav-group-label">辅助功能</div>
+        <button class="nav-item" data-view="timesheet"><span class="nav-dot"></span><span>工时填报</span></button>
+        <button class="nav-item" data-view="settlement"><span class="nav-dot"></span><span>决算复盘</span></button>
+        <button class="nav-item" data-view="governance"><span class="nav-dot"></span><span>制度口径</span></button>
       </nav>
 
       <div class="sidebar-footer">
         <div class="operator-box">
-          <label for="global-operator">当前操作人（留痕）</label>
+          <label for="global-operator">当前操作人</label>
           <input id="global-operator" type="text" value="钱总 / 项目管理部" />
         </div>
-        <div class="rule-badge">FastAPI · 离线 ECharts · 双层字段</div>
+        <div class="rule-badge">规则引擎 v2.2</div>
       </div>
     </aside>
 
     <main class="main-content">
       <header class="topbar">
         <div>
-          <h1 id="page-title">经营驾驶舱 / 预警看板</h1>
-          <p id="page-subtitle" class="muted">1:1 对齐《销售项目管理办法》 · 经营异常可识别 · 资金风险可预判 · 管理责任可追踪</p>
+          <h1 id="page-title">经营总览</h1>
+          <p id="page-subtitle" class="muted">快速掌握项目经营状况、定位重点风险并跟踪跨期变化</p>
         </div>
         <div class="topbar-actions">
-          <button class="btn btn-secondary" id="btn-open-ai-briefing">AI 经营风险简报</button>
-          <button class="btn btn-secondary" id="btn-refresh">刷新数据</button>
-          <button class="btn btn-primary" id="btn-open-new-project">+ 新建项目 / 两阶段立项</button>
+          <button class="btn btn-primary" id="btn-goto-imports">上传 / 更新 Excel</button>
+          <button class="btn btn-secondary" id="btn-open-ai-briefing">AI 经营简报</button>
+          <button class="btn btn-ghost" id="btn-refresh">刷新</button>
+          <button class="btn btn-ghost" id="btn-open-new-project">+ 手工建档</button>
         </div>
       </header>
 
       <div id="toast-container" class="toast-container"></div>
 
       <section id="view-dashboard" class="view-section active"></section>
+      <section id="view-imports" class="view-section"></section>
       <section id="view-projects" class="view-section"></section>
       <section id="view-detail" class="view-section"></section>
       <section id="view-timesheet" class="view-section"></section>

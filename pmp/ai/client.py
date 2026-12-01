@@ -1,4 +1,4 @@
-"""统一 OpenAI-Compatible 模型协议客户端（原生支持 DeepSeek V4 / Flash / Pro 及内网私有模型）。"""
+"""DeepSeek 官方 API 客户端（仅允许接入真实 DeepSeek API，严禁模拟或规则降级）。"""
 
 from __future__ import annotations
 
@@ -13,6 +13,31 @@ from urllib.request import Request, urlopen
 
 DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com"
 DEFAULT_DEEPSEEK_MODEL = "deepseek-flash"
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_DOTENV_PATH = os.path.join(_PROJECT_ROOT, ".env")
+
+
+class AIServiceError(RuntimeError):
+    """真实 DeepSeek 大模型未配置或调用失败时抛出的业务异常。"""
+
+
+def _load_dotenv_if_needed(dotenv_path: str = _DOTENV_PATH) -> None:
+    """零依赖读取项目根目录 .env，补齐尚未注入进程环境的 DeepSeek 配置。"""
+    if not os.path.isfile(dotenv_path):
+        return
+    try:
+        with open(dotenv_path, "r", encoding="utf-8") as fh:
+            for raw_line in fh:
+                line = raw_line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, val = line.split("=", 1)
+                key = key.strip()
+                val = val.strip().strip('"').strip("'")
+                if key and key not in os.environ:
+                    os.environ[key] = val
+    except OSError:
+        return
 
 
 @dataclass
@@ -22,41 +47,38 @@ class AIConfig:
     model: str
     provider: str = "deepseek"
     reasoning_effort: str = ""
-    timeout_sec: int = 60
+    timeout_sec: int = 90
 
     @classmethod
     def from_env(cls) -> "AIConfig":
-        deepseek_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
-        generic_key = os.environ.get("AI_API_KEY", "").strip()
-        api_key = deepseek_key or generic_key
-
+        _load_dotenv_if_needed()
+        api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
         base_url = (
-            os.environ.get("AI_BASE_URL", "").strip()
-            or os.environ.get("DEEPSEEK_BASE_URL", "").strip()
+            os.environ.get("DEEPSEEK_BASE_URL", "").strip()
+            or DEFAULT_DEEPSEEK_BASE_URL
         ).rstrip("/")
-        if not base_url and api_key:
-            base_url = DEFAULT_DEEPSEEK_BASE_URL
-
         model = (
-            os.environ.get("AI_MODEL", "").strip()
-            or os.environ.get("DEEPSEEK_MODEL", "").strip()
+            os.environ.get("DEEPSEEK_MODEL", "").strip()
             or DEFAULT_DEEPSEEK_MODEL
         )
-        provider = "deepseek" if "deepseek.com" in base_url else "openai_compatible"
         reasoning_effort = os.environ.get("AI_REASONING_EFFORT", "").strip().lower()
-        timeout_sec = int(os.environ.get("AI_TIMEOUT_SEC", "60"))
+        timeout_sec = int(os.environ.get("AI_TIMEOUT_SEC", "90"))
         return cls(
             base_url=base_url,
             api_key=api_key,
             model=model,
-            provider=provider,
+            provider="deepseek",
             reasoning_effort=reasoning_effort,
             timeout_sec=timeout_sec,
         )
 
     @property
     def enabled(self) -> bool:
-        return bool(self.base_url and self.api_key)
+        return bool(
+            self.api_key
+            and self.api_key != "sk-your-deepseek-api-key"
+            and "api.deepseek.com" in self.base_url
+        )
 
 
 def _format_http_error(exc: HTTPError) -> str:
@@ -69,16 +91,16 @@ def _format_http_error(exc: HTTPError) -> str:
         detail = raw or str(exc)
 
     if exc.code == 401:
-        return f"API Key 鉴权失败（401），请检查 DEEPSEEK_API_KEY 是否填写正确：{detail}"
+        return f"DeepSeek API Key 鉴权失败（401），请检查 DEEPSEEK_API_KEY：{detail}"
     if exc.code == 402:
-        return f"模型账户余额不足（402），请先在 DeepSeek 开放平台充值：{detail}"
+        return f"DeepSeek 账户余额不足（402），请先在 DeepSeek 开放平台充值：{detail}"
     if exc.code == 429:
-        return f"请求触发限流（429），请稍后重试：{detail}"
-    return f"模型接口返回异常（HTTP {exc.code}）：{detail}"
+        return f"DeepSeek 接口触发限流（429），请稍后重试：{detail}"
+    return f"DeepSeek 接口返回异常（HTTP {exc.code}）：{detail}"
 
 
 class OpenAICompatibleClient:
-    """零额外 SDK 依赖的 OpenAI/DeepSeek Chat Completions 适配器（支持普通调用、JSON 输出与 SSE 流式）。"""
+    """零额外 SDK 依赖的 DeepSeek Chat Completions 客户端（普通调用、JSON 输出、Tool Calling 与 SSE 流式）。"""
 
     def __init__(self, config: Optional[AIConfig] = None) -> None:
         self.config = config or AIConfig.from_env()
@@ -86,6 +108,12 @@ class OpenAICompatibleClient:
     @property
     def enabled(self) -> bool:
         return self.config.enabled
+
+    def _ensure_enabled(self) -> None:
+        if not self.enabled:
+            raise AIServiceError(
+                "未配置真实 DeepSeek API Key（或地址非官方 api.deepseek.com），系统已禁止模拟 LLM，请在 .env 中配置 DEEPSEEK_API_KEY。"
+            )
 
     def _build_endpoint(self) -> str:
         base = self.config.base_url.rstrip("/")
@@ -111,7 +139,7 @@ class OpenAICompatibleClient:
             ],
             "stream": stream,
         }
-        if self.config.reasoning_effort in {"none", "low", "high", "max"}:
+        if self.config.reasoning_effort in {"low", "high", "max"}:
             payload["reasoning_effort"] = self.config.reasoning_effort
         if temperature is not None:
             payload["temperature"] = temperature
@@ -141,8 +169,7 @@ class OpenAICompatibleClient:
         max_tokens: Optional[int] = None,
         response_format: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        if not self.enabled:
-            raise RuntimeError("尚未配置大模型密钥，请先在项目根目录 .env 中设置 DEEPSEEK_API_KEY。")
+        self._ensure_enabled()
 
         t0 = time.monotonic()
         payload = self._build_payload(
@@ -158,16 +185,20 @@ class OpenAICompatibleClient:
             with urlopen(req, timeout=self.config.timeout_sec) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
         except HTTPError as exc:
-            raise RuntimeError(_format_http_error(exc)) from exc
-        except URLError as exc:
-            raise RuntimeError(f"无法连接模型接口（网络或超时错误）：{exc.reason}") from exc
+            raise AIServiceError(_format_http_error(exc)) from exc
+        except (URLError, TimeoutError) as exc:
+            reason = getattr(exc, "reason", str(exc))
+            raise AIServiceError(f"无法连接 DeepSeek 接口（网络或超时错误）：{reason}") from exc
 
         choices: List[Dict[str, Any]] = data.get("choices") or []
         if not choices:
-            raise RuntimeError("模型返回为空，请稍后重试。")
+            raise AIServiceError("DeepSeek 返回为空，请稍后重试。")
         msg = choices[0].get("message") or {}
+        content = str(msg.get("content") or "").strip()
+        if not content:
+            raise AIServiceError("DeepSeek 返回正文为空，请稍后重试。")
         return {
-            "content": str(msg.get("content") or "").strip(),
+            "content": content,
             "reasoning_content": str(msg.get("reasoning_content") or "").strip(),
             "model": str(data.get("model") or self.config.model),
             "usage": data.get("usage") or {},
@@ -187,8 +218,7 @@ class OpenAICompatibleClient:
         max_rounds: int = 4,
     ) -> Dict[str, Any]:
         """多轮只读 Function Calling（兼容 DeepSeek 思考模式 reasoning_content 回传）。"""
-        if not self.enabled:
-            raise RuntimeError("尚未配置大模型密钥，请先在项目根目录 .env 中设置 DEEPSEEK_API_KEY。")
+        self._ensure_enabled()
 
         t0 = time.monotonic()
         convo: List[Dict[str, Any]] = [dict(m) for m in messages]
@@ -204,7 +234,7 @@ class OpenAICompatibleClient:
                 "tool_choice": "auto",
                 "temperature": temperature,
             }
-            if self.config.reasoning_effort in {"none", "low", "high", "max"}:
+            if self.config.reasoning_effort in {"low", "high", "max"}:
                 payload["reasoning_effort"] = self.config.reasoning_effort
 
             req = self._build_request(payload)
@@ -212,14 +242,15 @@ class OpenAICompatibleClient:
                 with urlopen(req, timeout=self.config.timeout_sec) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
             except HTTPError as exc:
-                raise RuntimeError(_format_http_error(exc)) from exc
-            except URLError as exc:
-                raise RuntimeError(f"无法连接模型接口（网络或超时错误）：{exc.reason}") from exc
+                raise AIServiceError(_format_http_error(exc)) from exc
+            except (URLError, TimeoutError) as exc:
+                reason = getattr(exc, "reason", str(exc))
+                raise AIServiceError(f"无法连接 DeepSeek 接口（网络或超时错误）：{reason}") from exc
 
             last_model = str(data.get("model") or self.config.model)
             choices = data.get("choices") or []
             if not choices:
-                raise RuntimeError("模型返回为空，请稍后重试。")
+                raise AIServiceError("DeepSeek 返回为空，请稍后重试。")
             msg = choices[0].get("message") or {}
             reasoning = str(msg.get("reasoning_content") or "").strip()
             if reasoning:
@@ -227,8 +258,11 @@ class OpenAICompatibleClient:
 
             tool_calls = msg.get("tool_calls") or []
             if not tool_calls:
+                content = str(msg.get("content") or "").strip()
+                if not content:
+                    raise AIServiceError("DeepSeek 返回正文为空，请稍后重试。")
                 return {
-                    "content": str(msg.get("content") or "").strip(),
+                    "content": content,
                     "reasoning_content": "\n\n".join(reasoning_parts),
                     "tool_calls_used": tools_used,
                     "model": last_model,
@@ -272,11 +306,21 @@ class OpenAICompatibleClient:
             "temperature": temperature,
         }
         req = self._build_request(final_payload)
-        with urlopen(req, timeout=self.config.timeout_sec) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        try:
+            with urlopen(req, timeout=self.config.timeout_sec) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except HTTPError as exc:
+            raise AIServiceError(_format_http_error(exc)) from exc
+        except (URLError, TimeoutError) as exc:
+            reason = getattr(exc, "reason", str(exc))
+            raise AIServiceError(f"无法连接 DeepSeek 接口（网络或超时错误）：{reason}") from exc
+
         msg = (data.get("choices") or [{}])[0].get("message") or {}
+        content = str(msg.get("content") or "").strip()
+        if not content:
+            raise AIServiceError("DeepSeek 多轮工具调用后返回为空，请稍后重试。")
         return {
-            "content": str(msg.get("content") or "").strip(),
+            "content": content,
             "reasoning_content": "\n\n".join(reasoning_parts),
             "tool_calls_used": tools_used,
             "model": str(data.get("model") or last_model),
@@ -291,8 +335,7 @@ class OpenAICompatibleClient:
         temperature: float = 0.2,
         max_tokens: Optional[int] = None,
     ) -> Iterator[Dict[str, Any]]:
-        if not self.enabled:
-            raise RuntimeError("尚未配置大模型密钥，请先在项目根目录 .env 中设置 DEEPSEEK_API_KEY。")
+        self._ensure_enabled()
 
         t0 = time.monotonic()
         payload = self._build_payload(
@@ -306,9 +349,10 @@ class OpenAICompatibleClient:
         try:
             resp = urlopen(req, timeout=self.config.timeout_sec)
         except HTTPError as exc:
-            raise RuntimeError(_format_http_error(exc)) from exc
-        except URLError as exc:
-            raise RuntimeError(f"无法连接模型接口（网络或超时错误）：{exc.reason}") from exc
+            raise AIServiceError(_format_http_error(exc)) from exc
+        except (URLError, TimeoutError) as exc:
+            reason = getattr(exc, "reason", str(exc))
+            raise AIServiceError(f"无法连接 DeepSeek 接口（网络或超时错误）：{reason}") from exc
 
         with resp:
             for raw_line in resp:
@@ -345,21 +389,21 @@ class OpenAICompatibleClient:
                 "ok": False,
                 "provider": self.config.provider,
                 "model": self.config.model,
-                "message": "尚未配置 DEEPSEEK_API_KEY（当前处于确定性规则降级模式）。",
+                "message": "未配置真实 DEEPSEEK_API_KEY（已禁止模拟 LLM 降级）。",
             }
         try:
             res = self.chat_with_meta(
                 "你是连通性检测助手。",
                 "请仅回复“连接正常”四个字。",
                 temperature=0.0,
-                max_tokens=16,
+                max_tokens=32,
             )
             return {
                 "ok": True,
                 "provider": self.config.provider,
                 "model": res["model"],
                 "latency_ms": res["latency_ms"],
-                "message": f"模型 {res['model']} 连接正常（耗时 {res['latency_ms']} ms）。",
+                "message": f"DeepSeek 模型 {res['model']} 连接正常（耗时 {res['latency_ms']} ms）。",
             }
         except Exception as exc:
             return {

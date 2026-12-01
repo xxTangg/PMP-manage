@@ -1,4 +1,4 @@
-"""应用依赖容器：集中管理 Database、读写用例与 AI 编排实例。"""
+"""应用依赖容器：集中管理 Database、读写用例、Excel 导入服务与 AI 编排实例。"""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from pmp.ai.workflows import AIWorkflows
 from pmp.application.analytics_query import AnalyticsQuery
+from pmp.application.excel_import import ExcelImportService
 from pmp.application.project_cmd import ProjectCommands
 from pmp.infra.database import DEFAULT_DB_PATH, Database
 from pmp.infra.seed import seed_demo_data
@@ -16,6 +17,7 @@ class AppContainer:
     db: Database
     queries: AnalyticsQuery
     commands: ProjectCommands
+    imports: ExcelImportService
     ai: AIWorkflows
 
     @classmethod
@@ -25,5 +27,6 @@ class AppContainer:
             seed_demo_data(db)
         queries = AnalyticsQuery(db)
         commands = ProjectCommands(db, queries)
+        imports = ExcelImportService(db, queries)
         ai = AIWorkflows(queries)
-        return cls(db=db, queries=queries, commands=commands, ai=ai)
+        return cls(db=db, queries=queries, commands=commands, imports=imports, ai=ai)

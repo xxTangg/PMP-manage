@@ -114,8 +114,8 @@ export async function renderSettlementView() {
     box.innerHTML = `<p class="muted" style="margin:0;">正在汇总该项目收支毛利、成本分项偏差与回款数据起草复盘初稿...</p>`;
     try {
       const res = await api(`/api/ai/settlement-review/${p.id}`, { method: "POST" });
-      const modeLabel = res.mode === "llm" ? `DeepSeek · ${esc(res.model)}` : "确定性规则引擎";
-      const modeCls = res.mode === "llm" ? "badge-ok" : "badge-蓝";
+      const modeLabel = `DeepSeek · ${esc(res.model)}`;
+      const modeCls = "badge-ok";
       const latencyText = res.latency_ms > 0 ? `耗时 ${(res.latency_ms / 1000).toFixed(1)}s` : "";
       const reasoningHtml = res.reasoning_content
         ? `<details class="ai-reasoning"><summary>查看推理过程</summary><div class="ai-reasoning-text">${esc(res.reasoning_content)}</div></details>`

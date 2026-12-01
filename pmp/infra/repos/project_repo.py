@@ -45,6 +45,8 @@ class ProjectRepo:
             status=row["status"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
+            data_as_of=row["data_as_of"] if "data_as_of" in keys else "",
+            last_import_batch_id=row["last_import_batch_id"] if "last_import_batch_id" in keys else None,
         )
 
     @staticmethod
@@ -62,6 +64,20 @@ class ProjectRepo:
         return cls._from_row(row) if row else None
 
     @classmethod
+    def find_by_code_or_name(cls, conn: sqlite3.Connection, project_code: str = "", name: str = "") -> Optional[Project]:
+        code = (project_code or "").strip()
+        if code:
+            row = conn.execute("SELECT * FROM projects WHERE project_code = ? LIMIT 1", (code,)).fetchone()
+            if row:
+                return cls._from_row(row)
+        nm = (name or "").strip()
+        if nm:
+            row = conn.execute("SELECT * FROM projects WHERE name = ? LIMIT 1", (nm,)).fetchone()
+            if row:
+                return cls._from_row(row)
+        return None
+
+    @classmethod
     def create(cls, conn: sqlite3.Connection, project: Project, operator: str, reason: str = "项目建档") -> Project:
         ts = now_iso()
         cur = conn.execute(
@@ -73,8 +89,8 @@ class ProjectRepo:
                 project_manager, sales_owner, tech_owner, branch,
                 start_date, end_date, is_confidential, confidential_approved,
                 low_margin_approved, satisfaction_score, custom_fields_json,
-                status, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                status, created_at, updated_at, data_as_of, last_import_batch_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 project.project_code.strip(),
@@ -104,6 +120,8 @@ class ProjectRepo:
                 project.status,
                 ts,
                 ts,
+                project.data_as_of or "",
+                project.last_import_batch_id,
             ),
         )
         project_id = int(cur.lastrowid)
@@ -149,6 +167,7 @@ class ProjectRepo:
             "target_margin_rate", "project_manager", "sales_owner", "tech_owner",
             "branch", "start_date", "end_date", "is_confidential",
             "confidential_approved", "low_margin_approved", "satisfaction_score", "status",
+            "data_as_of", "last_import_batch_id",
         }
         clauses, params = [], []
         for k, v in updates.items():

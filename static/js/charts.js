@@ -1,4 +1,4 @@
-/** 5 张核心离线 ECharts 图表封装（防裁切、防标签重叠、四色图例与双行轴标签） */
+/** 5 张核心离线 ECharts 图表封装（恢复原版鲜明配色 · 保留防裁切、防重叠与缺 ETC 灰态区分） */
 
 import { ALERT_COLORS } from "./state.js?v=2.3.0";
 import { esc, fmtMoney, shortName, toWan } from "./api.js?v=2.3.0";
@@ -28,7 +28,7 @@ window.addEventListener("resize", () => {
   });
 });
 
-/** P0 图 1：项目风险矩阵气泡图（四色分系列图例 + 自动防重叠 + 内侧警戒线标签 + Tooltip 防裁切） */
+/** 图 1：项目风险矩阵气泡图 */
 export function renderRiskMatrixChart(domId, matrixItems, onSelectProject) {
   const levels = [
     { key: "红", name: "红灯" },
@@ -72,9 +72,7 @@ export function renderRiskMatrixChart(domId, matrixItems, onSelectProject) {
       },
       labelLayout: { hideOverlap: true },
     };
-    if (idx === 0) {
-      cfg.markLine = markLineConfig;
-    }
+    if (idx === 0) cfg.markLine = markLineConfig;
     return cfg;
   });
 
@@ -87,12 +85,13 @@ export function renderRiskMatrixChart(domId, matrixItems, onSelectProject) {
         confine: true,
         formatter: (params) => {
           const r = params.data.raw;
+          const costLbl = r.eac_reliable ? `EAC预计超支：${r.eac_overrun_pct}% (${fmtMoney(r.eac_variance)})` : `已发成本偏差：${r.cost_overrun_pct}%（缺ETC）`;
           return `<strong>${esc(r.name)}</strong> (${esc(r.project_code)})<br/>
             预警：<strong>${esc(r.overall_alert_level)}灯</strong> · 合同额：${fmtMoney(r.contract_amount)}<br/>
-            进度滞后：${r.delay_ratio_pct}% · EAC预计超支：${r.eac_overrun_pct}% (${fmtMoney(r.eac_variance)})<br/>
+            进度滞后：${r.delay_ratio_pct}% · ${costLbl}<br/>
             主要失控分项：${esc(r.top_overrun_category)}<br/>
             逾期应收：${fmtMoney(r.overdue_amount)} (${esc(r.supervision_level)})<br/>
-            <span style="color:#2563eb;">点击气泡打开异常归因与整改抽屉</span>`;
+            <span style="color:#2563eb;">点击气泡查看异常依据</span>`;
         },
       },
       grid: { left: 56, right: 32, top: 44, bottom: 44 },
@@ -114,7 +113,7 @@ export function renderRiskMatrixChart(domId, matrixItems, onSelectProject) {
   );
 }
 
-/** P0 图 2：回款逾期账龄柱状图（双行 X 轴标签防重叠 + Tooltip 防裁切） */
+/** 图 2：回款逾期账龄柱状图（自然月 4 档） */
 export function renderOverdueAgingChart(domId, agingBuckets, onSelectProject) {
   const agingColors = ["#eab308", "#f97316", "#ef4444", "#991b1b"];
   const xLabels = agingBuckets.map((b) => String(b.label || "").replace(" · ", "\n"));
@@ -138,7 +137,7 @@ export function renderOverdueAgingChart(domId, agingBuckets, onSelectProject) {
       xAxis: {
         type: "category",
         data: xLabels,
-        axisLabel: { interval: 0, fontSize: 11, lineHeight: 15 },
+        axisLabel: { interval: 0, fontSize: 11, lineHeight: 15, hideOverlap: true },
       },
       yAxis: { type: "value", name: "逾期金额 (万元)", splitLine: { lineStyle: { type: "dashed", color: "#e2e8f0" } } },
       series: [
@@ -169,7 +168,7 @@ export function renderOverdueAgingChart(domId, agingBuckets, onSelectProject) {
   );
 }
 
-/** P0 图 3：驾驶舱双组同口径成本与利润预测图 */
+/** 图 3：驾驶舱双组同口径成本与利润预测图 */
 export function renderDashboardForecastCharts(costDomId, profitDomId, cpList, onSelectProject) {
   const names = cpList.map((x) => shortName(x.name, 7));
 
@@ -179,7 +178,7 @@ export function renderDashboardForecastCharts(costDomId, profitDomId, cpList, on
       tooltip: { trigger: "axis", confine: true, axisPointer: { type: "shadow" } },
       legend: { top: 0, textStyle: { fontSize: 11 } },
       grid: { left: 52, right: 16, top: 34, bottom: 48 },
-      xAxis: { type: "category", data: names, axisLabel: { interval: 0, rotate: 14, fontSize: 11 } },
+      xAxis: { type: "category", data: names, axisLabel: { interval: 0, rotate: 14, fontSize: 11, hideOverlap: true } },
       yAxis: { type: "value", name: "万元", splitLine: { lineStyle: { type: "dashed", color: "#e2e8f0" } } },
       series: [
         { name: "目标成本基线", type: "bar", data: cpList.map((x) => toWan(x.target_cost)), itemStyle: { color: "#94a3b8" } },
@@ -189,7 +188,7 @@ export function renderDashboardForecastCharts(costDomId, profitDomId, cpList, on
           type: "bar",
           data: cpList.map((x) => ({
             value: toWan(x.eac_cost),
-            itemStyle: { color: x.eac_overrun_pct > 10 ? "#dc2626" : x.eac_overrun_pct > 5 ? "#f97316" : "#16a34a" },
+            itemStyle: { color: !x.eac_reliable ? "#94a3b8" : x.eac_overrun_pct > 10 ? "#dc2626" : x.eac_overrun_pct > 5 ? "#f97316" : "#16a34a" },
           })),
         },
       ],
@@ -206,7 +205,7 @@ export function renderDashboardForecastCharts(costDomId, profitDomId, cpList, on
       tooltip: { trigger: "axis", confine: true, axisPointer: { type: "shadow" } },
       legend: { top: 0, textStyle: { fontSize: 11 } },
       grid: { left: 52, right: 16, top: 34, bottom: 48 },
-      xAxis: { type: "category", data: names, axisLabel: { interval: 0, rotate: 14, fontSize: 11 } },
+      xAxis: { type: "category", data: names, axisLabel: { interval: 0, rotate: 14, fontSize: 11, hideOverlap: true } },
       yAxis: { type: "value", name: "万元", splitLine: { lineStyle: { type: "dashed", color: "#e2e8f0" } } },
       series: [
         { name: "合同金额", type: "bar", data: cpList.map((x) => toWan(x.contract_amount)), itemStyle: { color: "#cbd5e1" } },
@@ -229,13 +228,13 @@ export function renderDashboardForecastCharts(costDomId, profitDomId, cpList, on
   );
 }
 
-/** P1 图 4：月度权责与现金流双口径趋势图 */
+/** 图 4：月度权责与现金流双口径趋势图 */
 export function renderMonthlyTrendChart(domId, trend) {
   initChart(domId, {
     tooltip: { trigger: "axis", confine: true },
     legend: { top: 0, textStyle: { fontSize: 12 } },
     grid: { left: 58, right: 24, top: 40, bottom: 32 },
-    xAxis: { type: "category", data: trend.map((t) => t.month) },
+    xAxis: { type: "category", data: trend.map((t) => t.month), axisLabel: { hideOverlap: true } },
     yAxis: { type: "value", name: "万元", splitLine: { lineStyle: { type: "dashed", color: "#e2e8f0" } } },
     series: [
       {
@@ -255,15 +254,18 @@ export function renderMonthlyTrendChart(domId, trend) {
   });
 }
 
-/** 单项目成本与利润预测图 + P1 图 5：成本结构与预算偏差图 */
+/** 图 5：单项目成本与利润预测图 + 成本结构与预算偏差图 */
 export function renderSingleProjectCharts(forecastDomId, structureDomId, m) {
+  const eacVal = m.eac_reliable && m.eac_cost != null ? toWan(m.eac_cost) : toWan(m.actual_cost);
+  const eacLbl = m.eac_reliable ? "预计完工EAC" : "已发(缺ETC)";
+
   initChart(forecastDomId, {
     tooltip: { trigger: "axis", confine: true, axisPointer: { type: "shadow" } },
     grid: { left: 54, right: 20, top: 26, bottom: 38 },
     xAxis: {
       type: "category",
-      data: ["目标预算", "已发成本", "预计完工EAC", "合同金额", "预计毛利", "控制线毛利"],
-      axisLabel: { interval: 0, fontSize: 11 },
+      data: ["目标预算", "已发成本", eacLbl, "合同金额", "预计毛利", "控制线毛利"],
+      axisLabel: { interval: 0, fontSize: 11, hideOverlap: true },
     },
     yAxis: { type: "value", name: "万元", splitLine: { lineStyle: { type: "dashed", color: "#e2e8f0" } } },
     series: [
@@ -273,9 +275,9 @@ export function renderSingleProjectCharts(forecastDomId, structureDomId, m) {
         data: [
           { value: toWan(m.target_cost), itemStyle: { color: "#94a3b8" } },
           { value: toWan(m.actual_cost), itemStyle: { color: "#3b82f6" } },
-          { value: toWan(m.eac_cost), itemStyle: { color: m.eac_overrun_pct > 10 ? "#dc2626" : m.eac_overrun_pct > 5 ? "#f97316" : "#16a34a" } },
+          { value: eacVal, itemStyle: { color: !m.eac_reliable ? "#94a3b8" : m.eac_overrun_pct > 10 ? "#dc2626" : m.eac_overrun_pct > 5 ? "#f97316" : "#16a34a" } },
           { value: toWan(m.contract_amount), itemStyle: { color: "#0ea5e9" } },
-          { value: toWan(m.estimated_gross_profit), itemStyle: { color: m.estimated_gross_profit < 0 ? "#dc2626" : m.margin_alert ? "#f97316" : "#16a34a" } },
+          { value: toWan(m.estimated_gross_profit), itemStyle: { color: !m.estimated_gross_profit_reliable ? "#94a3b8" : m.estimated_gross_profit < 0 ? "#dc2626" : m.margin_alert ? "#f97316" : "#16a34a" } },
           { value: toWan(m.target_gross_profit), itemStyle: { color: "#7c3aed" } },
         ],
         label: { show: true, position: "top", fontSize: 11, formatter: "{c}万" },
@@ -283,7 +285,7 @@ export function renderSingleProjectCharts(forecastDomId, structureDomId, m) {
     ],
   });
 
-  const csv = m.cost_structure_variance;
+  const csv = m.cost_structure_variance || [];
   initChart(structureDomId, {
     tooltip: {
       trigger: "axis",
@@ -299,7 +301,7 @@ export function renderSingleProjectCharts(forecastDomId, structureDomId, m) {
     },
     legend: { top: 0, textStyle: { fontSize: 11 } },
     grid: { left: 54, right: 20, top: 32, bottom: 32 },
-    xAxis: { type: "category", data: csv.map((c) => c.category), axisLabel: { interval: 0, fontSize: 11 } },
+    xAxis: { type: "category", data: csv.map((c) => shortName(c.category, 6)), axisLabel: { interval: 0, fontSize: 11, hideOverlap: true } },
     yAxis: { type: "value", name: "万元", splitLine: { lineStyle: { type: "dashed", color: "#e2e8f0" } } },
     series: [
       { name: "目标预算", type: "bar", data: csv.map((c) => toWan(c.budget)), itemStyle: { color: "#94a3b8" } },

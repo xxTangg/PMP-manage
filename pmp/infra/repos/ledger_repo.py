@@ -1,4 +1,4 @@
-"""成本与收支台账仓储。"""
+"""成本与收支台账仓储（支持导入批次、累计/流水口径标记与来源定位）。"""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from pmp.infra.repos.audit_repo import AuditRepo
 class LedgerRepo:
     @staticmethod
     def _from_row(row: sqlite3.Row) -> CostAndCashLedger:
+        keys = set(row.keys())
         return CostAndCashLedger(
             id=row["id"],
             project_id=row["project_id"],
@@ -26,6 +27,9 @@ class LedgerRepo:
             description=row["description"],
             operator=row["operator"],
             created_at=row["created_at"],
+            import_batch_id=row["import_batch_id"] if "import_batch_id" in keys else None,
+            amount_scope=row["amount_scope"] if "amount_scope" in keys else "transaction",
+            source_ref=row["source_ref"] if "source_ref" in keys else "",
         )
 
     @classmethod
@@ -50,14 +54,27 @@ class LedgerRepo:
         return grouped
 
     @classmethod
+    def delete_cumulative_for_project(cls, conn: sqlite3.Connection, project_id: int, entry_types: List[str]) -> int:
+        """当同项目再次上传累计口径台账时，清理上一批累计快照流水以避免重复累加。"""
+        if not entry_types:
+            return 0
+        placeholders = ",".join("?" for _ in entry_types)
+        cur = conn.execute(
+            f"DELETE FROM cost_and_cash_ledger WHERE project_id = ? AND amount_scope = 'cumulative' AND entry_type IN ({placeholders})",
+            [project_id, *entry_types],
+        )
+        return int(cur.rowcount)
+
+    @classmethod
     def create(cls, conn: sqlite3.Connection, item: CostAndCashLedger, operator: str) -> CostAndCashLedger:
         ts = now_iso()
         cur = conn.execute(
             """
             INSERT INTO cost_and_cash_ledger (
                 project_id, entry_type, category, amount, occurred_date,
-                planned_due_date, payment_milestone, description, operator, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                planned_due_date, payment_milestone, description, operator, created_at,
+                import_batch_id, amount_scope, source_ref
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 item.project_id,
@@ -70,6 +87,9 @@ class LedgerRepo:
                 item.description,
                 operator,
                 ts,
+                item.import_batch_id,
+                item.amount_scope or "transaction",
+                item.source_ref or "",
             ),
         )
         item_id = int(cur.lastrowid)

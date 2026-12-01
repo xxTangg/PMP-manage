@@ -118,6 +118,7 @@ export function setupNewProjectModal(onProjectCreated) {
     fill("new-proj-decision", state.meta.decision_types);
     fill("new-proj-branch", state.meta.branches);
     fill("new-proj-basis", state.meta.initiation_basis_types);
+    blBox.style.display = statusSel.value === "已立项执行" ? "block" : "none";
     renderDynamicFields();
     renderPlanTables();
     modal.classList.remove("hidden");
@@ -126,6 +127,8 @@ export function setupNewProjectModal(onProjectCreated) {
   document.getElementById("btn-open-new-project").addEventListener("click", open);
   document.getElementById("btn-close-new-project").addEventListener("click", close);
   document.getElementById("btn-cancel-new-project").addEventListener("click", close);
+  const newProjBackdrop = modal.querySelector(".modal-backdrop");
+  if (newProjBackdrop) newProjBackdrop.addEventListener("click", close);
 
   document.getElementById("btn-add-ms-row").addEventListener("click", () => {
     milestones.push({ name: "新里程碑节点", planned_days: 30, status: "未开始" });
@@ -254,11 +257,13 @@ export function setupAIBriefingModal() {
         signal: activeController.signal,
       });
       if (!resp.ok || !resp.body) {
-        throw new Error(`流式接口返回异常 (${resp.status})`);
+        const errBody = await resp.json().catch(() => ({}));
+        throw new Error(errBody.error || errBody.detail || `DeepSeek 流式接口返回异常 (${resp.status})`);
       }
       const reader = resp.body.getReader();
       const decoder = new TextDecoder("utf-8");
       let buffer = "";
+      let streamError = "";
 
       while (true) {
         const { value, done } = await reader.read();
@@ -277,13 +282,8 @@ export function setupAIBriefingModal() {
             continue;
           }
           if (ev.type === "meta") {
-            if (ev.mode === "llm") {
-              modeTag.className = "badge badge-ok";
-              modeTag.textContent = `DeepSeek 实时分析 · ${ev.model}`;
-            } else {
-              modeTag.className = "badge badge-蓝";
-              modeTag.textContent = "确定性规则引擎汇编";
-            }
+            modeTag.className = "badge badge-ok";
+            modeTag.textContent = `DeepSeek 实时分析 · ${ev.model}`;
           } else if (ev.type === "reasoning" && ev.delta) {
             reasoningAcc += ev.delta;
             reasoningBox.classList.remove("hidden");
@@ -291,13 +291,20 @@ export function setupAIBriefingModal() {
           } else if (ev.type === "content" && ev.delta) {
             lastMarkdown += ev.delta;
             body.innerHTML = renderMarkdown(lastMarkdown);
+          } else if (ev.type === "error") {
+            streamError = ev.message || "DeepSeek 调用失败";
+            modeTag.className = "badge badge-红";
+            modeTag.textContent = "DeepSeek 调用失败";
+            body.innerHTML = `<div class="banner banner-red">${esc(streamError)}</div>`;
           } else if (ev.type === "done" && typeof ev.latency_ms === "number") {
-            latencyEl.textContent = ev.latency_ms > 0 ? `耗时 ${(ev.latency_ms / 1000).toFixed(1)}s` : "实时汇编";
+            latencyEl.textContent = ev.latency_ms > 0 ? `耗时 ${(ev.latency_ms / 1000).toFixed(1)}s` : "";
           }
         }
       }
-      if (!lastMarkdown) {
-        body.innerHTML = `<div class="banner banner-red">未收到简报内容，请点击“重新生成”重试。</div>`;
+      if (!lastMarkdown && !streamError) {
+        modeTag.className = "badge badge-红";
+        modeTag.textContent = "生成失败";
+        body.innerHTML = `<div class="banner banner-red">未收到 DeepSeek 简报内容，请点击“重新生成”重试。</div>`;
       }
     } catch (err) {
       if (err.name === "AbortError") return;

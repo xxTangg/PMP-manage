@@ -1,5 +1,6 @@
-/** 视图 1：经营驾驶舱 / 预警看板（P0 3图 + P1 趋势图 + 异常闭环清单） */
+/** 首页：经营总览（四层信息架构：经营概况 -> 重点关注项目 -> 经营变化 -> 专题分析图表） */
 
+import { state } from "../state.js?v=2.3.0";
 import { alertBadge, api, esc, fmtMoney } from "../api.js?v=2.3.0";
 import { openAnomalyDrawer } from "../anomaly_drawer.js?v=2.3.0";
 import {
@@ -9,131 +10,319 @@ import {
   renderRiskMatrixChart,
 } from "../charts.js?v=2.3.0";
 
-export async function renderDashboard() {
-  const data = await api("/api/dashboard");
+const SEV_WEIGHT = { "红": 3, "橙": 2, "黄": 1, "未评估": 0.5, "蓝": 0 };
+
+function summarizeProjectRow(item) {
+  const p = item.project;
+  const m = item.metrics;
+  const findings = item.findings || [];
+  const gaps = item.data_gaps || [];
+  const lc = item.latest_change || null;
+  const topFinding = findings[0] || null;
+
+  const overdueAmt = Number((m.receivable && m.receivable.total_overdue_amount) || 0);
+  const costVar = Math.max(0, Number(m.eac_reliable ? m.eac_variance : m.cost_variance) || 0);
+  const delayDays = Number((m.schedule && m.schedule.max_milestone_delay_days) || 0);
+  const delayPct = Number((m.schedule && m.schedule.delay_ratio_pct) || 0);
+  const isStale = gaps.some((g) => g.gap_key === "stale_data");
+  const trend = lc ? lc.overall_trend : "单期数据";
+  const isWorsened = trend.includes("恶化") || trend.includes("新增");
+  const isImprovedOpen = trend.includes("部分改善") || (trend.includes("改善") && findings.length > 0);
+
+  // 核心异常一句摘要
+  let coreIssue = "暂无预警异常";
+  let keyImpact = "—";
+  if (topFinding) {
+    coreIssue = `${topFinding.risk_type}：${topFinding.title}`;
+    const parts = [];
+    if (costVar > 0) parts.push(`超支 ${fmtMoney(costVar)}`);
+    if (overdueAmt > 0) parts.push(`逾期 ${fmtMoney(overdueAmt)}`);
+    if (delayDays > 0) parts.push(`里程碑延期 ${delayDays}天`);
+    else if (delayPct >= 25) parts.push(`工期滞后 +${delayPct}%`);
+    keyImpact = parts.slice(0, 2).join(" / ") || (topFinding.impact_amount > 0 ? fmtMoney(topFinding.impact_amount) : "见详情");
+  } else if (m.overall_alert_level === "未评估" || gaps.length > 0) {
+    coreIssue = `数据不足（缺 ${gaps.length} 项核心字段）`;
+    keyImpact = "暂无法完整判定";
+  }
+
+  // 综合业务优先级分值：风险等级 + 经营影响金额（万元）+ 较上期恶化加权
+  const impactWan = (overdueAmt + costVar) / 10000;
+  const compositeScore =
+    (SEV_WEIGHT[m.overall_alert_level] || 0) * 1000 +
+    (isWorsened ? 350 : 0) +
+    Math.min(500, impactWan) +
+    delayDays * 0.8;
+
+  return {
+    id: p.id,
+    name: p.name,
+    code: p.project_code || "未编号",
+    manager: p.project_manager,
+    branch: p.branch,
+    status: p.status,
+    alertLevel: m.overall_alert_level,
+    coreIssue,
+    keyImpact,
+    trend,
+    isWorsened,
+    isImprovedOpen,
+    isStale,
+    dataAsOf: m.as_of_date,
+    gapsCount: gaps.length,
+    findingsCount: findings.length,
+    overdueAmt,
+    costVar,
+    delayDays,
+    compositeScore,
+  };
+}
+
+export async function renderDashboard(switchView) {
+  const [data, projRes] = await Promise.all([api("/api/dashboard"), api("/api/projects")]);
   const k = data.kpi;
-  const gov = data.rule_governance;
   const charts = data.charts;
+  const allRows = (projRes.items || []).map(summarizeProjectRow);
   const el = document.getElementById("view-dashboard");
 
+  // 筛选重点关注项目
+  const focusCandidates = allRows.filter((r) => {
+    const flt = state.dashboardFocusFilter;
+    if (flt === "red") return r.alertLevel === "红";
+    if (flt === "orange") return r.alertLevel === "橙";
+    if (flt === "worsened") return r.isWorsened;
+    if (flt === "data_gap") return r.gapsCount > 0 || r.alertLevel === "未评估";
+    // 默认：展示红/橙风险、较上期恶化或未评估项目
+    return r.alertLevel === "红" || r.alertLevel === "橙" || r.isWorsened || r.alertLevel === "未评估";
+  });
+
+  // 业务依据排序
+  focusCandidates.sort((a, b) => {
+    const s = state.dashboardFocusSort;
+    if (s === "overdue") return b.overdueAmt - a.overdueAmt || b.compositeScore - a.compositeScore;
+    if (s === "cost") return b.costVar - a.costVar || b.compositeScore - a.compositeScore;
+    if (s === "delay") return b.delayDays - a.delayDays || b.compositeScore - a.compositeScore;
+    return b.compositeScore - a.compositeScore;
+  });
+
+  // 第三层：经营变化四类轻量聚合
+  const newlyAdded = allRows.filter((r) => r.trend.includes("新增"));
+  const worsenedList = allRows.filter((r) => r.trend.includes("恶化"));
+  const improvedOpenList = allRows.filter((r) => r.isImprovedOpen);
+  const staleOrGapList = allRows.filter((r) => r.isStale || r.gapsCount > 0);
+
+  const renderBucketLinks = (list, emptyText) => {
+    if (!list.length) return `<div class="muted">${emptyText}</div>`;
+    return list.slice(0, 3).map((r) =>
+      `<button type="button" class="change-link" data-anomaly-id="${r.id}">
+        <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(r.name)}</span>
+        <span class="muted" style="flex-shrink:0;">${esc(r.isStale ? "数据过期" : r.alertLevel)}</span>
+      </button>`
+    ).join("");
+  };
+
   el.innerHTML = `
-    <div class="rule-strip">
-      <strong>口径说明（${esc(gov.policy_name)}）：</strong>
-      <span>成本/EAC超支：橙 &gt;${gov.cost_overrun_thresholds_pct.orange}% / 红 &gt;${gov.cost_overrun_thresholds_pct.red}%</span>
-      <span>进度滞后：黄 ≥${gov.schedule_delay_thresholds_pct.yellow}% / 橙 ≥${gov.schedule_delay_thresholds_pct.orange}% / 红 ≥${gov.schedule_delay_thresholds_pct.red}%</span>
-      <span>回款督办：1/3/6/9个月四档</span>
-      <span>资金缺口 = 累计回款 − 累计现金支出（独立于权责成本）</span>
+    <div class="meta-strip">
+      <span>统计范围：<strong>全部在管项目 ${k.total_projects} 个</strong>（已评估 ${k.evaluated_projects} 个${k.unassessed_count ? `，待补数据 ${k.unassessed_count} 个` : ""}）</span>
+      <span>数据截止：<strong>${esc(k.as_of_date)}</strong></span>
+      <span>规则口径：<strong>v${esc(k.rule_version || "2.2.0")}</strong></span>
+      ${k.data_gap_project_count ? `<span>存在数据缺失：<strong>${k.data_gap_project_count} 个项目</strong>（未直接认定违规）</span>` : ""}
     </div>
 
+    <!-- 第一层：经营概况（简洁白卡，仅真实异常用强调色） -->
     <div class="kpi-grid">
-      <div class="kpi-card ok">
-        <div class="kpi-label">全局项目健康度（蓝+黄）</div>
-        <div class="kpi-value">${k.health_rate_pct}%</div>
-        <div class="kpi-sub">共 ${k.total_projects} 个项目（蓝 ${k.blue_count} / 黄 ${k.yellow_count}）</div>
+      <div class="kpi-card">
+        <div class="kpi-label">在管项目与合同总额</div>
+        <div class="kpi-value">${fmtMoney(k.total_contract_amount)}</div>
+        <div class="kpi-sub">在管 ${k.total_projects} 项 · 健康度 ${k.health_rate_pct}%</div>
       </div>
-      <div class="kpi-card danger">
-        <div class="kpi-label">红 / 橙高风险预警项目</div>
-        <div class="kpi-value text-red">${k.red_count} 红 / ${k.orange_count} 橙</div>
-        <div class="kpi-sub">点击下方气泡或清单直达异常整改闭环</div>
+      <div class="kpi-card">
+        <div class="kpi-label">重点风险项目</div>
+        <div class="kpi-value ${k.red_count > 0 ? "text-red" : k.orange_count > 0 ? "text-orange" : ""}">${k.red_count} 红 / ${k.orange_count} 橙</div>
+        <div class="kpi-sub">黄灯 ${k.yellow_count} · 正常 ${k.blue_count}${k.unassessed_count ? ` · 未评估 ${k.unassessed_count}` : ""}</div>
       </div>
-      <div class="kpi-card info">
-        <div class="kpi-label">预计完工总成本 (EAC) / 目标基线</div>
-        <div class="kpi-value">${fmtMoney(k.total_eac_cost)}</div>
-        <div class="kpi-sub">目标 ${fmtMoney(k.total_target_cost)} · 已发生 ${fmtMoney(k.total_actual_cost)}</div>
+      <div class="kpi-card">
+        <div class="kpi-label">累计实际成本 / 完工预测</div>
+        <div class="kpi-value">${fmtMoney(k.total_actual_cost)}</div>
+        <div class="kpi-sub">目标 ${fmtMoney(k.total_target_cost)} · 预测 ${fmtMoney(k.total_eac_cost)}${k.eac_unreliable_count ? `（${k.eac_unreliable_count}项缺ETC）` : ""}</div>
       </div>
-      <div class="kpi-card ${k.total_net_cash_flow < 0 ? "danger" : "ok"}">
-        <div class="kpi-label">全局净现金流（回款 − 现金支出）</div>
-        <div class="kpi-value ${k.total_net_cash_flow < 0 ? "text-red" : "text-green"}">${fmtMoney(k.total_net_cash_flow)}</div>
-        <div class="kpi-sub">已回款 ${fmtMoney(k.total_received_amount)} · 现金支出 ${fmtMoney(k.total_cash_outflow)}</div>
+      <div class="kpi-card">
+        <div class="kpi-label">逾期回款（≥1自然月）</div>
+        <div class="kpi-value ${k.total_overdue_amount > 0 ? "text-red" : ""}">${fmtMoney(k.total_overdue_amount)}</div>
+        <div class="kpi-sub">整体回款率 ${k.overall_collection_rate_pct}% · 已回款 ${fmtMoney(k.total_received_amount)}</div>
       </div>
-      <div class="kpi-card warn">
-        <div class="kpi-label">回款逾期总额（≥1个月）</div>
-        <div class="kpi-value text-red">${fmtMoney(k.total_overdue_amount)}</div>
-        <div class="kpi-sub">整体回款率 ${k.overall_collection_rate_pct}% / 合同总额 ${fmtMoney(k.total_contract_amount)}</div>
-      </div>
-    </div>
-
-    <div class="grid-2">
-      <div class="card">
-        <div class="card-header">
-          <h3><span class="tag-p0">P0</span>项目风险矩阵气泡图（哪些项目最危险？涉及多少钱？）</h3>
-          <span class="muted">气泡大小=合同额 · 点击气泡打开整改闭环</span>
-        </div>
-        <div id="chart-risk-matrix" class="chart-box"></div>
-      </div>
-      <div class="card">
-        <div class="card-header">
-          <h3><span class="tag-p0">P0</span>回款逾期账龄柱状图（哪些钱收不回来？需要谁督办？）</h3>
-          <span class="muted">按制度 4 档督办分级 · 点击柱子定位逾期项目</span>
-        </div>
-        <div id="chart-overdue-aging" class="chart-box"></div>
+      <div class="kpi-card">
+        <div class="kpi-label">项目净现金流</div>
+        <div class="kpi-value ${k.total_net_cash_flow < 0 ? "text-red" : ""}">${fmtMoney(k.total_net_cash_flow)}</div>
+        <div class="kpi-sub">回款 ${fmtMoney(k.total_received_amount)} − 现金支出 ${fmtMoney(k.total_cash_outflow)}</div>
       </div>
     </div>
 
+    <!-- 第二层：重点关注项目（核心主区） -->
     <div class="card">
       <div class="card-header">
-        <h3><span class="tag-p0">P0</span>项目成本与利润预测图（重点风险 Top 6 · 拆分为两组同口径对比）</h3>
-        <span class="muted">左图看「是否突破目标成本(EAC)」 · 右图看「最终会不会亏(预计完工毛利 vs 控制线)」 · 点击柱子下钻</span>
-      </div>
-      <div class="grid-2" style="margin-bottom:0;">
         <div>
-          <div class="muted" style="margin-bottom:6px; font-weight:600;">组 A（成本预测口径）：目标预算 vs 已发生成本 vs 预计完工成本 (EAC)</div>
-          <div id="chart-cost-forecast" class="chart-box-sm"></div>
+          <h3>重点关注项目</h3>
+          <div class="muted">按风险等级、经营影响金额与恶化趋势综合排序 · 点击行直接查看异常依据</div>
         </div>
-        <div>
-          <div class="muted" style="margin-bottom:6px; font-weight:600;">组 B（收入与利润口径）：合同额 vs 确认收入 vs 预计完工毛利 vs 控制线毛利</div>
-          <div id="chart-profit-forecast" class="chart-box-sm"></div>
+        <div class="filter-bar" style="margin-bottom:0;">
+          <div class="seg-tabs" id="focus-filter-tabs">
+            ${[
+              ["all", `重点 (${allRows.filter((r) => r.alertLevel === "红" || r.alertLevel === "橙" || r.isWorsened || r.alertLevel === "未评估").length})`],
+              ["red", `红灯 (${k.red_count})`],
+              ["orange", `橙灯 (${k.orange_count})`],
+              ["worsened", `恶化/新增 (${allRows.filter((r) => r.isWorsened).length})`],
+              ["data_gap", `数据待补 (${staleOrGapList.length})`],
+            ].map(([val, lbl]) => `<button type="button" class="seg-tab ${state.dashboardFocusFilter === val ? "active" : ""}" data-focus-flt="${val}">${lbl}</button>`).join("")}
+          </div>
+          <select id="focus-sort-select" aria-label="排序依据">
+            <option value="composite" ${state.dashboardFocusSort === "composite" ? "selected" : ""}>排序：综合影响优先</option>
+            <option value="overdue" ${state.dashboardFocusSort === "overdue" ? "selected" : ""}>排序：逾期金额优先</option>
+            <option value="cost" ${state.dashboardFocusSort === "cost" ? "selected" : ""}>排序：成本超支优先</option>
+            <option value="delay" ${state.dashboardFocusSort === "delay" ? "selected" : ""}>排序：里程碑延期优先</option>
+          </select>
         </div>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-header">
-        <h3><span class="tag-p1">P1</span>月度收入、成本、回款与现金流出趋势图（经营状况在改善还是恶化？）</h3>
-        <span class="muted">严格区分「权责口径：确认收入/实际成本」与「现金口径：回款到账/现金支出/净现金流」</span>
-      </div>
-      <div id="chart-monthly-trend" class="chart-box"></div>
-    </div>
-
-    <div class="card">
-      <div class="card-header">
-        <h3>高风险异常项目清单与整改跟踪（点击行直接打开异常闭环抽屉）</h3>
-        <span class="muted">发现异常 → 定位成本/账款原因 → 责任人/措施/期限闭环</span>
       </div>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>预警</th><th>项目名称 / 编号</th><th>项目经理 / 分支</th><th>预计完工超支 (EAC)</th>
-              <th>主要失控成本项</th><th>进度滞后</th><th>逾期应收 / 资金缺口</th><th>在途整改</th><th>操作</th>
+              <th>项目名称</th>
+              <th>风险等级</th>
+              <th>核心异常</th>
+              <th>关键经营影响</th>
+              <th>较上期变化</th>
+              <th style="width:92px;">操作</th>
             </tr>
           </thead>
           <tbody>
-            ${data.high_risk_projects.length === 0 ? `<tr><td colspan="9" class="muted">当前无红橙预警项目</td></tr>` :
-              data.high_risk_projects.map((p) => `<tr class="clickable" data-anomaly-id="${p.id}">
-                <td>${alertBadge(p.overall_alert_level)}</td>
-                <td><strong>${esc(p.name)}</strong><div class="muted">${esc(p.project_code)} · ${esc(p.status)}</div></td>
-                <td>${esc(p.project_manager)}<div class="muted">${esc(p.branch)}</div></td>
-                <td class="${p.eac_overrun_pct > 10 ? "text-red" : p.eac_overrun_pct > 5 ? "text-orange" : ""}">${p.eac_overrun_pct >= 0 ? "+" : ""}${p.eac_overrun_pct}%<div class="muted">${p.eac_variance >= 0 ? "+" : ""}${fmtMoney(p.eac_variance)}</div></td>
-                <td>${esc(p.top_overrun_category)}</td>
-                <td class="${p.delay_ratio_pct >= 50 ? "text-red" : ""}">${p.delay_ratio_pct > 0 ? "+" : ""}${p.delay_ratio_pct}%</td>
-                <td><span class="${p.overdue_amount > 0 ? "text-red" : ""}">逾期 ${fmtMoney(p.overdue_amount)}</span><div class="muted">缺口 ${fmtMoney(p.cash_gap)}</div></td>
-                <td><span class="badge ${p.open_risk_count > 0 ? "badge-橙" : "badge-status"}">${p.open_risk_count} 项</span></td>
-                <td><button class="btn btn-primary btn-sm" data-anomaly-btn="${p.id}">归因与整改</button></td>
+            ${focusCandidates.length === 0 ? `<tr><td colspan="6" class="muted">当前筛选条件下无匹配项目</td></tr>` :
+              focusCandidates.map((r) => `<tr class="clickable" data-anomaly-id="${r.id}">
+                <td>
+                  <strong>${esc(r.name)}</strong>
+                  <div class="muted">
+                    ${esc(r.code)} · ${esc(r.manager)} · 截止 ${esc(r.dataAsOf)}
+                    ${r.gapsCount ? ` · <span style="color:var(--yellow-fg);">缺 ${r.gapsCount} 项数据</span>` : ""}
+                  </div>
+                </td>
+                <td>${alertBadge(r.alertLevel)}</td>
+                <td style="max-width:300px;">${esc(r.coreIssue)}</td>
+                <td class="${r.alertLevel === "红" ? "text-red" : r.alertLevel === "橙" ? "text-orange" : ""}">${esc(r.keyImpact)}</td>
+                <td>
+                  <span class="badge ${r.isWorsened ? "badge-红" : r.trend.includes("改善") ? "badge-ok" : "badge-status"}">${esc(r.trend)}</span>
+                </td>
+                <td><button class="btn btn-secondary btn-sm" data-anomaly-btn="${r.id}">查看依据</button></td>
               </tr>`).join("")}
           </tbody>
         </table>
       </div>
     </div>
+
+    <!-- 第三层：经营变化（轻量四类摘要） -->
+    <div class="card">
+      <div class="card-header">
+        <h3>经营变化与数据时效</h3>
+        <span class="muted">对比最近两期快照识别风险演变 · 同步提示数据缺失或过期项目</span>
+      </div>
+      <div class="change-grid">
+        <div class="change-bucket">
+          <div class="change-bucket-head"><span>本期新增风险</span><span class="badge ${newlyAdded.length ? "badge-红" : "badge-status"}">${newlyAdded.length}</span></div>
+          <div class="change-bucket-list">${renderBucketLinks(newlyAdded, "暂无新增风险项目")}</div>
+        </div>
+        <div class="change-bucket">
+          <div class="change-bucket-head"><span>较上期恶化</span><span class="badge ${worsenedList.length ? "badge-红" : "badge-status"}">${worsenedList.length}</span></div>
+          <div class="change-bucket-list">${renderBucketLinks(worsenedList, "暂无恶化项目")}</div>
+        </div>
+        <div class="change-bucket">
+          <div class="change-bucket-head"><span>改善中（未解除）</span><span class="badge ${improvedOpenList.length ? "badge-ok" : "badge-status"}">${improvedOpenList.length}</span></div>
+          <div class="change-bucket-list">${renderBucketLinks(improvedOpenList, "暂无改善中项目")}</div>
+        </div>
+        <div class="change-bucket">
+          <div class="change-bucket-head"><span>数据缺失 / 待更新</span><span class="badge ${staleOrGapList.length ? "badge-黄" : "badge-status"}">${staleOrGapList.length}</span></div>
+          <div class="change-bucket-list">${renderBucketLinks(staleOrGapList, "所有项目数据完整")}</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 第四层：专题分析图表（按专题切换，避免同屏堆叠全部大图） -->
+    <div class="card">
+      <div class="card-header">
+        <h3>专题分析图表</h3>
+        <div class="seg-tabs" id="dash-chart-tabs">
+          <button type="button" class="seg-tab ${state.dashboardChartTab === "risk_receivable" ? "active" : ""}" data-chart-tab="risk_receivable">风险分布与回款账龄</button>
+          <button type="button" class="seg-tab ${state.dashboardChartTab === "cost_trend" ? "active" : ""}" data-chart-tab="cost_trend">成本利润预测与月度趋势</button>
+        </div>
+      </div>
+      <div id="dash-chart-panel"></div>
+    </div>
   `;
 
-  renderRiskMatrixChart("chart-risk-matrix", charts.risk_matrix, openAnomalyDrawer);
-  renderOverdueAgingChart("chart-overdue-aging", charts.overdue_aging_buckets, openAnomalyDrawer);
-  renderDashboardForecastCharts("chart-cost-forecast", "chart-profit-forecast", charts.cost_profit_forecast, openAnomalyDrawer);
-  renderMonthlyTrendChart("chart-monthly-trend", charts.monthly_trend);
+  const renderChartPanel = () => {
+    const panel = document.getElementById("dash-chart-panel");
+    if (!panel) return;
+    if (state.dashboardChartTab === "risk_receivable") {
+      panel.innerHTML = `
+        <div class="grid-2" style="margin-bottom:0;">
+          <div>
+            <div style="font-weight:600; font-size:13px; margin-bottom:6px;">项目风险分布（进度滞后 vs 成本超支）</div>
+            <div id="chart-risk-matrix" class="chart-box"></div>
+          </div>
+          <div>
+            <div style="font-weight:600; font-size:13px; margin-bottom:6px;">回款逾期账龄分布（自然月四档）</div>
+            <div id="chart-overdue-aging" class="chart-box"></div>
+          </div>
+        </div>
+      `;
+      renderRiskMatrixChart("chart-risk-matrix", charts.risk_matrix, openAnomalyDrawer);
+      renderOverdueAgingChart("chart-overdue-aging", charts.overdue_aging_buckets, openAnomalyDrawer);
+    } else {
+      panel.innerHTML = `
+        <div class="grid-2">
+          <div>
+            <div style="font-weight:600; font-size:13px; margin-bottom:6px;">重点项目成本预测对比</div>
+            <div id="chart-cost-forecast" class="chart-box-sm"></div>
+          </div>
+          <div>
+            <div style="font-weight:600; font-size:13px; margin-bottom:6px;">重点项目收入与毛利对比</div>
+            <div id="chart-profit-forecast" class="chart-box-sm"></div>
+          </div>
+        </div>
+        <div>
+          <div style="font-weight:600; font-size:13px; margin-bottom:6px;">月度收入、成本与现金流趋势</div>
+          <div id="chart-monthly-trend" class="chart-box"></div>
+        </div>
+      `;
+      renderDashboardForecastCharts("chart-cost-forecast", "chart-profit-forecast", charts.cost_profit_forecast, openAnomalyDrawer);
+      renderMonthlyTrendChart("chart-monthly-trend", charts.monthly_trend);
+    }
+  };
 
-  el.querySelectorAll("[data-anomaly-id]").forEach((tr) => {
-    tr.addEventListener("click", () => openAnomalyDrawer(tr.dataset.anomalyId));
+  renderChartPanel();
+
+  el.querySelectorAll("[data-focus-flt]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.dashboardFocusFilter = btn.dataset.focusFlt;
+      renderDashboard(switchView);
+    });
+  });
+
+  const sortSel = document.getElementById("focus-sort-select");
+  if (sortSel) {
+    sortSel.addEventListener("change", (e) => {
+      state.dashboardFocusSort = e.target.value;
+      renderDashboard(switchView);
+    });
+  }
+
+  el.querySelectorAll("[data-chart-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.dashboardChartTab = btn.dataset.chartTab;
+      el.querySelectorAll("[data-chart-tab]").forEach((b) => b.classList.toggle("active", b === btn));
+      renderChartPanel();
+    });
+  });
+
+  el.querySelectorAll("[data-anomaly-id]").forEach((node) => {
+    node.addEventListener("click", () => openAnomalyDrawer(node.dataset.anomalyId));
   });
   el.querySelectorAll("[data-anomaly-btn]").forEach((btn) => {
     btn.addEventListener("click", (e) => {

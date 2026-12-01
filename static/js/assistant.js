@@ -10,6 +10,8 @@ const TOOL_LABELS = {
   get_project_detail: "单项目全量详情",
   get_overdue_and_loans_summary: "逾期与分包借款监控",
   list_timesheets: "工时审核记录",
+  get_project_change_history: "跨期快照与变化复核",
+  get_policy_rules: "制度规则与阈值口径",
 };
 
 const QUICK_QUESTIONS = [
@@ -94,8 +96,8 @@ export function initAIAssistant() {
       history.push({ role: "assistant", content: res.content });
       if (history.length > 10) history.splice(0, history.length - 10);
 
-      const modeLabel = res.mode === "llm" ? `DeepSeek · ${esc(res.model)}` : "确定性只读查询";
-      const modeCls = res.mode === "llm" ? "badge-ok" : "badge-蓝";
+      const modeLabel = `DeepSeek · ${esc(res.model)}`;
+      const modeCls = "badge-ok";
       const latencyHtml = res.latency_ms > 0 ? `<span class="muted">${(res.latency_ms / 1000).toFixed(1)}s</span>` : "";
       const tools = (res.tool_calls_used || []).map((t) => TOOL_LABELS[t] || t);
       const toolsHtml = tools.length

@@ -122,3 +122,27 @@ def handle_change_or_risk(request: Request, record_id: int, body: ChangeRiskHand
 def update_settlement(request: Request, project_id: int, body: SettlementUpdateRequest):
     raw = {k: v for k, v in to_dict(body).items() if v is not None}
     return request.app.state.container.commands.update_settlement(project_id, raw)
+
+
+@router.get("/projects/{project_id}/snapshots")
+def list_project_snapshots(
+    request: Request,
+    project_id: int,
+    prev_id: int = 0,
+    curr_id: int = 0,
+):
+    return request.app.state.container.queries.get_project_snapshots_and_diff(
+        project_id,
+        prev_snapshot_id=prev_id or None,
+        curr_snapshot_id=curr_id or None,
+    )
+
+
+@router.post("/projects/{project_id}/snapshots", status_code=status.HTTP_201_CREATED)
+def create_project_snapshot(request: Request, project_id: int, snapshot_date: str = "", note: str = "", operator: str = "项目经理"):
+    return request.app.state.container.queries.create_project_snapshot(
+        project_id,
+        snapshot_date=snapshot_date or None,
+        note=note,
+        operator=operator,
+    )

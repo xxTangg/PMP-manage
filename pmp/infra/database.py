@@ -64,15 +64,16 @@ CREATE TABLE IF NOT EXISTS baseline_plans (
     travel_special_budget REAL NOT NULL DEFAULT 0,
     indirect_tax_budget REAL NOT NULL DEFAULT 0,
     total_target_cost REAL NOT NULL DEFAULT 0,
-    planned_duration_days INTEGER NOT NULL DEFAULT 90,
+    planned_duration_days INTEGER NOT NULL DEFAULT 0,
     actual_elapsed_days INTEGER NOT NULL DEFAULT 0,
-    etc_cost REAL NOT NULL DEFAULT 0,
+    etc_cost REAL,
     cost_items_json TEXT NOT NULL DEFAULT '{}',
     milestones_json TEXT NOT NULL DEFAULT '[]',
     payment_plan_json TEXT NOT NULL DEFAULT '[]',
     change_reason TEXT NOT NULL DEFAULT '',
     created_by TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
+    source_meta_json TEXT NOT NULL DEFAULT '{}',
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
 );
 
@@ -185,11 +186,57 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS import_batches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    filename TEXT NOT NULL,
+    stored_path TEXT NOT NULL DEFAULT '',
+    file_hash TEXT NOT NULL DEFAULT '',
+    data_as_of TEXT NOT NULL,
+    amount_unit TEXT NOT NULL DEFAULT '元',
+    amount_scope TEXT NOT NULL DEFAULT 'cumulative',
+    sheet_names_json TEXT NOT NULL DEFAULT '[]',
+    mapping_used_json TEXT NOT NULL DEFAULT '{}',
+    project_ids_json TEXT NOT NULL DEFAULT '[]',
+    summary_json TEXT NOT NULL DEFAULT '{}',
+    operator TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS mapping_profiles (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    profile_key TEXT NOT NULL UNIQUE,
+    project_id INTEGER,
+    sheet_mappings_json TEXT NOT NULL DEFAULT '{}',
+    amount_unit TEXT NOT NULL DEFAULT '元',
+    amount_scope TEXT NOT NULL DEFAULT 'cumulative',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS project_snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL,
+    import_batch_id INTEGER,
+    snapshot_date TEXT NOT NULL,
+    rule_version TEXT NOT NULL,
+    amount_scope TEXT NOT NULL DEFAULT 'cumulative',
+    original_baseline_version INTEGER NOT NULL DEFAULT 1,
+    current_baseline_version INTEGER NOT NULL DEFAULT 1,
+    metrics_json TEXT NOT NULL DEFAULT '{}',
+    findings_json TEXT NOT NULL DEFAULT '[]',
+    data_gaps_json TEXT NOT NULL DEFAULT '[]',
+    source_summary_json TEXT NOT NULL DEFAULT '{}',
+    note TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_baseline_project ON baseline_plans(project_id, version);
 CREATE INDEX IF NOT EXISTS idx_timesheet_project ON timesheet_entries(project_id, work_date);
 CREATE INDEX IF NOT EXISTS idx_ledger_project ON cost_and_cash_ledger(project_id, entry_type);
 CREATE INDEX IF NOT EXISTS idx_change_project ON change_and_risk_records(project_id, record_type);
 CREATE INDEX IF NOT EXISTS idx_audit_project ON audit_logs(project_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_snapshot_project ON project_snapshots(project_id, snapshot_date, id);
 """
 
 
@@ -252,9 +299,15 @@ class Database:
                 ("low_margin_approved", "INTEGER NOT NULL DEFAULT 0"),
                 ("satisfaction_score", "REAL"),
                 ("custom_fields_json", "TEXT NOT NULL DEFAULT '{}'"),
+                ("data_as_of", "TEXT NOT NULL DEFAULT ''"),
+                ("last_import_batch_id", "INTEGER"),
             ]:
                 self._ensure_column(conn, "projects", col, col_def)
-            self._ensure_column(conn, "baseline_plans", "etc_cost", "REAL NOT NULL DEFAULT 0")
+            self._ensure_column(conn, "baseline_plans", "etc_cost", "REAL")
             self._ensure_column(conn, "baseline_plans", "cost_items_json", "TEXT NOT NULL DEFAULT '{}'")
+            self._ensure_column(conn, "baseline_plans", "source_meta_json", "TEXT NOT NULL DEFAULT '{}'")
             self._ensure_column(conn, "timesheet_entries", "staff_type", "TEXT NOT NULL DEFAULT '自有人员'")
             self._ensure_column(conn, "settlement_and_closeout", "profit_variance_reasons_json", "TEXT NOT NULL DEFAULT '[]'")
+            self._ensure_column(conn, "cost_and_cash_ledger", "import_batch_id", "INTEGER")
+            self._ensure_column(conn, "cost_and_cash_ledger", "amount_scope", "TEXT NOT NULL DEFAULT 'transaction'")
+            self._ensure_column(conn, "cost_and_cash_ledger", "source_ref", "TEXT NOT NULL DEFAULT ''")

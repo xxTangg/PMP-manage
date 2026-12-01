@@ -42,7 +42,8 @@ export function shortName(name, maxLen) {
 }
 
 export function alertBadge(level, extraText) {
-  const txt = extraText ? `${level} · ${extraText}` : `${level}灯`;
+  const base = level === "未评估" ? "未评估" : `${level}灯`;
+  const txt = extraText ? `${base} · ${extraText}` : base;
   return `<span class="badge badge-${esc(level)}">${esc(txt)}</span>`;
 }
 

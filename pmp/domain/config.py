@@ -72,13 +72,20 @@ ALLOWED_STATUS_TRANSITIONS: Dict[str, List[str]] = {
 
 SEALED_STATUSES = {"决算中", "已关闭", "已终止"}
 
-ALERT_LEVELS: List[str] = ["蓝", "黄", "橙", "红"]
-ALERT_SEVERITY: Dict[str, int] = {"蓝": 0, "黄": 1, "橙": 2, "红": 3}
+RULE_ENGINE_VERSION = "2.2.0"
+DATA_STALE_DAYS = 30
+UNMAPPED_COST_CATEGORY = "其他未归类成本"
 
-# 第十七条 & 第四十四条：进度滞后四级预警阈值 (%)
+ALERT_LEVELS: List[str] = ["蓝", "黄", "橙", "红"]
+ALERT_SEVERITY: Dict[str, int] = {"未评估": -1, "蓝": 0, "黄": 1, "橙": 2, "红": 3}
+
+# 第十七条 & 第四十四条：进度滞后四级预警阈值 (%) 及关键里程碑延期天数阈值
 SCHEDULE_DELAY_YELLOW_PCT = 25.0
 SCHEDULE_DELAY_ORANGE_PCT = 50.0
 SCHEDULE_DELAY_RED_PCT = 75.0
+MILESTONE_DELAY_YELLOW_DAYS = 30
+MILESTONE_DELAY_ORANGE_DAYS = 60
+MILESTONE_DELAY_RED_DAYS = 90
 
 # 第三十七条 & 第四十四条：成本超支与毛利底线 (%)
 COST_OVERRUN_ORANGE_PCT = 5.0
@@ -89,7 +96,15 @@ MARGIN_CRITICAL_FLOOR_PCT = 3.0  # 第四十四条三级成本风险：毛利率
 CHANGE_IMPORTANT_PCT = 10.0
 CHANGE_MAJOR_PCT = 20.0
 
-# 第四十九条 & 第四十四条：回款逾期四级督办阈值 (天)
+# 第四十九条 & 第四十四条：回款逾期四级督办阈值（按自然月精确计算，不再用固定 30 天折算）
+RECEIVABLE_OVERDUE_MONTH_TIERS: List[Tuple[int, str, str]] = [
+    (9, "公司层面督办", "红"),
+    (6, "项目管理部督办", "红"),
+    (3, "重点督办", "橙"),
+    (1, "1个月提示", "黄"),
+]
+
+# 兼容保留旧常量引用（仅用于口径说明展示）
 RECEIVABLE_OVERDUE_LEVELS: List[Tuple[int, str, str]] = [
     (270, "公司层面督办", "红"),
     (180, "项目管理部督办", "红"),

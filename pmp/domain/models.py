@@ -1,4 +1,4 @@
-"""6 大核心领域实体 + 审计日志 + 可配置管理字段定义（1:1 对齐附件 3~20）。"""
+"""核心领域实体 + Excel 导入批次/映射配置 + 历史经营快照 + 审计日志。"""
 
 from __future__ import annotations
 
@@ -38,6 +38,8 @@ class Project:
     custom_fields: Dict[str, Any] = field(default_factory=dict)
     created_at: str = ""
     updated_at: str = ""
+    data_as_of: str = ""  # 最近一次经营数据统计截止日 YYYY-MM-DD
+    last_import_batch_id: Optional[int] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -59,13 +61,14 @@ class BaselinePlan:
     total_target_cost: float
     planned_duration_days: int
     actual_elapsed_days: int
-    etc_cost: float = 0.0
+    etc_cost: Optional[float] = None  # None 表示未提供 ETC（数据缺失），0.0 表示确认为零
     cost_items: Dict[str, float] = field(default_factory=dict)  # 11 项标准成本科目预算
     milestones: List[Dict[str, Any]] = field(default_factory=list)
     payment_plan: List[Dict[str, Any]] = field(default_factory=list)
     change_reason: str = ""
     created_by: str = ""
     created_at: str = ""
+    source_meta: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -109,6 +112,9 @@ class CostAndCashLedger:
     description: str = ""
     operator: str = ""
     created_at: str = ""
+    import_batch_id: Optional[int] = None
+    amount_scope: str = "transaction"  # transaction(原始流水) | cumulative(累计口径) | period(本期发生)
+    source_ref: str = ""  # 如 "项目经营台账.xlsx / 成本明细!Row 12"
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -206,6 +212,68 @@ class AuditLog:
     reason: str
     before_state: Dict[str, Any] = field(default_factory=dict)
     after_state: Dict[str, Any] = field(default_factory=dict)
+    created_at: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class ImportBatch:
+    """Excel 经营数据导入批次（保留原始文件、数据截止日、口径与映射溯源）。"""
+
+    id: Optional[int]
+    filename: str
+    stored_path: str
+    file_hash: str
+    data_as_of: str
+    amount_unit: str = "元"  # 元 | 万元
+    amount_scope: str = "cumulative"  # cumulative | period | transaction
+    sheet_names: List[str] = field(default_factory=list)
+    mapping_used: Dict[str, Any] = field(default_factory=dict)
+    project_ids: List[int] = field(default_factory=list)
+    summary: Dict[str, Any] = field(default_factory=dict)
+    operator: str = ""
+    created_at: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class MappingProfile:
+    """可复用的 Excel 表头映射配置（同项目或同表头指纹再次上传时自动复用）。"""
+
+    id: Optional[int]
+    profile_key: str  # project:<project_id> 或 header_hash:<md5>
+    project_id: Optional[int]
+    sheet_mappings: Dict[str, Any] = field(default_factory=dict)
+    amount_unit: str = "元"
+    amount_scope: str = "cumulative"
+    updated_at: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class ProjectSnapshot:
+    """项目历史经营体检快照（按数据截止日固化指标、基线对照、异常依据与规则版本）。"""
+
+    id: Optional[int]
+    project_id: int
+    import_batch_id: Optional[int]
+    snapshot_date: str  # 数据截止日 YYYY-MM-DD
+    rule_version: str
+    amount_scope: str = "cumulative"
+    original_baseline_version: int = 1
+    current_baseline_version: int = 1
+    metrics: Dict[str, Any] = field(default_factory=dict)
+    findings: List[Dict[str, Any]] = field(default_factory=list)
+    data_gaps: List[Dict[str, Any]] = field(default_factory=list)
+    source_summary: Dict[str, Any] = field(default_factory=dict)
+    note: str = ""
+    created_by: str = ""
     created_at: str = ""
 
     def to_dict(self) -> Dict[str, Any]:

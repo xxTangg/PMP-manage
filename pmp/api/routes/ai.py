@@ -34,6 +34,7 @@ def executive_briefing(request: Request):
 
 @router.post("/briefing/stream")
 def executive_briefing_stream(request: Request):
+    request.app.state.container.ai._require_llm()
     return StreamingResponse(
         request.app.state.container.ai.stream_executive_briefing(),
         media_type="text/event-stream",

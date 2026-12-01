@@ -613,4 +613,27 @@ def seed_demo_data(db: Database) -> int:
             if "settlement" in spec:
                 SettlementRepo.upsert(conn, pid, spec["settlement"], operator=proj.project_manager, reason="初始化演示验收与决算数据")
 
-        return len(specs)
+    # 为 4 个代表性演示项目生成两期历史快照（上月截止日 vs 今日截止日），使首页「经营变化」与单项目「变化复核」开箱可体验
+    from pmp.application.analytics_query import AnalyticsQuery
+
+    queries = AnalyticsQuery(db)
+    prev_day = _days_ago(35)
+    curr_day = _days_ago(0)
+    for demo_pid in (1, 2, 5, 8):
+        try:
+            queries.create_project_snapshot(
+                demo_pid,
+                snapshot_date=prev_day,
+                note="演示初始：上期经营快照",
+                operator="系统初始化",
+            )
+            queries.create_project_snapshot(
+                demo_pid,
+                snapshot_date=curr_day,
+                note="演示初始：本期经营快照",
+                operator="系统初始化",
+            )
+        except Exception:
+            pass
+
+    return len(specs)

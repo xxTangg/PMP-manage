@@ -1,0 +1,85 @@
+"""Excel 经营数据接入、字段映射确认、历史批次查询与样例模板下载路由。"""
+
+from __future__ import annotations
+
+import base64
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, Request
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+
+
+router = APIRouter(prefix="/api/imports", tags=["Excel 经营数据接入"])
+
+
+class ExcelParseRequest(BaseModel):
+    filename: str = Field(..., min_length=1)
+    content_base64: str = Field(..., min_length=1)
+    operator: str = "项目经理"
+
+
+class SheetConfigInput(BaseModel):
+    sheet_name: str
+    role: str = "ignore"
+    mapping: Dict[str, str] = Field(default_factory=dict)
+
+
+class ExcelConfirmRequest(BaseModel):
+    draft_token: str
+    data_as_of: str
+    amount_unit: str = "元"
+    amount_scope: str = "cumulative"
+    sheet_configs: Optional[List[SheetConfigInput]] = None
+    operator: str = "项目经理"
+    note: str = ""
+
+
+@router.get("/batches")
+def list_import_batches(request: Request, limit: int = 30):
+    items = request.app.state.container.imports.list_import_batches(limit=limit)
+    return {"items": items}
+
+
+@router.get("/template")
+def download_sample_template(request: Request):
+    data = request.app.state.container.imports.build_sample_template_bytes()
+    return Response(
+        content=data,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="pmp_operating_ledger_template.xlsx"'},
+    )
+
+
+@router.post("/parse")
+def parse_excel(request: Request, body: ExcelParseRequest):
+    try:
+        raw_bytes = base64.b64decode(body.content_base64)
+    except Exception as exc:
+        raise ValueError(f"文件 Base64 解码失败：{exc}") from exc
+    return request.app.state.container.imports.parse_workbook(
+        filename=body.filename,
+        content_bytes=raw_bytes,
+        operator=body.operator,
+    )
+
+
+@router.post("/confirm")
+def confirm_excel_import(request: Request, body: ExcelConfirmRequest):
+    cfgs = (
+        [
+            {"sheet_name": c.sheet_name, "role": c.role, "mapping": c.mapping}
+            for c in body.sheet_configs
+        ]
+        if body.sheet_configs is not None
+        else None
+    )
+    return request.app.state.container.imports.confirm_import(
+        draft_token=body.draft_token,
+        data_as_of=body.data_as_of,
+        amount_unit=body.amount_unit,
+        amount_scope=body.amount_scope,
+        sheet_configs=cfgs,
+        operator=body.operator,
+        note=body.note,
+    )

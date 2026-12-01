@@ -1,9 +1,10 @@
-"""《销售项目管理办法》(版次:1) 确定性规则引擎（1:1 映射具体条款号）。"""
+"""《销售项目管理办法》(版次:1) 确定性规则引擎（规则版本化 · 区分缺数与正常 · 严禁未来数据污染历史）。"""
 
 from __future__ import annotations
 
+from calendar import monthrange
 from datetime import date, datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 from pmp.domain.config import (
     ALERT_SEVERITY,
@@ -13,9 +14,14 @@ from pmp.domain.config import (
     COST_CATEGORY_MAP,
     COST_OVERRUN_ORANGE_PCT,
     COST_OVERRUN_RED_PCT,
+    DATA_STALE_DAYS,
     HOURS_PER_PERSON_DAY,
     MARGIN_CRITICAL_FLOOR_PCT,
-    RECEIVABLE_OVERDUE_LEVELS,
+    MILESTONE_DELAY_ORANGE_DAYS,
+    MILESTONE_DELAY_RED_DAYS,
+    MILESTONE_DELAY_YELLOW_DAYS,
+    RECEIVABLE_OVERDUE_MONTH_TIERS,
+    RULE_ENGINE_VERSION,
     SCALE_THRESHOLDS,
     SCHEDULE_DELAY_ORANGE_PCT,
     SCHEDULE_DELAY_RED_PCT,
@@ -23,6 +29,7 @@ from pmp.domain.config import (
     SEALED_STATUSES,
     STANDARD_COST_ITEMS,
     SUBCONTRACT_LOAN_MAX_DAYS,
+    UNMAPPED_COST_CATEGORY,
 )
 from pmp.domain.models import BaselinePlan, CostAndCashLedger, FieldDefinition, Project, SettlementAndCloseout
 
@@ -34,6 +41,56 @@ class RuleViolationError(ValueError):
         self.rule_code = rule_code
         self.message = message
         super().__init__(message)
+
+
+def _parse_date(date_str: Optional[str]) -> Optional[date]:
+    if not date_str:
+        return None
+    s = str(date_str).strip()[:10]
+    for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%Y.%m.%d"):
+        try:
+            return datetime.strptime(s, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def calendar_months_between(start_dt: date, end_dt: date) -> Tuple[int, int]:
+    """精确计算两个日期之间跨越的完整自然月数与剩余天数（不使用固定 30 天折算）。"""
+    if end_dt <= start_dt:
+        return 0, 0
+    months = (end_dt.year - start_dt.year) * 12 + (end_dt.month - start_dt.month)
+    # 构造 start_dt + months 个自然月后的锚点日期（月末自动截断，如 1月31日 + 1月 = 2月28/29日）
+    anchor_year = start_dt.year + (start_dt.month - 1 + months) // 12
+    anchor_month = (start_dt.month - 1 + months) % 12 + 1
+    anchor_day = min(start_dt.day, monthrange(anchor_year, anchor_month)[1])
+    anchor = date(anchor_year, anchor_month, anchor_day)
+    if anchor > end_dt:
+        months -= 1
+        anchor_year = start_dt.year + (start_dt.month - 1 + months) // 12
+        anchor_month = (start_dt.month - 1 + months) % 12 + 1
+        anchor_day = min(start_dt.day, monthrange(anchor_year, anchor_month)[1])
+        anchor = date(anchor_year, anchor_month, anchor_day)
+    rem_days = (end_dt - anchor).days
+    return max(0, months), max(0, rem_days)
+
+
+def filter_ledgers_as_of(
+    ledgers: List[CostAndCashLedger],
+    as_of: Optional[date] = None,
+) -> Tuple[List[CostAndCashLedger], int]:
+    """严格按数据截止日过滤台账，严禁未来发生/到账记录污染历史时点结果。"""
+    if as_of is None:
+        return list(ledgers), 0
+    filtered: List[CostAndCashLedger] = []
+    excluded_future = 0
+    for item in ledgers:
+        dt = _parse_date(item.occurred_date)
+        if dt is not None and dt > as_of:
+            excluded_future += 1
+            continue
+        filtered.append(item)
+    return filtered, excluded_future
 
 
 def determine_scale_level(contract_amount: float) -> str:
@@ -93,23 +150,34 @@ def classify_change_level(
 
 def get_rule_governance_spec() -> Dict[str, Any]:
     return {
+        "rule_version": RULE_ENGINE_VERSION,
         "policy_name": "《销售项目管理办法》(版次:1 · 17章65条)",
         "scale_thresholds_wan": {"重大": "≥1000万", "中型": "300~1000万", "小型": "30~300万", "零星": "<30万"},
-        "cost_overrun_thresholds_pct": {"orange": COST_OVERRUN_ORANGE_PCT, "red": COST_OVERRUN_RED_PCT, "margin_floor": MARGIN_CRITICAL_FLOOR_PCT},
+        "cost_overrun_thresholds_pct": {
+            "orange": COST_OVERRUN_ORANGE_PCT,
+            "red": COST_OVERRUN_RED_PCT,
+            "margin_floor": MARGIN_CRITICAL_FLOOR_PCT,
+        },
         "schedule_delay_thresholds_pct": {
             "yellow": SCHEDULE_DELAY_YELLOW_PCT,
             "orange": SCHEDULE_DELAY_ORANGE_PCT,
             "red": SCHEDULE_DELAY_RED_PCT,
         },
+        "milestone_delay_thresholds_days": {
+            "yellow": MILESTONE_DELAY_YELLOW_DAYS,
+            "orange": MILESTONE_DELAY_ORANGE_DAYS,
+            "red": MILESTONE_DELAY_RED_DAYS,
+        },
         "change_thresholds_pct": {"important": CHANGE_IMPORTANT_PCT, "major": CHANGE_MAJOR_PCT},
         "subcontract_loan_max_days": SUBCONTRACT_LOAN_MAX_DAYS,
-        "receivable_overdue_tiers_days": [
-            {"days": 30, "label": "1个月提示", "alert": "黄"},
-            {"days": 90, "label": "重点督办", "alert": "橙"},
-            {"days": 180, "label": "项目管理部督办", "alert": "红"},
-            {"days": 270, "label": "公司层面督办", "alert": "红"},
+        "data_stale_days": DATA_STALE_DAYS,
+        "receivable_overdue_tiers_months": [
+            {"months": 1, "label": "1个月提示", "alert": "黄"},
+            {"months": 3, "label": "重点督办", "alert": "橙"},
+            {"months": 6, "label": "项目管理部督办", "alert": "红"},
+            {"months": 9, "label": "公司层面督办", "alert": "红"},
         ],
-        "notes": "依据第3/8/12/17/27/37/44/49/50/51条：含自动规模划档、涉密定密卡点、11项标准成本偏差、90天分包借款预警、满意度风险与EAC完工预测。",
+        "notes": "依据第3/8/12/17/27/37/44/49/50/51条：区分数据缺失与正常、分离实际成本/EAC预测/毛利三口径、自然月计算逾期、严禁未来数据污染历史、双基线对照。",
     }
 
 
@@ -236,71 +304,196 @@ def validate_status_transition(
         validate_closeout_conditions(project, settlement, actual_received)
 
 
-def evaluate_schedule_alert(planned_duration_days: int, actual_elapsed_days: int) -> Dict[str, Any]:
-    """第十七条 & 第四十四条：进度滞后四级预警。"""
-    if planned_duration_days <= 0:
+def evaluate_schedule_alert(
+    planned_duration_days: int,
+    actual_elapsed_days: int,
+    milestones: Optional[List[Dict[str, Any]]] = None,
+    as_of: Optional[date] = None,
+    original_planned_duration_days: Optional[int] = None,
+) -> Dict[str, Any]:
+    """第十七条 & 第四十四条：综合关键里程碑延期与总工期消耗偏差，缺失计划时明确标为数据不足。"""
+    ref_date = as_of or date.today()
+    ms_list = list(milestones or [])
+
+    # 1. 逐项评估关键里程碑延期（不以总工期偏差替代关键里程碑延期）
+    milestone_details: List[Dict[str, Any]] = []
+    delayed_milestones: List[Dict[str, Any]] = []
+    max_ms_delay_days = 0
+    has_dated_milestone = False
+
+    for idx, ms in enumerate(ms_list):
+        name = str(ms.get("name") or f"里程碑 {idx + 1}")
+        status = str(ms.get("status") or "未开始")
+        planned_end_str = str(ms.get("planned_end") or "")
+        actual_end_str = str(ms.get("actual_end") or "")
+        planned_dt = _parse_date(planned_end_str)
+        actual_dt = _parse_date(actual_end_str)
+        is_key = bool(ms.get("is_key", True))
+
+        ms_delay_days = 0
+        ms_delayed = False
+        if planned_dt is not None:
+            has_dated_milestone = True
+            if status == "已完成":
+                if actual_dt is not None and actual_dt > planned_dt:
+                    ms_delay_days = (actual_dt - planned_dt).days
+                    ms_delayed = True
+            else:
+                if ref_date > planned_dt:
+                    ms_delay_days = (ref_date - planned_dt).days
+                    ms_delayed = True
+        elif status == "已滞后":
+            ms_delayed = True
+
+        item_info = {
+            "name": name,
+            "status": status,
+            "is_key": is_key,
+            "planned_end": planned_end_str,
+            "actual_end": actual_end_str,
+            "planned_days": int(ms.get("planned_days") or 0),
+            "delay_days": ms_delay_days,
+            "is_delayed": ms_delayed,
+        }
+        milestone_details.append(item_info)
+        if ms_delayed:
+            delayed_milestones.append(item_info)
+            if is_key and ms_delay_days > max_ms_delay_days:
+                max_ms_delay_days = ms_delay_days
+
+    # 里程碑风险等级
+    if max_ms_delay_days >= MILESTONE_DELAY_RED_DAYS:
+        ms_level = "红"
+        ms_owner = "总经理办公会 / 项目管理部专项督办"
+        ms_label = f"关键里程碑严重延期（最长 {max_ms_delay_days} 天）"
+    elif max_ms_delay_days >= MILESTONE_DELAY_ORANGE_DAYS:
+        ms_level = "橙"
+        ms_owner = "项目管理部专项督办+报分管领导"
+        ms_label = f"关键里程碑显著延期（最长 {max_ms_delay_days} 天）"
+    elif max_ms_delay_days >= MILESTONE_DELAY_YELLOW_DAYS:
+        ms_level = "黄"
+        ms_owner = "分支机构督办"
+        ms_label = f"关键里程碑中度延期（最长 {max_ms_delay_days} 天）"
+    elif delayed_milestones:
+        ms_level = "黄" if any(m["status"] == "已滞后" and m["delay_days"] == 0 for m in delayed_milestones) else "蓝"
+        ms_owner = "项目经理自行整改"
+        ms_label = (
+            f"关键里程碑轻微延期（最长 {max_ms_delay_days} 天）"
+            if max_ms_delay_days > 0
+            else f"{len(delayed_milestones)} 个里程碑标记已滞后（缺少计划日期）"
+        )
+    else:
+        ms_level = "蓝" if (has_dated_milestone or ms_list) else "未评估"
+        ms_owner = "项目经理"
+        ms_label = "里程碑按期推进" if (has_dated_milestone or ms_list) else "缺少里程碑计划"
+
+    # 2. 总工期偏差检查
+    has_duration_plan = planned_duration_days is not None and int(planned_duration_days) > 0
+    if not has_duration_plan and not ms_list:
         return {
-            "planned_duration_days": planned_duration_days,
-            "actual_elapsed_days": actual_elapsed_days,
+            "assessment_status": "data_missing",
+            "planned_duration_days": int(planned_duration_days or 0),
+            "original_planned_duration_days": int(original_planned_duration_days or 0),
+            "baseline_duration_adjustment_days": 0,
+            "actual_elapsed_days": int(actual_elapsed_days or 0),
             "delay_days": 0,
-            "delay_ratio_pct": 0.0,
-            "alert_level": "蓝",
-            "supervision_owner": "项目经理",
-            "label": "正常",
+            "delay_ratio_pct": None,
+            "vs_original_delay_ratio_pct": None,
+            "duration_alert_level": "未评估",
+            "milestone_alert_level": "未评估",
+            "alert_level": "未评估",
+            "supervision_owner": "数据不足",
+            "label": "数据不足（缺少计划工期与里程碑计划，无法评估进度）",
+            "milestones": [],
+            "delayed_milestones_count": 0,
+            "max_milestone_delay_days": 0,
+            "policy_clause": "第17条、第44条",
         }
 
-    delay_days = actual_elapsed_days - planned_duration_days
-    delay_ratio_pct = round((delay_days / planned_duration_days) * 100.0, 2)
+    orig_dur = int(original_planned_duration_days or planned_duration_days or 0)
+    dur_adj_days = int(planned_duration_days or 0) - orig_dur if (has_duration_plan and orig_dur > 0) else 0
 
-    if delay_ratio_pct >= SCHEDULE_DELAY_RED_PCT or delay_days >= 180:
-        level, owner, label = "红", "总经理办公会专项督办", f"四级严重滞后（+{delay_ratio_pct:.1f}%）"
-    elif delay_ratio_pct >= SCHEDULE_DELAY_ORANGE_PCT or delay_days >= 90:
-        level, owner, label = "橙", "项目管理部专项督办+报分管领导", f"三级显著滞后（+{delay_ratio_pct:.1f}%）"
-    elif delay_ratio_pct >= SCHEDULE_DELAY_YELLOW_PCT or delay_days >= 60:
-        level, owner, label = "黄", "分支机构督办", f"二级中度滞后（+{delay_ratio_pct:.1f}%）"
+    if has_duration_plan:
+        delay_days = int(actual_elapsed_days or 0) - int(planned_duration_days)
+        delay_ratio_pct: Optional[float] = round((delay_days / int(planned_duration_days)) * 100.0, 2)
+        vs_orig_delay_pct: Optional[float] = (
+            round(((int(actual_elapsed_days or 0) - orig_dur) / orig_dur) * 100.0, 2) if orig_dur > 0 else delay_ratio_pct
+        )
+        if delay_ratio_pct >= SCHEDULE_DELAY_RED_PCT or delay_days >= 180:
+            dur_level, dur_owner, dur_label = "红", "总经理办公会专项督办", f"四级严重滞后（+{delay_ratio_pct:.1f}%）"
+        elif delay_ratio_pct >= SCHEDULE_DELAY_ORANGE_PCT or delay_days >= 90:
+            dur_level, dur_owner, dur_label = "橙", "项目管理部专项督办+报分管领导", f"三级显著滞后（+{delay_ratio_pct:.1f}%）"
+        elif delay_ratio_pct >= SCHEDULE_DELAY_YELLOW_PCT or delay_days >= 60:
+            dur_level, dur_owner, dur_label = "黄", "分支机构督办", f"二级中度滞后（+{delay_ratio_pct:.1f}%）"
+        else:
+            dur_level, dur_owner = "蓝", "项目经理自行整改"
+            dur_label = "总工期正常" if delay_ratio_pct <= 0 else f"总工期轻微偏差（+{delay_ratio_pct:.1f}%）"
     else:
-        level, owner = "蓝", "项目经理自行整改"
-        label = "正常" if delay_ratio_pct <= 0 else f"一级轻微偏差（+{delay_ratio_pct:.1f}%）"
+        delay_days = 0
+        delay_ratio_pct = None
+        vs_orig_delay_pct = None
+        dur_level, dur_owner, dur_label = "未评估", "数据不足", "缺少计划工期"
+
+    # 3. 综合进度预警：关键里程碑延期与总工期偏差取较高风险
+    if ALERT_SEVERITY[ms_level] >= ALERT_SEVERITY[dur_level] and ms_level != "未评估":
+        final_level = ms_level
+        final_owner = ms_owner if ALERT_SEVERITY[ms_level] > ALERT_SEVERITY[dur_level] else dur_owner
+        final_label = ms_label if ALERT_SEVERITY[ms_level] > ALERT_SEVERITY[dur_level] else (
+            f"{dur_label}；{ms_label}" if delayed_milestones else dur_label
+        )
+    else:
+        final_level = dur_level
+        final_owner = dur_owner
+        final_label = f"{dur_label}；{ms_label}" if delayed_milestones else dur_label
 
     return {
-        "planned_duration_days": planned_duration_days,
-        "actual_elapsed_days": actual_elapsed_days,
+        "assessment_status": "evaluated",
+        "planned_duration_days": int(planned_duration_days or 0),
+        "original_planned_duration_days": orig_dur,
+        "baseline_duration_adjustment_days": dur_adj_days,
+        "actual_elapsed_days": int(actual_elapsed_days or 0),
         "delay_days": delay_days,
-        "delay_ratio_pct": delay_ratio_pct,
-        "alert_level": level,
-        "supervision_owner": owner,
-        "label": label,
+        "delay_ratio_pct": delay_ratio_pct if delay_ratio_pct is not None else 0.0,
+        "delay_ratio_reliable": delay_ratio_pct is not None,
+        "vs_original_delay_ratio_pct": vs_orig_delay_pct,
+        "duration_alert_level": dur_level,
+        "milestone_alert_level": ms_level,
+        "alert_level": final_level,
+        "supervision_owner": final_owner,
+        "label": final_label,
+        "milestones": milestone_details,
+        "delayed_milestones_count": len(delayed_milestones),
+        "max_milestone_delay_days": max_ms_delay_days,
+        "policy_clause": "第17条、第44条",
     }
 
 
 def evaluate_quality_alert(satisfaction_score: Optional[float]) -> Dict[str, Any]:
-    """第四十四条 & 附件 19：客户满意度质量风险评估。"""
+    """第四十四条 & 附件 19：客户满意度质量风险评估（未评价标为未评估而非正常）。"""
     if satisfaction_score is None:
-        return {"satisfaction_score": None, "alert_level": "蓝", "label": "待评价"}
+        return {
+            "assessment_status": "data_missing",
+            "satisfaction_score": None,
+            "alert_level": "未评估",
+            "label": "待评价（暂无客户满意度数据）",
+            "policy_clause": "第44条、附件19",
+        }
     score = float(satisfaction_score)
     if score < 80:
-        return {"satisfaction_score": score, "alert_level": "橙", "label": f"三级质量风险（{score:.0f}分 < 80）"}
+        return {"assessment_status": "evaluated", "satisfaction_score": score, "alert_level": "橙", "label": f"三级质量风险（{score:.0f}分 < 80）", "policy_clause": "第44条、附件19"}
     if score < 85:
-        return {"satisfaction_score": score, "alert_level": "黄", "label": f"二级质量关注（{score:.0f}分）"}
+        return {"assessment_status": "evaluated", "satisfaction_score": score, "alert_level": "黄", "label": f"二级质量关注（{score:.0f}分）", "policy_clause": "第44条、附件19"}
     if score < 90:
-        return {"satisfaction_score": score, "alert_level": "蓝", "label": f"一级基本满意（{score:.0f}分）"}
-    return {"satisfaction_score": score, "alert_level": "蓝", "label": f"非常满意（{score:.0f}分）"}
-
-
-def _parse_date(date_str: str) -> Optional[date]:
-    if not date_str:
-        return None
-    try:
-        return datetime.strptime(date_str[:10], "%Y-%m-%d").date()
-    except ValueError:
-        return None
+        return {"assessment_status": "evaluated", "satisfaction_score": score, "alert_level": "蓝", "label": f"一级基本满意（{score:.0f}分）", "policy_clause": "第44条、附件19"}
+    return {"assessment_status": "evaluated", "satisfaction_score": score, "alert_level": "蓝", "label": f"非常满意（{score:.0f}分）", "policy_clause": "第44条、附件19"}
 
 
 def evaluate_subcontract_loans(ledgers: List[CostAndCashLedger], as_of: Optional[date] = None) -> Dict[str, Any]:
-    """第二十七条：分包项目借款余额与 90 天期限红线监控。"""
+    """第二十七条：分包项目借款余额与 90 天期限红线监控（严格按 as_of 过滤未来记录）。"""
     ref = as_of or date.today()
-    loans = sorted([x for x in ledgers if x.entry_type == "分包借款"], key=lambda x: x.occurred_date)
-    repaid = sum(x.amount for x in ledgers if x.entry_type == "借款冲抵")
+    scoped_ledgers, _ = filter_ledgers_as_of(ledgers, ref)
+    loans = sorted([x for x in scoped_ledgers if x.entry_type == "分包借款"], key=lambda x: x.occurred_date)
+    repaid = sum(x.amount for x in scoped_ledgers if x.entry_type == "借款冲抵")
 
     outstanding = 0.0
     max_days = 0
@@ -326,6 +519,7 @@ def evaluate_subcontract_loans(ledgers: List[CostAndCashLedger], as_of: Optional
         "max_loan_days": max_days,
         "overdue_90_days": overdue_90,
         "alert_level": "红" if overdue_90 else ("黄" if outstanding > 0 and max_days >= 60 else "蓝"),
+        "policy_clause": "第27条",
     }
 
 
@@ -334,55 +528,96 @@ def evaluate_cost_and_margin(
     baseline: Optional[BaselinePlan],
     ledgers: List[CostAndCashLedger],
     as_of: Optional[date] = None,
+    original_baseline: Optional[BaselinePlan] = None,
 ) -> Dict[str, Any]:
-    """第三十七条 + 第四十四条 + 附件 5/13/17：11 项标准成本偏差 + EAC 完工预测 + 权责/现金双口径。"""
-    target_cost = baseline.total_target_cost if baseline else 0.0
-    actual_cost = sum(x.amount for x in ledgers if x.entry_type == "实际成本")
-    recognized_revenue = sum(x.amount for x in ledgers if x.entry_type == "收入确认")
-    invoiced_amount = sum(x.amount for x in ledgers if x.entry_type == "开票记录")
-    received_amount = sum(x.amount for x in ledgers if x.entry_type == "回款到账")
-    cash_outflow_amount = sum(x.amount for x in ledgers if x.entry_type in ("现金支出", "分包借款"))
+    """第三十七条 + 第四十四条 + 附件 5/13/17：
+    - 严禁未来流水污染历史截止日 as_of；
+    - 区分真实零值与数据缺失（缺合同额/缺基线/缺 ETC）；
+    - 未知成本科目归入「其他未归类成本」，不再静默归入软硬件采购；
+    - 严格分离：实际成本超支预警、EAC 预测风险、毛利风险三套口径；
+    - 同步保留原始基线 v1 与当前基线 vN 双口径对照。
+    """
+    ref_date = as_of or date.today()
+    scoped_ledgers, excluded_future_count = filter_ledgers_as_of(ledgers, ref_date)
 
+    contract_amount = float(project.contract_amount or 0.0)
+    has_contract = contract_amount > 0.0
+    target_cost = float(baseline.total_target_cost) if (baseline and baseline.total_target_cost > 0) else 0.0
+    has_budget = target_cost > 0.0
+
+    orig_bl = original_baseline or baseline
+    original_target_cost = float(orig_bl.total_target_cost) if (orig_bl and orig_bl.total_target_cost > 0) else 0.0
+    baseline_cost_adjustment = round(target_cost - original_target_cost, 2) if (has_budget and original_target_cost > 0) else 0.0
+    baseline_adjusted = abs(baseline_cost_adjustment) > 0.01
+
+    actual_cost = round(sum(x.amount for x in scoped_ledgers if x.entry_type == "实际成本"), 2)
+    recognized_revenue = round(sum(x.amount for x in scoped_ledgers if x.entry_type == "收入确认"), 2)
+    invoiced_amount = round(sum(x.amount for x in scoped_ledgers if x.entry_type == "开票记录"), 2)
+    received_amount = round(sum(x.amount for x in scoped_ledgers if x.entry_type == "回款到账"), 2)
+    cash_outflow_amount = round(sum(x.amount for x in scoped_ledgers if x.entry_type in ("现金支出", "分包借款")), 2)
+
+    # 1. ETC 与 EAC 可靠性判定（绝不在 ETC 缺失时伪造 EAC 预测）
     if project.status in SEALED_STATUSES:
-        etc_cost = 0.0
-        eac_cost = round(actual_cost, 2)
-    elif baseline and baseline.etc_cost > 0:
-        etc_cost = round(baseline.etc_cost, 2)
+        etc_cost: Optional[float] = 0.0
+        eac_cost: Optional[float] = actual_cost
+        eac_reliable = True
+    elif baseline is not None and baseline.etc_cost is not None:
+        etc_cost = round(float(baseline.etc_cost), 2)
         eac_cost = round(actual_cost + etc_cost, 2)
+        eac_reliable = True
     else:
-        eac_cost = round(max(target_cost, actual_cost) if target_cost > 0 else actual_cost, 2)
-        etc_cost = round(max(0.0, eac_cost - actual_cost), 2)
+        etc_cost = None
+        eac_cost = None
+        eac_reliable = False
 
-    if target_cost > 0:
-        cost_overrun_pct = round(((actual_cost - target_cost) / target_cost) * 100.0, 2)
-        eac_overrun_pct = round(((eac_cost - target_cost) / target_cost) * 100.0, 2)
+    # 2. 实际成本偏差与 EAC 预测偏差（双基线：当前批准基线 vs 原始基线 v1）
+    if has_budget:
+        cost_variance: Optional[float] = round(actual_cost - target_cost, 2)
+        cost_overrun_pct: Optional[float] = round(((actual_cost - target_cost) / target_cost) * 100.0, 2)
+        eac_variance: Optional[float] = round(eac_cost - target_cost, 2) if (eac_reliable and eac_cost is not None) else None
+        eac_overrun_pct: Optional[float] = (
+            round(((eac_cost - target_cost) / target_cost) * 100.0, 2) if (eac_reliable and eac_cost is not None) else None
+        )
     else:
-        cost_overrun_pct = 0.0
-        eac_overrun_pct = 0.0
+        cost_variance = None
+        cost_overrun_pct = None
+        eac_variance = None
+        eac_overrun_pct = None
 
-    # 11 项标准成本科目预算 vs 实际偏差
-    budget_items: Dict[str, float] = {}
+    if original_target_cost > 0:
+        vs_original_cost_overrun_pct: Optional[float] = round(((actual_cost - original_target_cost) / original_target_cost) * 100.0, 2)
+        vs_original_eac_overrun_pct: Optional[float] = (
+            round(((eac_cost - original_target_cost) / original_target_cost) * 100.0, 2)
+            if (eac_reliable and eac_cost is not None)
+            else None
+        )
+    else:
+        vs_original_cost_overrun_pct = None
+        vs_original_eac_overrun_pct = None
+
+    # 3. 11 项标准成本科目预算 vs 实际偏差（未知科目归入「其他未归类成本」，严禁静默并入软硬件采购）
+    budget_items: Dict[str, float] = {spec["name"]: 0.0 for spec in STANDARD_COST_ITEMS}
     if baseline and baseline.cost_items:
         for spec in STANDARD_COST_ITEMS:
             budget_items[spec["name"]] = round(float(baseline.cost_items.get(spec["name"], 0.0) or 0.0), 2)
     elif baseline:
-        # 兼容无细项的旧基线
-        budget_items = {spec["name"]: 0.0 for spec in STANDARD_COST_ITEMS}
         budget_items["自有员工成本"] = baseline.labor_budget
         budget_items["外协服务费"] = baseline.subcontract_budget
         budget_items["软硬件采购/租赁费"] = baseline.procurement_budget
         budget_items["其他直接费(差旅/招待/交通)"] = baseline.travel_special_budget
         budget_items["税费"] = baseline.indirect_tax_budget
-    else:
-        budget_items = {spec["name"]: 0.0 for spec in STANDARD_COST_ITEMS}
 
-    actual_items = {spec["name"]: 0.0 for spec in STANDARD_COST_ITEMS}
+    actual_items: Dict[str, float] = {spec["name"]: 0.0 for spec in STANDARD_COST_ITEMS}
+    unmapped_actual_by_cat: Dict[str, float] = {}
     cost_breakdown: Dict[str, float] = {}
-    for item in ledgers:
+    for item in scoped_ledgers:
         if item.entry_type == "实际成本":
             cost_breakdown[item.category] = round(cost_breakdown.get(item.category, 0.0) + item.amount, 2)
-            mapped = COST_CATEGORY_MAP.get(item.category, "软硬件采购/租赁费")
-            actual_items[mapped] = round(actual_items.get(mapped, 0.0) + item.amount, 2)
+            mapped = COST_CATEGORY_MAP.get(item.category)
+            if mapped:
+                actual_items[mapped] = round(actual_items.get(mapped, 0.0) + item.amount, 2)
+            else:
+                unmapped_actual_by_cat[item.category] = round(unmapped_actual_by_cat.get(item.category, 0.0) + item.amount, 2)
 
     cost_structure_variance: List[Dict[str, Any]] = []
     any_item_overrun = False
@@ -391,8 +626,8 @@ def evaluate_cost_and_margin(
         b_amt = round(budget_items.get(name, 0.0), 2)
         a_amt = round(actual_items.get(name, 0.0), 2)
         var_amt = round(a_amt - b_amt, 2)
-        var_pct = round((var_amt / b_amt) * 100.0, 1) if b_amt > 0 else (100.0 if a_amt > 0 else 0.0)
-        is_over = var_amt > 0.01
+        var_pct = round((var_amt / b_amt) * 100.0, 1) if b_amt > 0 else (None if a_amt > 0 else 0.0)
+        is_over = has_budget and b_amt > 0 and var_amt > 0.01
         if is_over:
             any_item_overrun = True
         if b_amt > 0 or a_amt > 0:
@@ -404,83 +639,182 @@ def evaluate_cost_and_margin(
                     "budget": b_amt,
                     "actual": a_amt,
                     "variance": var_amt,
-                    "variance_pct": var_pct,
+                    "variance_pct": var_pct if var_pct is not None else 100.0,
+                    "budget_missing": b_amt <= 0 and a_amt > 0,
                     "is_overrun": is_over,
                 }
             )
 
-    overrun_cats = sorted([x for x in cost_structure_variance if x["variance"] > 0], key=lambda x: -x["variance"])
-    top_overrun_category = overrun_cats[0]["category"] if overrun_cats else "无超支分项"
+    unmapped_cost_categories: List[Dict[str, Any]] = []
+    if unmapped_actual_by_cat:
+        total_unmapped = round(sum(unmapped_actual_by_cat.values()), 2)
+        for raw_cat, amt in sorted(unmapped_actual_by_cat.items(), key=lambda x: -x[1]):
+            unmapped_cost_categories.append({"raw_category": raw_cat, "amount": amt})
+        cost_structure_variance.append(
+            {
+                "code": "9.9",
+                "group": "待核对科目",
+                "category": UNMAPPED_COST_CATEGORY,
+                "budget": 0.0,
+                "actual": total_unmapped,
+                "variance": total_unmapped,
+                "variance_pct": 100.0,
+                "budget_missing": True,
+                "is_overrun": False,  # 未归类科目不直接认定超支，提示核对归口
+            }
+        )
 
-    # 第 37 条 & 第 44 条综合成本预警判定
-    effective_overrun_pct = max(cost_overrun_pct, eac_overrun_pct)
-    if (project.contract_amount > 0 and eac_cost > project.contract_amount) or effective_overrun_pct > COST_OVERRUN_RED_PCT:
-        cost_alert_level = "红"
-        cost_alert_label = f"四级红灯（预计完工超支 +{effective_overrun_pct:.1f}%）"
-    elif effective_overrun_pct > COST_OVERRUN_ORANGE_PCT:
-        cost_alert_level = "橙"
-        cost_alert_label = f"三级橙灯（超目标成本 +{effective_overrun_pct:.1f}%）"
-    elif effective_overrun_pct > 0 or any_item_overrun:
-        cost_alert_level = "黄"
-        cost_alert_label = f"二级黄灯（单项超预算：{top_overrun_category}）"
+    overrun_cats = sorted([x for x in cost_structure_variance if x["is_overrun"]], key=lambda x: -x["variance"])
+    top_overrun_category = overrun_cats[0]["category"] if overrun_cats else ("数据不足" if not has_budget else "无超支分项")
+
+    # 4. 独立判定三套口径：实际成本预警 / EAC 预测风险 / 毛利风险
+    # (4a) 实际已发生成本预警（确定事实）
+    if not has_budget:
+        cost_assessment_status = "data_missing"
+        actual_cost_alert_level = "未评估"
+        actual_cost_alert_label = "数据不足（缺少目标成本基线，无法评估预算偏差）"
     else:
-        cost_alert_level = "蓝"
-        cost_alert_label = "成本受控"
+        cost_assessment_status = "evaluated"
+        assert cost_overrun_pct is not None
+        if (has_contract and actual_cost > contract_amount) or cost_overrun_pct > COST_OVERRUN_RED_PCT:
+            actual_cost_alert_level = "红"
+            actual_cost_alert_label = f"实际成本四级红灯（已超目标成本 +{cost_overrun_pct:.1f}%）"
+        elif cost_overrun_pct > COST_OVERRUN_ORANGE_PCT:
+            actual_cost_alert_level = "橙"
+            actual_cost_alert_label = f"实际成本三级橙灯（已超目标成本 +{cost_overrun_pct:.1f}%）"
+        elif cost_overrun_pct > 0 or any_item_overrun:
+            actual_cost_alert_level = "黄"
+            actual_cost_alert_label = (
+                f"实际成本二级黄灯（总成本 +{cost_overrun_pct:.1f}%）"
+                if cost_overrun_pct > 0
+                else f"实际成本二级黄灯（单项超预算：{top_overrun_category}）"
+            )
+        else:
+            actual_cost_alert_level = "蓝"
+            actual_cost_alert_label = "已发生成本受控"
 
-    estimated_gross_profit = round(project.contract_amount - eac_cost, 2)
-    target_gross_profit = round(project.contract_amount * (project.target_margin_rate / 100.0), 2)
-    if project.contract_amount > 0:
-        estimated_margin_rate = round((estimated_gross_profit / project.contract_amount) * 100.0, 2)
-        collection_rate = round((received_amount / project.contract_amount) * 100.0, 2)
+    # (4b) EAC 完工预测风险（预测口径，仅在 ETC 明确提供时评估）
+    if not has_budget or not eac_reliable or eac_cost is None or eac_overrun_pct is None:
+        eac_forecast_alert_level = "未评估"
+        eac_forecast_alert_label = (
+            "数据不足（缺少目标预算基线）"
+            if not has_budget
+            else "数据不足（未提供剩余完工预测 ETC，无法可靠预测完工成本）"
+        )
+    elif (has_contract and eac_cost > contract_amount) or eac_overrun_pct > COST_OVERRUN_RED_PCT:
+        eac_forecast_alert_level = "红"
+        eac_forecast_alert_label = f"预测完工红灯（EAC 预计超支 +{eac_overrun_pct:.1f}%）"
+    elif eac_overrun_pct > COST_OVERRUN_ORANGE_PCT:
+        eac_forecast_alert_level = "橙"
+        eac_forecast_alert_label = f"预测完工橙灯（EAC 预计超支 +{eac_overrun_pct:.1f}%）"
+    elif eac_overrun_pct > 0:
+        eac_forecast_alert_level = "黄"
+        eac_forecast_alert_label = f"预测完工黄灯（EAC 预计超支 +{eac_overrun_pct:.1f}%）"
     else:
-        estimated_margin_rate = 0.0
-        collection_rate = 0.0
+        eac_forecast_alert_level = "蓝"
+        eac_forecast_alert_label = "预计完工成本受控"
 
-    # 第四十四条毛利判定：<0% 四级红灯；<3% 三级橙灯；低于项目控制线标红
-    if estimated_gross_profit < 0:
-        margin_alert, margin_alert_level, margin_status = True, "红", "四级亏损（毛利率<0%）"
-    elif estimated_margin_rate < MARGIN_CRITICAL_FLOOR_PCT:
-        margin_alert, margin_alert_level, margin_status = True, "红", f"低于3%底线（{estimated_margin_rate:.1f}%）"
-    elif estimated_margin_rate < project.target_margin_rate:
-        margin_alert = True
-        margin_alert_level = "橙" if project.low_margin_approved else "红"
-        margin_status = f"低于控制线（{estimated_margin_rate:.1f}% < {project.target_margin_rate:.1f}%）"
+    # 综合成本预警（兼容驾驶舱汇总展示：在已评估的实际/预测维度中取高者）
+    if actual_cost_alert_level == "未评估" and eac_forecast_alert_level == "未评估":
+        cost_alert_level = "未评估"
+        cost_alert_label = actual_cost_alert_label
+    elif ALERT_SEVERITY[eac_forecast_alert_level] > ALERT_SEVERITY[actual_cost_alert_level]:
+        cost_alert_level = eac_forecast_alert_level
+        cost_alert_label = eac_forecast_alert_label
     else:
-        margin_alert, margin_alert_level, margin_status = False, "蓝", "毛利健康"
+        cost_alert_level = actual_cost_alert_level
+        cost_alert_label = actual_cost_alert_label
 
-    loan_eval = evaluate_subcontract_loans(ledgers, as_of=as_of)
+    # (4c) 毛利风险（独立口径，依赖合同额与可靠 EAC）
+    target_gross_profit = round(contract_amount * (project.target_margin_rate / 100.0), 2) if has_contract else 0.0
+    collection_rate = round((received_amount / contract_amount) * 100.0, 2) if has_contract else None
+
+    if not has_contract:
+        margin_assessment_status = "data_missing"
+        estimated_gross_profit: Optional[float] = None
+        estimated_margin_rate: Optional[float] = None
+        margin_alert, margin_alert_level, margin_status = False, "未评估", "数据不足（缺少合同金额，无法评估毛利）"
+    elif not eac_reliable or eac_cost is None:
+        # ETC 缺失时不编造完工毛利率；但若已发生成本已超合同额，则可确定已亏损
+        if actual_cost > contract_amount:
+            margin_assessment_status = "evaluated_floor_loss"
+            estimated_gross_profit = round(contract_amount - actual_cost, 2)
+            estimated_margin_rate = round((estimated_gross_profit / contract_amount) * 100.0, 2)
+            margin_alert, margin_alert_level, margin_status = True, "红", "四级已确认亏损（累计实际成本已超合同额，且尚未含剩余ETC）"
+        else:
+            margin_assessment_status = "data_missing"
+            estimated_gross_profit = None
+            estimated_margin_rate = None
+            margin_alert, margin_alert_level, margin_status = False, "未评估", "数据不足（未提供 ETC，暂无法可靠预测完工毛利率）"
+    else:
+        margin_assessment_status = "evaluated"
+        estimated_gross_profit = round(contract_amount - eac_cost, 2)
+        estimated_margin_rate = round((estimated_gross_profit / contract_amount) * 100.0, 2)
+        if estimated_gross_profit < 0:
+            margin_alert, margin_alert_level, margin_status = True, "红", "四级预计亏损（毛利率<0%）"
+        elif estimated_margin_rate < MARGIN_CRITICAL_FLOOR_PCT:
+            margin_alert, margin_alert_level, margin_status = True, "红", f"低于3%底线（{estimated_margin_rate:.1f}%）"
+        elif estimated_margin_rate < project.target_margin_rate:
+            margin_alert = True
+            margin_alert_level = "橙" if project.low_margin_approved else "红"
+            margin_status = f"低于控制线（{estimated_margin_rate:.1f}% < {project.target_margin_rate:.1f}%）"
+        else:
+            margin_alert, margin_alert_level, margin_status = False, "蓝", "毛利健康"
+
+    loan_eval = evaluate_subcontract_loans(scoped_ledgers, as_of=ref_date)
 
     return {
-        "contract_amount": round(project.contract_amount, 2),
+        "rule_version": RULE_ENGINE_VERSION,
+        "as_of_date": ref_date.isoformat(),
+        "excluded_future_ledger_count": excluded_future_count,
+        "contract_amount": round(contract_amount, 2),
+        "has_contract": has_contract,
         "target_cost": round(target_cost, 2),
-        "actual_cost": round(actual_cost, 2),
+        "has_budget": has_budget,
+        "original_target_cost": round(original_target_cost, 2),
+        "baseline_cost_adjustment": baseline_cost_adjustment,
+        "baseline_adjusted": baseline_adjusted,
+        "actual_cost": actual_cost,
         "etc_cost": etc_cost,
         "eac_cost": eac_cost,
-        "cost_variance": round(actual_cost - target_cost, 2),
-        "eac_variance": round(eac_cost - target_cost, 2),
-        "cost_overrun_pct": cost_overrun_pct,
-        "eac_overrun_pct": eac_overrun_pct,
+        "eac_reliable": eac_reliable,
+        "cost_assessment_status": cost_assessment_status,
+        "cost_variance": cost_variance if cost_variance is not None else 0.0,
+        "eac_variance": eac_variance if eac_variance is not None else 0.0,
+        "cost_overrun_pct": cost_overrun_pct if cost_overrun_pct is not None else 0.0,
+        "eac_overrun_pct": eac_overrun_pct if eac_overrun_pct is not None else 0.0,
+        "vs_original_cost_overrun_pct": vs_original_cost_overrun_pct,
+        "vs_original_eac_overrun_pct": vs_original_eac_overrun_pct,
+        "actual_cost_alert_level": actual_cost_alert_level,
+        "actual_cost_alert_label": actual_cost_alert_label,
+        "eac_forecast_alert_level": eac_forecast_alert_level,
+        "eac_forecast_alert_label": eac_forecast_alert_label,
         "cost_alert_level": cost_alert_level,
         "cost_alert_label": cost_alert_label,
-        "recognized_revenue": round(recognized_revenue, 2),
-        "invoiced_amount": round(invoiced_amount, 2),
-        "received_amount": round(received_amount, 2),
-        "cash_outflow_amount": round(cash_outflow_amount, 2),
+        "recognized_revenue": recognized_revenue,
+        "invoiced_amount": invoiced_amount,
+        "received_amount": received_amount,
+        "cash_outflow_amount": cash_outflow_amount,
         "net_cash_flow": round(received_amount - cash_outflow_amount, 2),
         "cash_gap": round(max(0.0, cash_outflow_amount - received_amount), 2),
-        "uncollected_amount": round(max(0.0, project.contract_amount - received_amount), 2),
-        "collection_rate_pct": collection_rate,
-        "projected_total_cost": eac_cost,
-        "estimated_gross_profit": estimated_gross_profit,
+        "uncollected_amount": round(max(0.0, contract_amount - received_amount), 2) if has_contract else 0.0,
+        "collection_rate_pct": collection_rate if collection_rate is not None else 0.0,
+        "collection_rate_reliable": collection_rate is not None,
+        "projected_total_cost": eac_cost if eac_reliable and eac_cost is not None else actual_cost,
+        "estimated_gross_profit": estimated_gross_profit if estimated_gross_profit is not None else 0.0,
+        "estimated_gross_profit_reliable": estimated_gross_profit is not None,
         "target_gross_profit": target_gross_profit,
-        "estimated_margin_rate": estimated_margin_rate,
+        "estimated_margin_rate": estimated_margin_rate if estimated_margin_rate is not None else 0.0,
+        "estimated_margin_reliable": estimated_margin_rate is not None,
         "target_margin_rate": project.target_margin_rate,
         "realized_gross_profit": round(recognized_revenue - actual_cost, 2),
+        "margin_assessment_status": margin_assessment_status,
         "margin_alert": margin_alert,
         "margin_alert_level": margin_alert_level,
         "margin_status": margin_status,
         "cost_breakdown": cost_breakdown,
         "cost_structure_variance": cost_structure_variance,
+        "unmapped_cost_categories": unmapped_cost_categories,
         "top_overrun_category": top_overrun_category,
         "subcontract_loan": loan_eval,
     }
@@ -488,70 +822,182 @@ def evaluate_cost_and_margin(
 
 def evaluate_receivable_overdue(
     baseline: Optional[BaselinePlan],
-    received_amount: float,
+    received_or_ledgers: Union[float, List[CostAndCashLedger]],
     as_of: Optional[date] = None,
 ) -> Dict[str, Any]:
+    """第四十九条 & 第四十四条：
+    - 严禁未来到账记录冲抵历史截止日 as_of 的逾期；
+    - 优先按 payment_milestone 精准匹配节点，未指定节点的回款按计划日期升序冲抵并标注回退模式；
+    - 采用自然月精确计算逾期月数（1/3/6/9 个自然月四档督办），不用固定 30 天折算；
+    - 无回款计划时明确标注 data_missing，不误判正常。
+    """
     ref_date = as_of or date.today()
-    payment_plan = baseline.payment_plan if baseline else []
-    remaining_received = max(0.0, received_amount)
+    payment_plan = list(baseline.payment_plan) if (baseline and baseline.payment_plan) else []
+
+    if not payment_plan:
+        return {
+            "assessment_status": "data_missing",
+            "as_of_date": ref_date.isoformat(),
+            "allocation_mode": "none",
+            "total_overdue_amount": 0.0,
+            "max_overdue_days": 0,
+            "max_overdue_calendar_months": 0,
+            "max_overdue_months": 0.0,
+            "supervision_level": "数据不足",
+            "alert_level": "未评估",
+            "unallocated_receipts": 0.0,
+            "items": [],
+            "policy_clause": "第49条、第44条",
+        }
+
+    # 准备节点结构（保留原索引，按计划日期升序作为未指定节点回款的兜底冲抵顺序）
+    nodes: List[Dict[str, Any]] = []
+    for idx, node in enumerate(payment_plan):
+        nodes.append(
+            {
+                "orig_idx": idx,
+                "name": str(node.get("name", f"第{idx + 1}期回款")).strip(),
+                "planned_date": str(node.get("planned_date", "")).strip(),
+                "planned_dt": _parse_date(str(node.get("planned_date", ""))),
+                "planned_amount": round(float(node.get("amount", 0.0) or 0.0), 2),
+                "explicit_received": 0.0,
+                "fallback_received": 0.0,
+            }
+        )
+
+    explicit_used = False
+    fallback_used = False
+    unassigned_pool = 0.0
+    unallocated_receipts = 0.0
+
+    if isinstance(received_or_ledgers, list):
+        scoped, _ = filter_ledgers_as_of(received_or_ledgers, ref_date)
+        receipts = [x for x in scoped if x.entry_type == "回款到账"]
+        for r in receipts:
+            amt = round(float(r.amount or 0.0), 2)
+            if amt <= 0:
+                continue
+            target_key = (r.payment_milestone or "").strip()
+            matched_node = None
+            if target_key:
+                # 精确匹配或前缀/包含匹配节点名称
+                for nd in nodes:
+                    if nd["name"] == target_key or target_key in nd["name"] or nd["name"] in target_key:
+                        matched_node = nd
+                        break
+            if matched_node is not None:
+                explicit_used = True
+                remaining_cap = max(0.0, round(matched_node["planned_amount"] - matched_node["explicit_received"], 2))
+                applied = min(amt, remaining_cap)
+                matched_node["explicit_received"] = round(matched_node["explicit_received"] + applied, 2)
+                overflow = round(amt - applied, 2)
+                if overflow > 0.01:
+                    unassigned_pool = round(unassigned_pool + overflow, 2)
+            else:
+                unassigned_pool = round(unassigned_pool + amt, 2)
+    else:
+        unassigned_pool = max(0.0, round(float(received_or_ledgers or 0.0), 2))
+
+    # 对未标注节点的回款，按计划日期升序（而非数组顺序）依次冲抵未结清节点
+    if unassigned_pool > 0.01:
+        fallback_used = True
+        date_sorted = sorted(
+            nodes,
+            key=lambda x: (x["planned_dt"] is None, x["planned_dt"] or date.max, x["orig_idx"]),
+        )
+        rem = unassigned_pool
+        for nd in date_sorted:
+            if rem <= 0.01:
+                break
+            already = nd["explicit_received"] + nd["fallback_received"]
+            need = max(0.0, round(nd["planned_amount"] - already, 2))
+            if need <= 0.01:
+                continue
+            applied = min(rem, need)
+            nd["fallback_received"] = round(nd["fallback_received"] + applied, 2)
+            rem = round(rem - applied, 2)
+        unallocated_receipts = round(rem, 2)
+
+    if explicit_used and fallback_used:
+        allocation_mode = "mixed"
+    elif explicit_used:
+        allocation_mode = "explicit"
+    elif fallback_used:
+        allocation_mode = "date_order_fallback"
+    else:
+        allocation_mode = "none"
 
     overdue_items: List[Dict[str, Any]] = []
     max_overdue_days = 0
+    max_cal_months = 0
     total_overdue_amount = 0.0
     highest_supervision = "正常"
     highest_alert = "蓝"
 
-    for idx, node in enumerate(payment_plan):
-        planned_amt = float(node.get("amount", 0.0))
-        planned_date_str = str(node.get("planned_date", ""))
-        milestone_name = str(node.get("name", f"第{idx + 1}期回款"))
+    for nd in nodes:
+        covered = round(nd["explicit_received"] + nd["fallback_received"], 2)
+        unpaid = round(max(0.0, nd["planned_amount"] - covered), 2)
+        due_dt = nd["planned_dt"]
 
-        covered = min(planned_amt, remaining_received)
-        remaining_received = max(0.0, remaining_received - covered)
-        unpaid = round(planned_amt - covered, 2)
-
-        due_dt = _parse_date(planned_date_str)
         overdue_days = 0
+        cal_months = 0
+        rem_days = 0
         supervision = "正常"
         alert = "蓝"
 
         if unpaid > 0.01 and due_dt is not None and ref_date > due_dt:
             overdue_days = (ref_date - due_dt).days
-            for threshold_days, tier_label, tier_alert in RECEIVABLE_OVERDUE_LEVELS:
-                if overdue_days >= threshold_days:
+            cal_months, rem_days = calendar_months_between(due_dt, ref_date)
+            for min_months, tier_label, tier_alert in RECEIVABLE_OVERDUE_MONTH_TIERS:
+                if cal_months >= min_months:
                     supervision = tier_label
                     alert = tier_alert
                     break
-            if overdue_days >= 30:
-                total_overdue_amount += unpaid
-                if overdue_days > max_overdue_days:
+            if cal_months >= 1:
+                total_overdue_amount = round(total_overdue_amount + unpaid, 2)
+                if cal_months > max_cal_months or (cal_months == max_cal_months and overdue_days > max_overdue_days):
+                    max_cal_months = cal_months
                     max_overdue_days = overdue_days
                     highest_supervision = supervision
                 if ALERT_SEVERITY[alert] > ALERT_SEVERITY[highest_alert]:
                     highest_alert = alert
+            else:
+                # 逾期不足 1 个自然月：不触发督办，但记录轻微逾期提醒
+                supervision = f"逾期未满1个月({overdue_days}天)"
+                if overdue_days > max_overdue_days and max_cal_months == 0:
+                    max_overdue_days = overdue_days
 
         overdue_items.append(
             {
-                "name": milestone_name,
-                "planned_date": planned_date_str,
-                "planned_amount": round(planned_amt, 2),
-                "received_covered": round(covered, 2),
+                "name": nd["name"],
+                "planned_date": nd["planned_date"],
+                "planned_amount": nd["planned_amount"],
+                "received_covered": covered,
+                "explicit_received": nd["explicit_received"],
+                "fallback_received": nd["fallback_received"],
                 "unpaid_amount": unpaid,
                 "overdue_days": overdue_days,
-                "overdue_months": round(overdue_days / 30.0, 1) if overdue_days > 0 else 0.0,
+                "overdue_calendar_months": cal_months,
+                "overdue_remainder_days": rem_days,
+                "overdue_months": round(cal_months + rem_days / 30.0, 1) if overdue_days > 0 else 0.0,
                 "supervision_level": supervision,
                 "alert_level": alert,
             }
         )
 
     return {
+        "assessment_status": "evaluated",
         "as_of_date": ref_date.isoformat(),
+        "allocation_mode": allocation_mode,
         "total_overdue_amount": round(total_overdue_amount, 2),
         "max_overdue_days": max_overdue_days,
-        "max_overdue_months": round(max_overdue_days / 30.0, 1) if max_overdue_days > 0 else 0.0,
+        "max_overdue_calendar_months": max_cal_months,
+        "max_overdue_months": round(max_cal_months + (max_overdue_days % 30) / 30.0, 1) if max_cal_months > 0 else round(max_overdue_days / 30.0, 1),
         "supervision_level": highest_supervision,
         "alert_level": highest_alert,
+        "unallocated_receipts": unallocated_receipts,
         "items": overdue_items,
+        "policy_clause": "第49条、第44条",
     }
 
 
@@ -570,21 +1016,33 @@ def compute_overall_alert(
     quality_eval: Dict[str, Any],
     open_risk_alerts: List[str],
 ) -> Dict[str, Any]:
-    candidates = [
+    """区分业务预警与综合风险等级；仅在已评估维度中取最高等级，若核心维度均缺失则返回「未评估」。"""
+    core_candidates = [
         ("进度", schedule_eval["alert_level"]),
-        ("成本", cost_eval["cost_alert_level"]),
+        ("实际成本", cost_eval.get("actual_cost_alert_level", cost_eval["cost_alert_level"])),
+        ("完工预测", cost_eval.get("eac_forecast_alert_level", "未评估")),
         ("毛利", cost_eval["margin_alert_level"]),
         ("回款", receivable_eval["alert_level"]),
-        ("质量", quality_eval["alert_level"]),
-        ("借款", cost_eval["subcontract_loan"]["alert_level"]),
     ]
+    extra_candidates: List[Tuple[str, str]] = [("质量", quality_eval["alert_level"])]
+    loan = cost_eval.get("subcontract_loan") or {}
+    if float(loan.get("outstanding_loan_amount", 0.0) or 0.0) > 0 or loan.get("alert_level") in ("黄", "橙", "红"):
+        extra_candidates.append(("借款", loan.get("alert_level", "蓝")))
     for risk_level in open_risk_alerts:
-        if risk_level in ALERT_SEVERITY:
-            candidates.append(("风险", risk_level))
+        if risk_level in ALERT_SEVERITY and risk_level != "未评估":
+            extra_candidates.append(("风险", risk_level))
+
+    all_candidates = core_candidates + extra_candidates
+    core_evaluated = [lvl for _, lvl in core_candidates if lvl != "未评估"]
+    extra_warnings = [lvl for _, lvl in extra_candidates if lvl in ("黄", "橙", "红")]
+    if not core_evaluated and not extra_warnings:
+        return {"overall_alert_level": "未评估", "alert_reasons": ["核心经营数据不足，暂无法判定综合等级"]}
 
     overall = "蓝"
     reasons: List[str] = []
-    for dimension, lvl in candidates:
+    for dimension, lvl in all_candidates:
+        if lvl == "未评估":
+            continue
         if ALERT_SEVERITY[lvl] > ALERT_SEVERITY[overall]:
             overall = lvl
         if ALERT_SEVERITY[lvl] >= ALERT_SEVERITY["黄"]:

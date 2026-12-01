@@ -1,4 +1,4 @@
-/** 异常归因与整改闭环抽屉（发现异常 -> 定位原因 -> 跟踪处置 + AI 建议草案） */
+/** 异常解释抽屉：结论先行（默认单行摘要），按需展开（五问证据与溯源） */
 
 import { state, todayStr } from "./state.js?v=2.3.0";
 import { alertBadge, api, esc, fmtMoney, getOperator, toast } from "./api.js?v=2.3.0";
@@ -20,187 +20,198 @@ export function initAnomalyDrawer({ navigateToDetail, afterMutate }) {
   });
 }
 
+function renderFindingAccordion(findings, riskChangeMap) {
+  if (!findings.length) {
+    return `<p class="muted" style="margin:6px 0;">当前已评估维度未发现达到预警阈值的经营异常。</p>`;
+  }
+  return `<div class="finding-list">
+    ${findings.map((f, idx) => {
+      const rc = riskChangeMap[f.finding_key] || null;
+      const changeTag = rc ? `<span class="badge ${rc.status.includes("恶化") || rc.status === "新增" ? "badge-红" : rc.status.includes("基线") ? "badge-橙" : rc.status.includes("改善") ? "badge-ok" : "badge-status"}">${esc(rc.status)}</span>` : "";
+      const impactText = f.impact_amount > 0 ? `涉及 ${fmtMoney(f.impact_amount)}` : (f.risk_type === "进度风险" ? `偏差 ${f.impact_metric_value}天` : "");
+      return `
+        <details class="finding-item" ${idx === 0 ? "open" : ""}>
+          <summary class="finding-summary">
+            <div class="finding-summary-main">
+              ${alertBadge(f.alert_level)}
+              <strong>${esc(f.risk_type)}</strong>
+              <span style="color:var(--border-strong);">｜</span>
+              <span>${esc(f.title)}</span>
+              ${impactText ? `<span style="color:var(--border-strong);">｜</span><span class="${f.alert_level === "红" ? "text-red" : ""}">${esc(impactText)}</span>` : ""}
+              ${changeTag}
+            </div>
+            <span class="finding-chevron">▶</span>
+          </summary>
+          <div class="finding-body">
+            <div><span class="finding-row-label">异常事实与影响：</span>${esc(f.fact)} ${esc(f.impact)}</div>
+            <div><span class="finding-row-label">计算依据：</span>${esc(f.calculation_basis)}</div>
+            <div><span class="finding-row-label">制度依据：</span><code>${esc(f.policy_clause)}</code>（督办要求：${esc(f.supervision_level)}）</div>
+            <div><span class="finding-row-label">数据来源：</span><span class="muted">${esc((f.source_refs || []).join("；"))}</span></div>
+            <div>
+              <span class="finding-row-label">建议核实：</span>
+              ${(f.verify_actions || []).map((a) => `<div style="margin-left:10px;">• ${esc(a)}</div>`).join("")}
+            </div>
+          </div>
+        </details>
+      `;
+    }).join("")}
+  </div>`;
+}
+
 export async function openAnomalyDrawer(projectId) {
   state.drawerProjectId = Number(projectId);
   const drawer = document.getElementById("drawer-anomaly");
   const body = document.getElementById("drawer-anomaly-body");
   drawer.classList.remove("hidden");
-  body.innerHTML = `<p class="muted">正在加载项目异常归因与整改闭环...</p>`;
+  body.innerHTML = `<p class="muted">正在加载异常摘要与依据...</p>`;
 
   try {
     const data = await api(`/api/projects/${projectId}/anomaly`);
     const p = data.project;
     const d = data.diagnosis;
+    const findings = data.findings || [];
+    const gaps = data.data_gaps || [];
+    const correlations = data.correlations || [];
+    const lc = data.latest_change || null;
+    const srcLabel = (data.source_summary && data.source_summary.source_label) || `截止 ${d.as_of_date}`;
+
+    const riskChangeMap = {};
+    if (lc && lc.risk_changes) {
+      lc.risk_changes.forEach((rc) => { riskChangeMap[rc.finding_key] = rc; });
+    }
 
     document.getElementById("drawer-anomaly-title").textContent = p.name;
     document.getElementById("drawer-anomaly-sub").innerHTML =
-      `${esc(p.project_code || "未编号")} · ${esc(p.branch)} · 项目经理：${esc(p.project_manager)} · ${alertBadge(data.overall_alert_level, data.alert_reasons.join(" / ") || "健康")}`;
+      `${esc(p.project_code || "未编号")} · ${esc(p.project_manager)} · ${alertBadge(data.overall_alert_level)} · <span class="muted">${esc(srcLabel)}</span>`;
 
     body.innerHTML = `
-      <div class="sub-panel" style="margin-top:0;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-          <h4 style="margin:0;"><span class="step-badge">Step 1 · 发现异常</span>风险、预测超支与资金缺口</h4>
-          <button class="btn btn-secondary btn-sm" id="btn-drawer-ai-advice">生成 AI 整改建议草案</button>
-        </div>
-        <div id="drawer-ai-advice-box" class="ai-advice-card" style="display:none;"></div>
-        <div class="kpi-grid" style="margin-bottom:0; grid-template-columns: repeat(2, 1fr);">
-          <div class="kpi-card ${d.eac_overrun_pct > 10 ? "danger" : d.eac_overrun_pct > 5 ? "warn" : "ok"}">
-            <div class="kpi-label">预计完工成本 (EAC) vs 目标基线</div>
-            <div class="kpi-value ${d.eac_overrun_pct > 5 ? "text-red" : ""}">${fmtMoney(d.eac_cost)}</div>
-            <div class="kpi-sub">目标 ${fmtMoney(d.target_cost)} · 预计偏差 ${d.eac_variance >= 0 ? "+" : ""}${fmtMoney(d.eac_variance)}（${d.eac_overrun_pct >= 0 ? "+" : ""}${d.eac_overrun_pct}%）</div>
-          </div>
-          <div class="kpi-card ${d.cash_gap > 0 ? "danger" : "ok"}">
-            <div class="kpi-label">真实资金缺口（累计回款 − 现金支出）</div>
-            <div class="kpi-value ${d.net_cash_flow < 0 ? "text-red" : "text-green"}">${fmtMoney(d.net_cash_flow)}</div>
-            <div class="kpi-sub">回款 ${fmtMoney(d.received_amount)} · 现金支出 ${fmtMoney(d.cash_outflow_amount)}</div>
-          </div>
-          <div class="kpi-card ${d.estimated_gross_profit < 0 || d.estimated_margin_rate < d.target_margin_rate ? "danger" : "ok"}">
-            <div class="kpi-label">预计完工毛利 / 毛利率</div>
-            <div class="kpi-value ${d.estimated_gross_profit < 0 ? "text-red" : ""}">${fmtMoney(d.estimated_gross_profit)} (${d.estimated_margin_rate}%)</div>
-            <div class="kpi-sub">控制线 ${d.target_margin_rate}% · ${esc(d.margin_status)}</div>
-          </div>
-          <div class="kpi-card ${d.total_overdue_amount > 0 ? "warn" : "info"}">
-            <div class="kpi-label">逾期回款 / 进度滞后</div>
-            <div class="kpi-value ${d.total_overdue_amount > 0 ? "text-red" : ""}">${fmtMoney(d.total_overdue_amount)}</div>
-            <div class="kpi-sub">督办：${esc(d.supervision_level)} · 进度 ${d.delay_ratio_pct > 0 ? "+" : ""}${d.delay_ratio_pct}%</div>
-          </div>
-        </div>
+      <!-- 紧凑核心数据一行总览（避免与下方异常重复堆叠大卡） -->
+      <div class="meta-strip" style="background:var(--surface-subtle); padding:9px 12px; border-radius:8px; border:1px solid var(--border); margin-bottom:12px;">
+        <span>合同额 <strong>${fmtMoney(p.contract_amount)}</strong></span>
+        <span>实际成本 <strong>${fmtMoney(d.actual_cost)}</strong> / 目标 ${fmtMoney(d.target_cost)}</span>
+        <span>逾期 <strong class="${d.total_overdue_amount > 0 ? "text-red" : ""}">${fmtMoney(d.total_overdue_amount)}</strong></span>
+        <span>净现金流 <strong class="${d.net_cash_flow < 0 ? "text-red" : ""}">${fmtMoney(d.net_cash_flow)}</strong></span>
+        ${lc ? `<span>较上期 <strong>${esc(lc.overall_trend)}</strong></span>` : ""}
       </div>
 
-      <div class="sub-panel">
-        <h4><span class="step-badge">Step 2 · 定位原因</span>失控成本分项与逾期账款节点</h4>
-        <div style="margin-bottom:10px;">
-          <strong>主要失控成本项：</strong><span class="${data.overrun_categories.length ? "text-red" : "text-green"}">${esc(d.top_overrun_category)}</span>
-        </div>
-        <div class="table-wrap" style="margin-bottom:12px;">
-          <table>
-            <thead><tr><th>成本分项</th><th>目标预算</th><th>已发生成本</th><th>偏差金额</th><th>偏差率</th></tr></thead>
-            <tbody>
-              ${data.cost_structure_variance.map((c) => `<tr>
-                <td>${esc(c.category)}</td>
-                <td>${fmtMoney(c.budget)}</td>
-                <td>${fmtMoney(c.actual)}</td>
-                <td class="${c.is_overrun ? "text-red" : "text-green"}">${c.variance >= 0 ? "+" : ""}${fmtMoney(c.variance)}</td>
-                <td class="${c.is_overrun ? "text-red" : ""}">${c.variance_pct >= 0 ? "+" : ""}${c.variance_pct}%</td>
-              </tr>`).join("")}
-            </tbody>
-          </table>
-        </div>
-        ${data.overdue_nodes.length ? `
-          <strong>逾期未结清回款节点：</strong>
-          <div class="table-wrap" style="margin-top:6px;">
-            <table>
-              <thead><tr><th>回款节点</th><th>计划日期</th><th>未收金额</th><th>逾期时长</th><th>督办级别</th></tr></thead>
-              <tbody>
-                ${data.overdue_nodes.map((n) => `<tr>
-                  <td>${esc(n.name)}</td>
-                  <td>${esc(n.planned_date)}</td>
-                  <td class="text-red">${fmtMoney(n.unpaid_amount)}</td>
-                  <td>${n.overdue_months} 个月</td>
-                  <td>${alertBadge(n.alert_level, n.supervision_level)}</td>
-                </tr>`).join("")}
-              </tbody>
-            </table>
+      <!-- 数据可信度提示（不可隐藏） -->
+      ${gaps.length ? `
+        <div class="banner banner-yellow" style="margin-bottom:12px;">
+          <div>
+            <strong>数据可信度提示（缺失项未认定违规）：</strong>
+            ${gaps.map((g) => `<div style="margin-top:2px;">• ${esc(g.field)}：${esc(g.message)}</div>`).join("")}
           </div>
-        ` : `<div class="muted">当前无逾期超过 1 个月的未收账款节点。</div>`}
-      </div>
+        </div>
+      ` : ""}
 
-      <div class="sub-panel">
-        <h4><span class="step-badge">Step 3 · 跟踪处置</span>责任人、整改措施、期限与整改进度</h4>
-        ${data.rectification_items.length === 0 ? `<p class="muted">该项目尚无在途整改项，可在下方直接派发整改任务。</p>` :
-          data.rectification_items.map((r) => `<div class="card" style="padding:12px 14px; margin-bottom:10px;">
-            <div style="display:flex; justify-content:space-between; gap:8px; align-items:center;">
-              <div>${alertBadge(r.alert_level, r.category)} <strong>${esc(r.title)}</strong></div>
-              <span class="badge ${r.approval_status === "已闭环" ? "badge-ok" : "badge-橙"}">${esc(r.approval_status)}</span>
-            </div>
-            <div class="muted" style="margin:6px 0;">原因：${esc(r.description || "无")}</div>
-            <div style="font-size:13px; margin-bottom:6px;"><strong>整改措施：</strong>${esc(r.rectification_plan || "待补充")}</div>
-            <div style="display:flex; justify-content:space-between; font-size:12px; color:#475569;">
-              <span>责任人：<strong>${esc(r.owner || p.project_manager)}</strong></span>
-              <span>截止期限：<strong>${esc(r.due_date || "未设定")}</strong></span>
-              <span>当前进度：<strong>${r.progress_pct}%</strong></span>
-            </div>
-            <div class="progress-track"><div class="progress-fill" style="width:${r.progress_pct}%"></div></div>
-            ${r.approval_status !== "已闭环" ? `
-              <div style="display:flex; gap:8px; margin-top:10px; align-items:center;">
-                <input type="number" min="0" max="100" step="10" value="${r.progress_pct}" data-rect-pct="${r.id}" style="width:78px; padding:4px 6px; border:1px solid var(--border); border-radius:5px;" />
-                <button class="btn btn-secondary btn-sm" data-rect-save="${r.id}">更新进度</button>
-                <button class="btn btn-success btn-sm" data-rect-close="${r.id}">确认整改闭环</button>
-              </div>
-            ` : ""}
+      <!-- 基线调整/口径提示（如有） -->
+      ${lc && ((lc.baseline_adjustment_flags || []).length || (lc.warnings || []).length) ? `
+        <div class="banner banner-yellow" style="margin-bottom:12px;">
+          <div>
+            <strong>跨期对比提醒（${esc(lc.prev_date)} → ${esc(lc.curr_date)}）：</strong>
+            ${(lc.baseline_adjustment_flags || []).map((f) => `<div style="margin-top:2px;">• ${esc(f)}</div>`).join("")}
+            ${(lc.warnings || []).map((w) => `<div style="margin-top:2px;">• ${esc(w)}</div>`).join("")}
+          </div>
+        </div>
+      ` : ""}
+
+      <!-- 核心经营异常：默认仅展开第 1 条，其余单行摘要按需展开 -->
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+        <h4 style="margin:0; font-size:14px;">经营异常摘要（${findings.length} 项 · 点击展开依据）</h4>
+        <button class="btn btn-secondary btn-sm" id="btn-drawer-ai-advice">AI 核查建议</button>
+      </div>
+      <div id="drawer-ai-advice-box" class="ai-advice-card" style="display:none;"></div>
+      ${renderFindingAccordion(findings, riskChangeMap)}
+
+      ${correlations.length ? `
+        <div class="sub-panel" style="margin-top:14px;">
+          <h4>关联风险核查提示（事实与待核查推测分离）</h4>
+          ${correlations.map((c) => `<div style="margin-bottom:8px; font-size:12.5px;">
+            <strong>${esc(c.pattern)}</strong>：${esc(c.verify_direction)}
+            <div class="muted">${esc(c.hypothesis_to_verify)}</div>
           </div>`).join("")}
+        </div>
+      ` : ""}
 
-        <form id="form-drawer-rect" style="margin-top:12px; border-top:1px dashed var(--border); padding-top:12px;">
-          <div style="font-weight:600; margin-bottom:8px;">+ 派发新整改 / 督办任务</div>
-          <div class="form-grid">
-            <div class="form-field"><label>异常类别</label>
-              <select name="category">
-                <option value="成本风险">成本风险</option>
-                <option value="回款风险">回款风险</option>
-                <option value="进度风险">进度风险</option>
-                <option value="交付风险">交付风险</option>
-              </select>
+      <!-- 次级区域：轻量跟进备忘 -->
+      <details id="drawer-rect-details" class="sub-panel" style="margin-top:14px;">
+        <summary style="cursor:pointer; font-weight:600; font-size:12.5px; color:var(--text-secondary);">次级：管理备忘与存量整改记录（${data.rectification_items.length}）</summary>
+        <div style="margin-top:10px;">
+          ${data.rectification_items.length === 0 ? `<p class="muted">暂无备忘记录。</p>` :
+            data.rectification_items.map((r) => `<div style="padding:8px 10px; border:1px solid var(--border); border-radius:6px; background:#fff; margin-bottom:8px; font-size:12.5px;">
+              <div style="display:flex; justify-content:space-between; gap:8px;">
+                <strong>${esc(r.title)}</strong>
+                <span class="badge ${r.approval_status === "已闭环" ? "badge-ok" : "badge-status"}">${esc(r.approval_status)}</span>
+              </div>
+              <div class="muted" style="margin-top:3px;">${esc(r.rectification_plan || "")} · 责任人：${esc(r.owner || p.project_manager)} · 期限：${esc(r.due_date || "-")}</div>
+              ${r.approval_status !== "已闭环" ? `
+                <div style="display:flex; gap:6px; margin-top:6px; align-items:center;">
+                  <input type="number" min="0" max="100" step="10" value="${r.progress_pct}" data-rect-pct="${r.id}" style="width:68px; padding:3px 6px; border:1px solid var(--border-strong); border-radius:5px;" />
+                  <button class="btn btn-secondary btn-sm" data-rect-save="${r.id}">更新进度</button>
+                  <button class="btn btn-secondary btn-sm" data-rect-close="${r.id}">标记已处理</button>
+                </div>
+              ` : ""}
+            </div>`).join("")}
+          <form id="form-drawer-rect" style="margin-top:10px; border-top:1px dashed var(--border); padding-top:10px;">
+            <div class="form-grid">
+              <div class="form-field"><label>类别</label><select name="category"><option value="成本风险">成本风险</option><option value="回款风险">回款风险</option><option value="进度风险">进度风险</option><option value="交付风险">交付风险</option></select></div>
+              <div class="form-field"><label>级别</label><select name="alert_level"><option value="红">红</option><option value="橙">橙</option><option value="黄">黄</option></select></div>
+              <div class="form-field"><label>跟进人</label><input name="owner" required value="${esc(p.project_manager)}" /></div>
+              <div class="form-field"><label>复核日期</label><input name="due_date" type="date" required value="${todayStr()}" /></div>
+              <div class="form-field" style="grid-column:1 / -1;"><label>备忘标题 *</label><input name="title" required placeholder="例如：周会核实外协超支与中期款进展" /></div>
+              <div class="form-field" style="grid-column:1 / -1;"><label>备忘说明 *</label><textarea name="rectification_plan" rows="2" required></textarea></div>
             </div>
-            <div class="form-field"><label>预警级别</label>
-              <select name="alert_level"><option value="红">红</option><option value="橙">橙</option><option value="黄">黄</option></select>
-            </div>
-            <div class="form-field"><label>责任人 *</label><input name="owner" required value="${esc(p.project_manager)}" /></div>
-            <div class="form-field"><label>整改期限 *</label><input name="due_date" type="date" required value="${todayStr()}" /></div>
-            <div class="form-field" style="grid-column:1 / -1;"><label>异常标题 *</label><input name="title" required placeholder="例如：严控剩余外协成本并追回二期里程碑回款" /></div>
-            <div class="form-field" style="grid-column:1 / -1;"><label>整改措施 *</label><textarea name="rectification_plan" rows="2" required placeholder="明确具体动作与验证标准"></textarea></div>
-          </div>
-          <button class="btn btn-primary btn-sm" type="submit" style="margin-top:10px;">派发整改任务并留痕</button>
-        </form>
-      </div>
+            <button class="btn btn-secondary btn-sm" type="submit" style="margin-top:8px;">保存备忘</button>
+          </form>
+        </div>
+      </details>
     `;
 
     document.getElementById("btn-drawer-ai-advice").addEventListener("click", async (e) => {
       const btn = e.currentTarget;
       const box = document.getElementById("drawer-ai-advice-box");
       btn.disabled = true;
-      btn.textContent = "分析生成中...";
+      btn.textContent = "生成中...";
       box.style.display = "block";
-      box.innerHTML = `<p class="muted" style="margin:0;">正在基于该项目成本、进度与逾期回款数据生成归因与整改建议...</p>`;
+      box.innerHTML = `<p class="muted" style="margin:0;">正在基于确定性异常数据生成核查建议...</p>`;
       try {
         const res = await api(`/api/ai/anomaly-advice/${projectId}`, { method: "POST" });
-        const modeLabel = res.mode === "llm" ? `DeepSeek · ${esc(res.model)}` : "确定性规则引擎";
-        const modeCls = res.mode === "llm" ? "badge-ok" : "badge-蓝";
-        const latencyText = res.latency_ms > 0 ? `耗时 ${(res.latency_ms / 1000).toFixed(1)}s` : "";
+        const modeLabel = `DeepSeek · ${esc(res.model)}`;
+        const sug = res.suggested_rectification || null;
         const reasoningHtml = res.reasoning_content
           ? `<details class="ai-reasoning"><summary>查看推理过程</summary><div class="ai-reasoning-text">${esc(res.reasoning_content)}</div></details>`
           : "";
-        const rect = res.suggested_rectification || null;
+        const checklistHtml = (res.verify_checklist || []).length
+          ? `<div style="margin-top:8px; font-size:12.5px;"><strong>建议核实清单：</strong>${res.verify_checklist.map((q) => `<div>• ${esc(q)}</div>`).join("")}</div>`
+          : "";
         box.innerHTML = `
           <div class="ai-advice-header">
             <div style="display:flex; gap:8px; align-items:center;">
-              <span class="badge ${modeCls}">${modeLabel}</span>
-              ${latencyText ? `<span class="muted">${latencyText}</span>` : ""}
+              <span class="badge badge-ok">${modeLabel}</span>
+              ${res.latency_ms > 0 ? `<span class="muted">${(res.latency_ms / 1000).toFixed(1)}s</span>` : ""}
             </div>
-            ${rect ? `<button type="button" class="btn btn-primary btn-sm" id="btn-apply-ai-rect">采纳并一键回填到下方整改表单</button>` : ""}
+            ${sug ? `<button type="button" class="btn btn-primary btn-sm" id="btn-apply-ai-rect">采纳并一键回填备忘</button>` : ""}
           </div>
           ${reasoningHtml}
           <div class="md-body">${renderMarkdown(res.content)}</div>
+          ${checklistHtml}
         `;
         const applyBtn = document.getElementById("btn-apply-ai-rect");
-        if (applyBtn && rect) {
+        if (applyBtn && sug) {
           applyBtn.addEventListener("click", () => {
-            const form = document.getElementById("form-drawer-rect");
-            if (!form) return;
-            const setVal = (name, val) => {
-              const el = form.querySelector(`[name='${name}']`);
-              if (el && val != null) el.value = val;
-            };
-            setVal("category", rect.category);
-            setVal("alert_level", rect.alert_level);
-            setVal("owner", rect.owner);
-            setVal("due_date", rect.due_date);
-            setVal("title", rect.title);
-            setVal("rectification_plan", rect.rectification_plan);
-            form.scrollIntoView({ behavior: "smooth", block: "center" });
-            form.classList.remove("form-highlight");
-            void form.offsetWidth;
-            form.classList.add("form-highlight");
-            toast("已将 AI 整改草案回填至下方表单，核对后点击「派发整改任务并留痕」即可落库");
+            const detailsEl = document.getElementById("drawer-rect-details");
+            const formRect = document.getElementById("form-drawer-rect");
+            if (detailsEl) detailsEl.open = true;
+            if (formRect) {
+              if (formRect.querySelector("[name='category']")) formRect.querySelector("[name='category']").value = sug.category;
+              if (formRect.querySelector("[name='alert_level']")) formRect.querySelector("[name='alert_level']").value = sug.alert_level;
+              if (formRect.querySelector("[name='owner']")) formRect.querySelector("[name='owner']").value = sug.owner;
+              if (formRect.querySelector("[name='due_date']")) formRect.querySelector("[name='due_date']").value = sug.due_date;
+              if (formRect.querySelector("[name='title']")) formRect.querySelector("[name='title']").value = sug.title;
+              if (formRect.querySelector("[name='rectification_plan']")) formRect.querySelector("[name='rectification_plan']").value = sug.rectification_plan;
+              formRect.scrollIntoView({ behavior: "smooth", block: "center" });
+            }
+            toast("已将 AI 核查建议回填至下方备忘表单，核对后点击「保存备忘」即可落库");
           });
         }
       } catch (err) {
@@ -208,7 +219,7 @@ export async function openAnomalyDrawer(projectId) {
         toast(err.message, "err");
       } finally {
         btn.disabled = false;
-        btn.textContent = "重新生成 AI 整改建议";
+        btn.textContent = "重新生成";
       }
     });
 
@@ -219,14 +230,9 @@ export async function openAnomalyDrawer(projectId) {
         try {
           await api(`/api/changes/${rid}/handle`, {
             method: "POST",
-            body: JSON.stringify({
-              approval_status: pct >= 100 ? "已闭环" : "整改中",
-              progress_pct: pct,
-              operator: getOperator(),
-              reason: `异常闭环抽屉更新整改进度为 ${pct}%`,
-            }),
+            body: JSON.stringify({ approval_status: pct >= 100 ? "已闭环" : "整改中", progress_pct: pct, operator: getOperator(), reason: `更新跟进进度为 ${pct}%` }),
           });
-          toast("整改进度已更新");
+          toast("进度已更新");
           openAnomalyDrawer(projectId);
           onAfterMutate();
         } catch (err) { toast(err.message, "err"); }
@@ -239,39 +245,42 @@ export async function openAnomalyDrawer(projectId) {
         try {
           await api(`/api/changes/${rid}/handle`, {
             method: "POST",
-            body: JSON.stringify({ approval_status: "已闭环", progress_pct: 100, operator: getOperator(), reason: "异常闭环抽屉确认整改完成" }),
+            body: JSON.stringify({ approval_status: "已闭环", progress_pct: 100, operator: getOperator(), reason: "标记备忘已处理" }),
           });
-          toast("该异常项已完成整改闭环");
+          toast("已标记处理");
           openAnomalyDrawer(projectId);
           onAfterMutate();
         } catch (err) { toast(err.message, "err"); }
       });
     });
 
-    document.getElementById("form-drawer-rect").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const fd = new FormData(e.target);
-      try {
-        await api(`/api/projects/${projectId}/changes`, {
-          method: "POST",
-          body: JSON.stringify({
-            record_type: "风险预警",
-            category: fd.get("category"),
-            alert_level: fd.get("alert_level"),
-            owner: fd.get("owner"),
-            due_date: fd.get("due_date"),
-            title: fd.get("title"),
-            description: "管理层异常督办派发",
-            rectification_plan: fd.get("rectification_plan"),
-            progress_pct: 10,
-            operator: getOperator(),
-          }),
-        });
-        toast("整改督办任务已派发并留痕");
-        openAnomalyDrawer(projectId);
-        onAfterMutate();
-      } catch (err) { toast(err.message, "err"); }
-    });
+    const formRect = document.getElementById("form-drawer-rect");
+    if (formRect) {
+      formRect.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        try {
+          await api(`/api/projects/${projectId}/changes`, {
+            method: "POST",
+            body: JSON.stringify({
+              record_type: "风险预警",
+              category: fd.get("category"),
+              alert_level: fd.get("alert_level"),
+              owner: fd.get("owner"),
+              due_date: fd.get("due_date"),
+              title: fd.get("title"),
+              description: "经营体检核查备忘",
+              rectification_plan: fd.get("rectification_plan"),
+              progress_pct: 10,
+              operator: getOperator(),
+            }),
+          });
+          toast("备忘已保存");
+          openAnomalyDrawer(projectId);
+          onAfterMutate();
+        } catch (err) { toast(err.message, "err"); }
+      });
+    }
   } catch (err) {
     body.innerHTML = `<div class="banner banner-red">${esc(err.message)}</div>`;
   }
