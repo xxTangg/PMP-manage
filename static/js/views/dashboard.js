@@ -242,6 +242,53 @@ export async function renderDashboard(switchView) {
       </div>`;
     })()}
 
+    <!-- 确定性趋势初筛：未来 30~60 天潜在滑坡预警（零大模型批量延迟，支持一键下钻触发 DeepSeek 推演） -->
+    ${(() => {
+      const slipList = data.potential_slippage_projects || [];
+      return `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3>未来 30~60 天潜在滑坡预警（${slipList.length}）</h3>
+            <div class="muted">由确定性趋势引擎自动初筛（零 Token 消耗）· 提前捕获黄/蓝灯隐性滑坡与红/橙灯加速恶化，按需下钻触发 DeepSeek 推演</div>
+          </div>
+        </div>
+        ${slipList.length === 0 ? `<p class="muted">当前在建项目未来 30~60 天暂无显著滑坡预警信号。</p>` : `
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>项目名称</th>
+                  <th>当前状态 / 趋势判定</th>
+                  <th>置信度</th>
+                  <th>核心前瞻滑坡信号</th>
+                  <th style="width:132px;">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${slipList.map((s) => `<tr>
+                  <td>
+                    <strong>${esc(s.name)}</strong>
+                    <div class="muted">${esc(s.project_code)} · ${esc(s.project_manager)} · ${esc(s.branch)}</div>
+                  </td>
+                  <td>
+                    <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                      ${alertBadge(s.overall_alert_level)}
+                      <span class="badge ${s.trajectory_verdict === "加速恶化" ? "badge-红" : "badge-橙"}">${esc(s.trajectory_verdict)} (${s.slippage_score}分)</span>
+                      ${s.is_hidden_warning ? `<span class="badge badge-黄">隐性提前预警</span>` : ""}
+                    </div>
+                  </td>
+                  <td><span class="badge ${s.confidence_code === "high" ? "badge-ok" : s.confidence_code === "medium" ? "badge-黄" : "badge-status"}">${esc(s.confidence_level)}</span></td>
+                  <td style="max-width:360px; font-size:12.5px;">${esc(s.primary_reason)}</td>
+                  <td><button type="button" class="btn btn-primary btn-sm" data-drill-forecast="${s.id}">趋势体检 / AI推演</button></td>
+                </tr>`).join("")}
+              </tbody>
+            </table>
+          </div>
+        `}
+      </div>`;
+    })()}
+
     <!-- 第四层：经营变化与数据时效 -->
     <div class="card">
       <div class="card-header">
@@ -350,6 +397,15 @@ export async function renderDashboard(switchView) {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       openAnomalyDrawer(btn.dataset.anomalyBtn);
+    });
+  });
+  el.querySelectorAll("[data-drill-forecast]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      state.selectedProjectId = Number(btn.dataset.drillForecast);
+      state.detailTab = "overview";
+      state.detailFocusForecast = true;
+      switchView("detail", state.selectedProjectId);
     });
   });
 }

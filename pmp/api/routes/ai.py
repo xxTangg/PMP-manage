@@ -59,3 +59,8 @@ def assistant_ask(request: Request, payload: AssistantAskRequest):
 @router.post("/settlement-review/{project_id}")
 def settlement_review(request: Request, project_id: int):
     return request.app.state.container.ai.generate_settlement_review(project_id)
+
+
+@router.post("/trend-forecast/{project_id}")
+def trend_forecast_advice(request: Request, project_id: int):
+    return request.app.state.container.ai.generate_trend_forecast_advice(project_id)

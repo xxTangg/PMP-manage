@@ -14,6 +14,7 @@ from pmp.ai.prompts import (
     ASSISTANT_QA_SYSTEM,
     EXECUTIVE_BRIEFING_SYSTEM,
     SETTLEMENT_REVIEW_SYSTEM,
+    TREND_FORECAST_SYSTEM,
 )
 from pmp.ai.tools import AIToolRegistry
 from pmp.application.analytics_query import AnalyticsQuery
@@ -277,4 +278,109 @@ class AIWorkflows:
                 "profit_variance_reasons": clean_reasons,
                 "retrospective_notes": clean_notes,
             },
+        }
+
+    def generate_trend_forecast_advice(self, project_id: int) -> Dict[str, Any]:
+        """第三层：基于第一层确定性趋势 + 第二层历史正反案例证据包，调用真实 DeepSeek 输出情景推演与分角色动作。"""
+        self._require_llm()
+        bundle = self.queries.get_project_forecast_bundle(project_id)
+        p = bundle["project"]
+        m = bundle["metrics"]
+        fc = bundle["forecast"]
+
+        evidence_payload = {
+            "today": date.today().isoformat(),
+            "project": {
+                "project_code": p["project_code"],
+                "name": p["name"],
+                "business_type": p["business_type"],
+                "scale_level": p["scale_level"],
+                "branch": p["branch"],
+                "status": p["status"],
+                "project_manager": p["project_manager"],
+                "sales_owner": p.get("sales_owner") or "",
+            },
+            "current_snapshot": {
+                "as_of_date": m["as_of_date"],
+                "overall_alert_level": m["overall_alert_level"],
+                "contract_amount": m["contract_amount"],
+                "target_cost": m["target_cost"],
+                "actual_cost": m["actual_cost"],
+                "eac_cost": m["projected_total_cost"],
+                "eac_reliable": m["eac_reliable"],
+                "eac_overrun_pct": m["eac_overrun_pct"],
+                "estimated_margin_rate": m["estimated_margin_rate"],
+                "target_margin_rate": m["target_margin_rate"],
+                "received_amount": m["received_amount"],
+                "net_cash_flow": m["net_cash_flow"],
+                "total_overdue_amount": (m.get("receivable") or {}).get("total_overdue_amount", 0.0),
+                "top_overrun_category": m.get("top_overrun_category"),
+            },
+            "layer1_deterministic_forecast": {
+                "confidence": fc["confidence"],
+                "trajectory_verdict": fc["trajectory_verdict"],
+                "slippage_score": fc["slippage_score"],
+                "not_extrapolated_dimensions": fc["not_extrapolated_dimensions"],
+                "slippage_reasons": fc["slippage_reasons"],
+                "dimensions": fc["dimensions"],
+            },
+            "layer2_historical_analogues": fc["historical_analogues"],
+        }
+
+        res = self.client.chat_with_meta(
+            TREND_FORECAST_SYSTEM,
+            "以下为后端已核对的第一层确定性趋势证据包与第二层历史同类项目正反案例，请严格按契约输出 JSON：\n"
+            + json.dumps(evidence_payload, ensure_ascii=False),
+            temperature=0.2,
+            response_format={"type": "json_object"},
+        )
+        parsed = _extract_json_object(res["content"])
+        if not parsed or not parsed.get("executive_summary"):
+            raise AIServiceError("DeepSeek 返回的趋势情景推演不是预期的 JSON 结构，请重试。")
+
+        allowed_verdicts = {"良性可控", "隐性滑坡", "加速恶化", "数据不足"}
+        raw_verdict = str(parsed.get("trajectory_verdict") or "").strip()
+        verdict = raw_verdict if raw_verdict in allowed_verdicts else fc["trajectory_verdict"]
+
+        scenarios_clean: List[Dict[str, str]] = []
+        for item in (parsed.get("if_unadjusted_scenarios") or [])[:4]:
+            if isinstance(item, dict) and item.get("risk_event"):
+                sev = str(item.get("severity") or "中").strip()
+                scenarios_clean.append({
+                    "horizon": str(item.get("horizon") or "近期").strip()[:16],
+                    "risk_event": str(item.get("risk_event")).strip(),
+                    "severity": sev if sev in {"高", "中", "低"} else "中",
+                })
+
+        hl_raw = parsed.get("historical_lessons") if isinstance(parsed.get("historical_lessons"), dict) else {}
+        historical_lessons = {
+            "negative_warning": str(hl_raw.get("negative_warning") or "").strip(),
+            "positive_reference": str(hl_raw.get("positive_reference") or "").strip(),
+        }
+
+        ra_raw = parsed.get("role_actions") if isinstance(parsed.get("role_actions"), dict) else {}
+        role_actions = {
+            "project_manager": [str(x).strip() for x in (ra_raw.get("project_manager") or []) if str(x).strip()][:4],
+            "sales": [str(x).strip() for x in (ra_raw.get("sales") or []) if str(x).strip()][:3],
+            "finance": [str(x).strip() for x in (ra_raw.get("finance") or []) if str(x).strip()][:3],
+        }
+
+        rect = _sanitize_rectification(
+            parsed.get("suggested_rectification"),
+            default_owner=str(p.get("project_manager") or "项目经理"),
+        )
+
+        return {
+            "mode": "llm",
+            "model": res["model"],
+            "latency_ms": res["latency_ms"],
+            "trajectory_verdict": verdict,
+            "executive_summary": str(parsed["executive_summary"]).strip(),
+            "if_unadjusted_scenarios": scenarios_clean,
+            "historical_lessons": historical_lessons,
+            "role_actions": role_actions,
+            "suggested_rectification": rect,
+            "reasoning_content": res["reasoning_content"],
+            "confidence": fc["confidence"],
+            "as_of_date": fc["as_of_date"],
         }

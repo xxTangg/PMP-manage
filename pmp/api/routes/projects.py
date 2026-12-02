@@ -70,6 +70,11 @@ def get_project_anomaly(request: Request, project_id: int):
     return request.app.state.container.queries.get_project_anomaly_panel(project_id)
 
 
+@router.get("/projects/{project_id}/forecast")
+def get_project_forecast(request: Request, project_id: int):
+    return request.app.state.container.queries.get_project_forecast_bundle(project_id)
+
+
 @router.post("/projects/{project_id}/transition")
 def transition_project(request: Request, project_id: int, body: TransitionRequest):
     return request.app.state.container.commands.transition_status(

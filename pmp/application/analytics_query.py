@@ -27,6 +27,7 @@ from pmp.domain.diagnosis import (
     collect_data_gaps,
     compare_snapshots,
 )
+from pmp.domain.forecast import build_project_trend_forecast
 from pmp.domain.models import (
     BaselinePlan,
     ChangeAndRiskRecord,
@@ -424,6 +425,21 @@ class AnalyticsQuery:
             "rectification_items": rectification_items,
         }
 
+    def get_project_forecast_bundle(self, project_id: int, as_of: Optional[date] = None) -> Dict[str, Any]:
+        """返回单项目第一层确定性趋势预判 + 第二层历史同类项目正反镜鉴证据包。"""
+        detail = self.get_project_detail(project_id, as_of=as_of)
+        all_summaries = self.list_projects(as_of=as_of)
+        with self.db.read_session() as conn:
+            settlements_map = {pid: s.to_dict() for pid, s in SettlementRepo.map_all(conn).items()}
+        forecast = build_project_trend_forecast(detail, all_summaries, settlements_map, as_of=as_of)
+        return {
+            "project": detail["project"],
+            "metrics": detail["metrics"],
+            "findings": detail["findings"],
+            "data_gaps": detail["data_gaps"],
+            "forecast": forecast,
+        }
+
     def list_timesheets(self, project_id: Optional[int] = None, review_status: Optional[str] = None) -> List[Dict[str, Any]]:
         with self.db.read_session() as conn:
             projects_map = {p.id: p for p in ProjectRepo.list_all(conn)}
@@ -484,6 +500,8 @@ class AnalyticsQuery:
 
         high_risk_projects, margin_abnormal_projects, overdue_projects = [], [], []
         risk_matrix, cost_profit_forecast = [], []
+        all_summaries_for_forecast: List[Dict[str, Any]] = []
+        summary_by_pid: Dict[int, Dict[str, Any]] = {}
 
         aging_defs = [
             ("1个月提示", "1~3个月 · 提示", "黄"),
@@ -519,6 +537,8 @@ class AnalyticsQuery:
                 source_summary=src_summary,
                 latest_snapshots=snaps_map.get(pid),
             )
+            all_summaries_for_forecast.append(summary)
+            summary_by_pid[pid] = summary
             p = summary["project"]
             m = summary["metrics"]
             lvl = m["overall_alert_level"]
@@ -632,6 +652,48 @@ class AnalyticsQuery:
                     "alert_level": m["receivable"]["alert_level"],
                 })
 
+        # 第二阶段确定性初筛：未来 30~60 天潜在滑坡候选池（零大模型调用，全量快速筛查）
+        settlements_dict_map = {pid: s.to_dict() for pid, s in settlements_map.items()}
+        potential_slippage_projects: List[Dict[str, Any]] = []
+        for pid, summary in summary_by_pid.items():
+            p = summary["project"]
+            if p["status"] not in ("已立项执行", "验收中", "决算中"):
+                continue
+            pseudo_detail = {
+                **summary,
+                "ledgers": [l.to_dict() for l in ledgers_by_proj.get(pid, [])],
+                "changes_and_risks": [c.to_dict() for c in changes_map.get(pid, [])],
+                "snapshots": [s.to_dict() for s in (snaps_map.get(pid) or [])],
+            }
+            fc = build_project_trend_forecast(
+                pseudo_detail, all_summaries_for_forecast, settlements_dict_map, as_of=as_of
+            )
+            if fc["is_early_slippage_candidate"]:
+                curr_lvl = fc["current_alert_level"]
+                is_hidden_warning = curr_lvl in ("蓝", "黄")
+                potential_slippage_projects.append({
+                    "id": p["id"],
+                    "project_code": p["project_code"] or "未编号",
+                    "name": p["name"],
+                    "branch": p["branch"],
+                    "business_type": p["business_type"],
+                    "project_manager": p["project_manager"],
+                    "status": p["status"],
+                    "overall_alert_level": curr_lvl,
+                    "trajectory_verdict": fc["trajectory_verdict"],
+                    "slippage_score": fc["slippage_score"],
+                    "confidence_level": fc["confidence"]["level"],
+                    "confidence_code": fc["confidence"]["code"],
+                    "is_hidden_warning": is_hidden_warning,
+                    "primary_reason": fc["slippage_reasons"][0] if fc["slippage_reasons"] else "多维趋势转弱",
+                    "slippage_reasons": fc["slippage_reasons"][:2],
+                    "projected_overdue_60d": fc["dimensions"]["receivable_cashflow"]["projected_overdue_60d"],
+                    "months_to_budget_breach": fc["dimensions"]["cost_burn"]["months_to_budget_breach"],
+                })
+        potential_slippage_projects.sort(
+            key=lambda x: (-x["slippage_score"], -(1 if x["is_hidden_warning"] else 0), -ALERT_SEVERITY.get(x["overall_alert_level"], 0))
+        )
+
         high_risk_projects.sort(key=lambda x: (-ALERT_SEVERITY.get(x["overall_alert_level"], -1), -x["eac_overrun_pct"]))
         margin_abnormal_projects.sort(key=lambda x: x["estimated_margin_rate"])
         overdue_projects.sort(key=lambda x: (-x["overdue_amount"], -x["max_overdue_months"]))
@@ -690,6 +752,7 @@ class AnalyticsQuery:
             "by_business_type": sorted(by_business_type.values(), key=lambda x: -x["contract_amount"]),
             "by_branch": sorted(by_branch.values(), key=lambda x: -x["contract_amount"]),
             "high_risk_projects": high_risk_projects,
+            "potential_slippage_projects": potential_slippage_projects[:8],
             "margin_abnormal_projects": margin_abnormal_projects[:8],
             "overdue_projects": overdue_projects[:8],
         }

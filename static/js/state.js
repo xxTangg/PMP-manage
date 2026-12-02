@@ -43,6 +43,8 @@ export const state = {
   dashboardFocusFilter: "all", // all | red | orange | worsened | data_gap
   dashboardFocusSort: "composite", // composite | overdue | cost | delay
   importTargetProject: null, // { id, project_code, name } 从单项目体检跳转导入时的定向上下文
+  detailFocusForecast: false, // 从经营总览潜在滑坡预警一键下钻时自动定位到趋势预判卡
+  aiForecastCache: {}, // 按 project_id 缓存本次会话已生成的 DeepSeek 情景推演结果
   projectsCache: [],
   filters: {
     business_type: "",

@@ -20,7 +20,10 @@ export async function renderProjectDetail(switchView) {
     state.detailTab = "overview";
   }
 
-  const detail = await api("/api/projects/" + state.selectedProjectId);
+  const [detail, forecastBundle] = await Promise.all([
+    api("/api/projects/" + state.selectedProjectId),
+    api("/api/projects/" + state.selectedProjectId + "/forecast").catch(() => null),
+  ]);
   const p = detail.project;
   const m = detail.metrics;
   const bl = detail.current_baseline;
@@ -255,13 +258,113 @@ export async function renderProjectDetail(switchView) {
 
   const body = document.getElementById("detail-tab-body");
   const reload = () => renderProjectDetail(switchView);
-  if (state.detailTab === "overview") renderOverviewPerspective(body, detail);
+  if (state.detailTab === "overview") renderOverviewPerspective(body, detail, forecastBundle ? forecastBundle.forecast : null, reload, switchView);
   else if (state.detailTab === "changes") renderChangesPerspective(body, detail, reload);
   else renderEvidencePerspective(body, detail, bl, reload, switchView);
 }
 
-/** 视角 1：经营概况（目前经营怎么样？哪里出了问题？） */
-function renderOverviewPerspective(container, detail) {
+/** 渲染第三层 DeepSeek 情景推演结果面板 */
+function renderAiForecastResult(panelEl, project, aiData, reload) {
+  if (!panelEl) return;
+  if (!aiData) {
+    panelEl.innerHTML = `
+      <div style="font-size:12.5px; color:var(--text-secondary);">
+        点击右上角「<strong>生成 DeepSeek 情景推演</strong>」，系统将把上方已核对的 6 维确定性趋势证据包与历史正反案例提交 DeepSeek，推演未来 30~90 天不干预后果，并生成<strong>项目经理 / 销售 / 财务</strong>分角色可执行动作（支持一键转为整改跟踪项）。
+      </div>
+    `;
+    return;
+  }
+
+  const verdictCls = aiData.trajectory_verdict === "加速恶化" ? "badge-红" : aiData.trajectory_verdict === "隐性滑坡" ? "badge-橙" : aiData.trajectory_verdict === "良性可控" ? "badge-ok" : "badge-status";
+  const scenarios = aiData.if_unadjusted_scenarios || [];
+  const hl = aiData.historical_lessons || {};
+  const ra = aiData.role_actions || {};
+  const rect = aiData.suggested_rectification || null;
+
+  panelEl.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <span style="font-weight:600; font-size:13.5px;">DeepSeek 情景推演与干预方案</span>
+        <span class="badge ${verdictCls}">${esc(aiData.trajectory_verdict || "—")}</span>
+        <span class="muted" style="font-size:12px;">模型 ${esc(aiData.model || "deepseek")} · ${(aiData.latency_ms / 1000).toFixed(1)}s · 严格绑定证据包</span>
+      </div>
+      ${rect ? `<button type="button" class="btn btn-primary btn-sm" id="btn-adopt-forecast-rect">采纳建议转为整改跟踪项</button>` : ""}
+    </div>
+    <div style="font-size:13px; line-height:1.6; margin-bottom:12px; padding:10px 12px; background:var(--surface); border-radius:8px; border:1px solid var(--border);">
+      ${esc(aiData.executive_summary || "")}
+    </div>
+    ${scenarios.length ? `
+      <div style="margin-bottom:12px;">
+        <div style="font-weight:600; font-size:12.5px; margin-bottom:6px;">若不干预的演进后果推演</div>
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:8px;">
+          ${scenarios.map((sc) => `<div style="padding:8px 10px; border-radius:8px; background:var(--surface); border:1px solid var(--border); font-size:12.5px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+              <strong>${esc(sc.horizon)}</strong>
+              <span class="badge ${sc.severity === "高" ? "badge-红" : sc.severity === "中" ? "badge-橙" : "badge-status"}">${esc(sc.severity)}风险</span>
+            </div>
+            <div style="color:var(--text-secondary); line-height:1.5;">${esc(sc.risk_event)}</div>
+          </div>`).join("")}
+        </div>
+      </div>
+    ` : ""}
+    ${(hl.negative_warning || hl.positive_reference) ? `
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:8px; margin-bottom:12px;">
+        ${hl.negative_warning ? `<div style="padding:8px 10px; border-radius:8px; background:#fef2f2; border:1px solid #fecaca; font-size:12.5px;"><strong style="color:#b91c1c;">历史反面警示：</strong><span style="color:#7f1d1d;">${esc(hl.negative_warning)}</span></div>` : ""}
+        ${hl.positive_reference ? `<div style="padding:8px 10px; border-radius:8px; background:#f0fdf4; border:1px solid #bbf7d0; font-size:12.5px;"><strong style="color:#15803d;">历史标杆借鉴：</strong><span style="color:#14532d;">${esc(hl.positive_reference)}</span></div>` : ""}
+      </div>
+    ` : ""}
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:8px;">
+      ${[
+        ["项目经理动作", ra.project_manager || []],
+        ["销售动作", ra.sales || []],
+        ["财务动作", ra.finance || []],
+      ].map(([title, list]) => `<div style="padding:8px 10px; border-radius:8px; background:var(--surface); border:1px solid var(--border); font-size:12.5px;">
+        <div style="font-weight:600; margin-bottom:4px;">${title}</div>
+        ${list.length ? `<ul style="margin:0; padding-left:16px; line-height:1.55; color:var(--text-secondary);">${list.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : `<div class="muted">暂无专项动作</div>`}
+      </div>`).join("")}
+    </div>
+    ${rect ? `
+      <div style="margin-top:10px; padding:8px 10px; border-radius:8px; background:var(--surface-subtle); font-size:12px; color:var(--text-secondary);">
+        <strong>推荐整改跟踪项：</strong>[${esc(rect.category)} · ${esc(rect.alert_level)}灯] ${esc(rect.title)}（责任人：${esc(rect.owner)} · 复核日：${esc(rect.due_date)}）— ${esc(rect.rectification_plan)}
+      </div>
+    ` : ""}
+  `;
+
+  const adoptBtn = document.getElementById("btn-adopt-forecast-rect");
+  if (adoptBtn && rect) {
+    adoptBtn.addEventListener("click", async () => {
+      adoptBtn.disabled = true;
+      adoptBtn.textContent = "写入整改跟踪中...";
+      try {
+        await api(`/api/projects/${project.id}/changes`, {
+          method: "POST",
+          body: JSON.stringify({
+            record_type: "风险预警",
+            category: rect.category,
+            alert_level: rect.alert_level,
+            title: rect.title,
+            owner: rect.owner,
+            due_date: rect.due_date,
+            description: "[AI 趋势情景推演采纳] " + rect.rectification_plan,
+            rectification_plan: rect.rectification_plan,
+            operator: getOperator(),
+          }),
+        });
+        toast("已将推演干预建议写入项目整改跟踪清单");
+        await refreshProjectsCache();
+        reload();
+      } catch (err) {
+        toast(err.message, "err");
+        adoptBtn.disabled = false;
+        adoptBtn.textContent = "采纳建议转为整改跟踪项";
+      }
+    });
+  }
+}
+
+/** 视角 1：经营概况（目前经营怎么样？哪里出了问题？未来 30~60 天走向如何？） */
+function renderOverviewPerspective(container, detail, forecast, reload, switchView) {
+  const p = detail.project;
   const m = detail.metrics;
   const findings = detail.findings || [];
   const gaps = detail.data_gaps || [];
@@ -271,6 +374,28 @@ function renderOverviewPerspective(container, detail) {
   if (lc && lc.risk_changes) {
     lc.risk_changes.forEach((rc) => { riskChangeMap[rc.finding_key] = rc; });
   }
+
+  const fc = forecast || null;
+  const conf = (fc && fc.confidence) || null;
+  const verdictCls = fc ? (fc.trajectory_verdict === "加速恶化" ? "badge-红" : fc.trajectory_verdict === "隐性滑坡" ? "badge-橙" : fc.trajectory_verdict === "良性可控" ? "badge-ok" : "badge-status") : "badge-status";
+  const confCls = conf ? (conf.code === "high" ? "badge-ok" : conf.code === "medium" ? "badge-黄" : "badge-status") : "badge-status";
+  const dimStatusCls = (st) => st === "恶化" ? "badge-红" : st === "关注" ? "badge-黄" : st === "可控" ? "badge-ok" : "badge-status";
+  const cachedAi = state.aiForecastCache[p.id] || null;
+
+  const renderAnalogueItems = (items, emptyText) => {
+    if (!items || !items.length) return `<div class="muted" style="font-size:12.5px;">${emptyText}</div>`;
+    return items.map((it) => `
+      <div style="padding:8px 10px; border-radius:8px; background:var(--surface); border:1px solid var(--border); margin-bottom:6px; font-size:12.5px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:3px;">
+          <button type="button" class="link-btn" data-jump-project="${it.project_id}" style="font-weight:600; text-align:left; background:none; border:none; padding:0; color:var(--primary); cursor:pointer;">[${esc(it.project_code)}] ${esc(it.name)}</button>
+          <span class="badge badge-status" style="flex-shrink:0;">相似度 ${it.similarity_score}分</span>
+        </div>
+        <div class="muted" style="font-size:11.5px; margin-bottom:3px;">${esc((it.match_reasons || []).join(" · "))} · ${esc(it.status)}</div>
+        <div style="color:var(--text-secondary); line-height:1.45;">${esc(it.retrospective_notes)}</div>
+        ${(it.profit_variance_reasons && it.profit_variance_reasons.length) ? `<div class="muted" style="font-size:11.5px; margin-top:3px;">决算归因：${esc(it.profit_variance_reasons.join("、"))}</div>` : ""}
+      </div>
+    `).join("");
+  };
 
   container.innerHTML = `
     <div class="kpi-grid">
@@ -353,6 +478,49 @@ function renderOverviewPerspective(container, detail) {
       ` : ""}
     </div>
 
+    ${fc ? `
+      <div class="card" id="card-trend-forecast" style="border-left:3px solid var(--primary);">
+        <div class="card-header">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <h3>未来 30~60 天趋势预判与历史镜鉴</h3>
+            <span class="badge ${verdictCls}">${esc(fc.trajectory_verdict)}（滑坡分 ${fc.slippage_score}）</span>
+            <span class="badge ${confCls}">${esc(conf.level)}</span>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-run-ai-forecast">${cachedAi ? "重新生成 DeepSeek 推演" : "生成 DeepSeek 情景推演"}</button>
+        </div>
+
+        <div style="font-size:12px; color:var(--text-secondary); background:var(--surface-subtle); padding:8px 12px; border-radius:8px; margin-bottom:12px;">
+          <strong>趋势置信度依据：</strong>${esc(conf.reason)}
+          ${(fc.not_extrapolated_dimensions && fc.not_extrapolated_dimensions.length) ? ` · <span style="color:#b45309;">暂不强外推维度：${esc(fc.not_extrapolated_dimensions.join("、"))}</span>` : ""}
+        </div>
+
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:10px; margin-bottom:14px;">
+          ${(fc.dimension_list || []).map((d) => `
+            <div style="padding:10px 12px; border-radius:8px; border:1px solid var(--border); background:var(--surface);">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;">
+                <strong style="font-size:13px;">${esc(d.dimension)}</strong>
+                <span class="badge ${dimStatusCls(d.status)}">${esc(d.status)}</span>
+              </div>
+              <div style="font-size:12.5px; color:var(--text-secondary); line-height:1.5;">${esc(d.summary)}</div>
+            </div>
+          `).join("")}
+        </div>
+
+        <div class="grid-2" style="margin-bottom:14px;">
+          <div class="sub-panel" style="margin-top:0;">
+            <h4>历史同类反面教训（${(fc.historical_analogues.negative_lessons || []).length}）</h4>
+            ${renderAnalogueItems(fc.historical_analogues.negative_lessons, "历史库暂无同类反面案例")}
+          </div>
+          <div class="sub-panel" style="margin-top:0;">
+            <h4>历史同类正面标杆（${(fc.historical_analogues.positive_benchmarks || []).length}）</h4>
+            ${renderAnalogueItems(fc.historical_analogues.positive_benchmarks, "历史库暂无同类正面标杆")}
+          </div>
+        </div>
+
+        <div class="sub-panel" id="ai-forecast-panel" style="margin-top:0;"></div>
+      </div>
+    ` : ""}
+
     <div class="grid-2">
       <div class="card">
         <div class="card-header">
@@ -372,6 +540,48 @@ function renderOverviewPerspective(container, detail) {
   `;
 
   renderSingleProjectCharts("chart-single-forecast", "chart-cost-structure", m);
+
+  if (fc) {
+    const aiPanel = document.getElementById("ai-forecast-panel");
+    renderAiForecastResult(aiPanel, p, cachedAi, reload);
+
+    container.querySelectorAll("[data-jump-project]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.selectedProjectId = Number(btn.dataset.jumpProject);
+        state.detailTab = "overview";
+        switchView("detail", state.selectedProjectId);
+      });
+    });
+
+    const runBtn = document.getElementById("btn-run-ai-forecast");
+    if (runBtn) {
+      runBtn.addEventListener("click", async () => {
+        runBtn.disabled = true;
+        runBtn.textContent = "DeepSeek 推演中...";
+        if (aiPanel) {
+          aiPanel.innerHTML = `<div class="muted" style="font-size:12.5px;">正在结合 6 维确定性趋势与历史正反案例调用 DeepSeek 进行情景推演，请稍候...</div>`;
+        }
+        try {
+          const res = await api(`/api/ai/trend-forecast/${p.id}`, { method: "POST" });
+          state.aiForecastCache[p.id] = res;
+          renderAiForecastResult(aiPanel, p, res, reload);
+          runBtn.textContent = "重新生成 DeepSeek 推演";
+        } catch (err) {
+          toast(err.message, "err");
+          renderAiForecastResult(aiPanel, p, state.aiForecastCache[p.id] || null, reload);
+          runBtn.textContent = cachedAi ? "重新生成 DeepSeek 推演" : "生成 DeepSeek 情景推演";
+        } finally {
+          runBtn.disabled = false;
+        }
+      });
+    }
+
+    if (state.detailFocusForecast) {
+      state.detailFocusForecast = false;
+      const card = document.getElementById("card-trend-forecast");
+      if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }
 }
 
 /** 视角 2：变化复核（相比上次，项目经营发生了什么变化？） */
