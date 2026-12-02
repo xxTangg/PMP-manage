@@ -1,7 +1,7 @@
 /** 单项目体检：按三个经营问题视角组织（经营概况 / 变化复核 / 数据依据） */
 
 import { state, todayStr } from "../state.js?v=2.3.0";
-import { alertBadge, api, esc, fmtFullMoney, fmtMoney, getOperator, refreshProjectsCache, toast } from "../api.js?v=2.3.0";
+import { alertBadge, api, confirmAction, esc, fmtFullMoney, fmtMoney, getOperator, refreshProjectsCache, toast } from "../api.js?v=2.3.0";
 import { openAnomalyDrawer } from "../anomaly_drawer.js?v=2.3.0";
 import { renderSingleProjectCharts } from "../charts.js?v=2.3.0";
 
@@ -38,10 +38,12 @@ export async function renderProjectDetail(switchView) {
           <span class="badge badge-status">${esc(p.status)}</span>
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button class="btn btn-primary btn-sm" id="btn-detail-upload">上传更新 Excel</button>
+          <button class="btn btn-primary btn-sm" id="btn-detail-upload">在线表格 / Excel 更新</button>
           <button class="btn btn-secondary btn-sm" id="btn-detail-anomaly">异常摘要抽屉</button>
           ${p.status === "已立项执行" ? `<button class="btn btn-secondary btn-sm" id="btn-detail-to-accept">进入验收</button>` : ""}
           ${p.status !== "商机筹备" ? `<button class="btn btn-secondary btn-sm" id="btn-detail-to-settle">${p.status === "验收中" ? "前往决算封口" : "决算复盘"}</button>` : ""}
+          ${p.status === "商机筹备" ? `<button class="btn btn-danger btn-sm" id="btn-detail-delete-opp">删除商机</button>` : ""}
+          ${["已立项执行", "验收中", "决算中"].includes(p.status) ? `<button class="btn btn-danger btn-sm" id="btn-detail-terminate">终止项目</button>` : ""}
         </div>
       </div>
       <div class="meta-strip" style="margin-bottom:0;">
@@ -110,11 +112,21 @@ export async function renderProjectDetail(switchView) {
     state.selectedProjectId = Number(e.target.value);
     renderProjectDetail(switchView);
   });
-  document.getElementById("btn-detail-upload").addEventListener("click", () => switchView("imports"));
+  document.getElementById("btn-detail-upload").addEventListener("click", () => {
+    state.importTargetProject = { id: p.id, project_code: p.project_code, name: p.name };
+    switchView("imports");
+  });
   document.getElementById("btn-detail-anomaly").addEventListener("click", () => openAnomalyDrawer(p.id));
   const toAcceptBtn = document.getElementById("btn-detail-to-accept");
   if (toAcceptBtn) {
     toAcceptBtn.addEventListener("click", async () => {
+      const ok = await confirmAction({
+        title: "确认进入验收阶段",
+        message: `即将把项目「${p.name}」从「${p.status}」推进至「验收中」。`,
+        details: ["进入验收后，下一步可前往「决算复盘」执行第 50 条决算封口", "系统将校验当前阶段必填管理字段是否完整"],
+        confirmText: "确认进入验收",
+      });
+      if (!ok) return;
       try {
         await api(`/api/projects/${p.id}/transition`, {
           method: "POST",
@@ -123,12 +135,63 @@ export async function renderProjectDetail(switchView) {
         toast("项目状态已更新为「验收中」");
         await refreshProjectsCache();
         renderProjectDetail(switchView);
-      } catch (err) { toast(err.message, "err"); }
+      } catch (err) {
+        toast(err.message, "err");
+        if (String(err.message || "").includes("缺少必填管理字段")) {
+          state.detailTab = "evidence";
+          await renderProjectDetail(switchView);
+          const card = document.getElementById("card-custom-fields-edit");
+          if (card) { card.open = true; card.scrollIntoView({ behavior: "smooth", block: "center" }); }
+        }
+      }
     });
   }
   const toSettleBtn = document.getElementById("btn-detail-to-settle");
   if (toSettleBtn) {
     toSettleBtn.addEventListener("click", () => switchView("settlement", p.id));
+  }
+  const delOppBtn = document.getElementById("btn-detail-delete-opp");
+  if (delOppBtn) {
+    delOppBtn.addEventListener("click", async () => {
+      const ok = await confirmAction({
+        title: "确认删除商机筹备项目",
+        message: `即将永久删除尚未立项的商机项目「${p.name}」。`,
+        details: ["仅允许删除无台账、无工时、无变更记录的商机项目", "删除快照将保留在系统审计日志中"],
+        confirmText: "确认删除商机",
+        danger: true,
+      });
+      if (!ok) return;
+      try {
+        const q = new URLSearchParams({ operator: getOperator(), reason: `删除误建商机：${p.name}` });
+        await api(`/api/projects/${p.id}?${q.toString()}`, { method: "DELETE" });
+        toast(`商机项目「${p.name}」已删除`);
+        state.selectedProjectId = null;
+        await refreshProjectsCache();
+        switchView("projects");
+      } catch (err) { toast(err.message, "err"); }
+    });
+  }
+  const termBtn = document.getElementById("btn-detail-terminate");
+  if (termBtn) {
+    termBtn.addEventListener("click", async () => {
+      const ok = await confirmAction({
+        title: "确认终止项目",
+        message: `即将把项目「${p.name}」状态变更为「已终止」。`,
+        details: ["终止后将封口锁定成本、工时与变更录入", "历史台账与经营快照均完整留痕，不作物理删除"],
+        confirmText: "确认终止项目",
+        danger: true,
+      });
+      if (!ok) return;
+      try {
+        await api(`/api/projects/${p.id}/transition`, {
+          method: "POST",
+          body: JSON.stringify({ target_status: "已终止", operator: getOperator(), reason: "手工发起项目终止封口" }),
+        });
+        toast(`项目「${p.name}」已终止`);
+        await refreshProjectsCache();
+        renderProjectDetail(switchView);
+      } catch (err) { toast(err.message, "err"); }
+    });
   }
   const formInit = document.getElementById("form-initiate-project");
   if (formInit) {
@@ -532,6 +595,122 @@ function renderEvidencePerspective(container, detail, bl, reload, switchView) {
       </div>
     </div>
 
+    ${(() => {
+      const applicableFields = (state.meta.management_fields || []).filter((f) => {
+        if (!f.is_active) return false;
+        if (f.applicable_business_types.length && !f.applicable_business_types.includes(p.business_type)) return false;
+        if (f.applicable_scale_levels.length && !f.applicable_scale_levels.includes(p.scale_level)) return false;
+        return true;
+      });
+      const curCf = p.custom_fields || {};
+      const missingReq = applicableFields.filter((f) => f.required_stage !== "选填" && (curCf[f.field_key] == null || String(curCf[f.field_key]).trim() === ""));
+      const isSealed = p.status === "已关闭" || p.status === "已终止";
+      return `
+        <details id="card-custom-fields-edit" class="card" ${missingReq.length ? "open" : ""} style="${missingReq.length ? "border-color:#d97706;" : ""}">
+          <summary style="cursor:pointer; font-weight:600;">
+            项目主档与管理字段编辑（${applicableFields.length} 项专项字段${missingReq.length ? ` · <span class=\"text-red\">缺 ${missingReq.length} 项必填：${esc(missingReq.map((x) => x.label).join("、"))}</span>` : " · 已完整"}）
+          </summary>
+          <form id="form-profile-fields" style="margin-top:12px;">
+            <div class="sub-panel" style="margin-top:0; margin-bottom:12px;">
+              <h4>项目基础主档信息</h4>
+              <div class="form-grid">
+                <div class="form-field"><label>项目名称 *</label><input name="name" required value="${esc(p.name || "")}" ${isSealed ? "disabled" : ""} /></div>
+                <div class="form-field"><label>甲方单位</label><input name="customer_name" value="${esc(p.customer_name || "")}" ${isSealed ? "disabled" : ""} /></div>
+                <div class="form-field"><label>项目经理</label><input name="project_manager" value="${esc(p.project_manager || "")}" ${isSealed ? "disabled" : ""} /></div>
+                <div class="form-field"><label>所属分支机构</label>
+                  <select name="branch" ${isSealed ? "disabled" : ""}>
+                    ${(state.meta.branches || [p.branch]).map((b) => `<option value="${esc(b)}" ${p.branch === b ? "selected" : ""}>${esc(b)}</option>`).join("")}
+                  </select>
+                </div>
+                <div class="form-field"><label>合同金额（元）</label><input name="contract_amount" type="number" step="1000" value="${p.contract_amount ?? 0}" ${isSealed ? "disabled" : ""} /></div>
+                <div class="form-field"><label>毛利控制线（%）</label><input name="target_margin_rate" type="number" step="0.5" value="${p.target_margin_rate ?? 20}" ${isSealed ? "disabled" : ""} /></div>
+                <div class="form-field"><label>客户满意度评分（0~100）</label><input name="satisfaction_score" type="number" step="0.5" min="0" max="100" value="${p.satisfaction_score ?? ""}" placeholder="留空表示未评" ${isSealed ? "disabled" : ""} /></div>
+                <div class="form-field" style="justify-content:flex-end;">
+                  <label style="display:flex; gap:8px; align-items:center; font-size:12.5px;">
+                    <input type="checkbox" name="confidential_approved" ${p.confidential_approved ? "checked" : ""} ${isSealed ? "disabled" : ""} /> 已通过保密办定密审核
+                  </label>
+                </div>
+              </div>
+            </div>
+            ${applicableFields.length === 0 ? `<div class="muted">当前业务类型与规模无额外专项管理字段。</div>` : `
+              <div class="form-grid">
+                ${applicableFields.map((f) => {
+                  const val = curCf[f.field_key] ?? "";
+                  const isReq = f.required_stage !== "选填";
+                  const lbl = `${esc(f.label)}${isReq ? ' <span class="text-red">*</span>' : ""} <span class="muted">(${esc(f.required_stage)})</span>`;
+                  if (f.field_type === "select") {
+                    return `<div class="form-field"><label>${lbl}</label>
+                      <select data-edit-cf="${esc(f.field_key)}" ${isSealed ? "disabled" : ""}>
+                        <option value="">请选择</option>
+                        ${(f.options || []).map((o) => `<option value="${esc(o)}" ${String(val) === String(o) ? "selected" : ""}>${esc(o)}</option>`).join("")}
+                      </select></div>`;
+                  }
+                  const t = f.field_type === "number" ? "number" : f.field_type === "date" ? "date" : "text";
+                  return `<div class="form-field"><label>${lbl}</label>
+                    <input type="${t}" data-edit-cf="${esc(f.field_key)}" value="${esc(val)}" ${isSealed ? "disabled" : ""} /></div>`;
+                }).join("")}
+              </div>
+            `}
+            ${!isSealed ? `<div style="margin-top:10px;"><button class="btn btn-primary btn-sm" type="submit">保存主档与管理字段</button></div>` : ""}
+          </form>
+        </details>
+      `;
+    })()}
+
+    ${(() => {
+      const changeList = (detail.changes_and_risks || []).filter((r) => r.record_type === "变更申请");
+      const canCreateChange = p.status !== "商机筹备" && p.status !== "决算中" && p.status !== "已关闭" && p.status !== "已终止";
+      return `
+        <div class="card">
+          <div class="card-header">
+            <h3>变更申请与审批（第 12/44 条）</h3>
+            <span class="muted">共 ${changeList.length} 条变更 · 获批后自动生成新版基线</span>
+          </div>
+          <div class="table-wrap" style="margin-bottom:${canCreateChange ? "12px" : "0"};">
+            <table>
+              <thead><tr><th>标题 / 类别</th><th>变更分级</th><th>预算 / 工期影响</th><th>审批状态</th><th>时间</th><th style="width:170px;">操作</th></tr></thead>
+              <tbody>
+                ${changeList.length === 0 ? `<tr><td colspan="6" class="muted">暂无正式变更申请记录</td></tr>` :
+                  changeList.map((c) => `<tr>
+                    <td><strong>${esc(c.title)}</strong><div class="muted">${esc(c.category || "综合")} · ${esc(c.description || "—")}</div></td>
+                    <td><span class="badge ${c.change_level === "重大变更" ? "badge-红" : c.change_level === "重要变更" ? "badge-橙" : "badge-status"}">${esc(c.change_level || "一般变更")}</span></td>
+                    <td>预算 ${c.impact_budget_delta >= 0 ? "+" : ""}${fmtMoney(c.impact_budget_delta)} / 工期 ${c.impact_days_delta >= 0 ? "+" : ""}${c.impact_days_delta}天</td>
+                    <td><span class="badge ${c.approval_status === "已批准" ? "badge-ok" : c.approval_status === "已驳回" ? "badge-红" : "badge-黄"}">${esc(c.approval_status)}</span></td>
+                    <td class="muted" style="font-size:12px;">${esc(c.created_at)}</td>
+                    <td>
+                      ${c.approval_status === "待审批" ? `
+                        <div style="display:flex; gap:4px; flex-wrap:wrap;">
+                          <button type="button" class="btn btn-success btn-sm" data-chg-approve="${c.id}" data-chg-title="${esc(c.title)}">批准</button>
+                          <button type="button" class="btn btn-secondary btn-sm" data-chg-reject="${c.id}">驳回</button>
+                          <button type="button" class="btn btn-danger btn-sm" data-chg-void="${c.id}" data-chg-title="${esc(c.title)}">作废</button>
+                        </div>
+                      ` : `<span class="muted">${esc(c.approver || "—")}</span>`}
+                    </td>
+                  </tr>`).join("")}
+              </tbody>
+            </table>
+          </div>
+          ${canCreateChange ? `
+            <form id="form-new-change" class="sub-panel form-grid" style="margin-top:0;">
+              <div class="form-field"><label>变更标题 *</label><input name="title" required placeholder="例如：新增二期接口开发预算调整" /></div>
+              <div class="form-field"><label>变更类别</label>
+                <select name="category">
+                  <option value="预算">预算</option>
+                  <option value="工期">工期</option>
+                  <option value="范围">范围</option>
+                  <option value="综合">综合</option>
+                </select>
+              </div>
+              <div class="form-field"><label>预算变动额（元，正增负减）</label><input name="impact_budget_delta" type="number" step="1000" value="0" /></div>
+              <div class="form-field"><label>工期变动（天，正延负缩）</label><input name="impact_days_delta" type="number" value="0" /></div>
+              <div class="form-field"><label>变更说明</label><input name="description" placeholder="变更原因及客户确认依据" /></div>
+              <div class="form-field" style="justify-content:flex-end;"><button class="btn btn-primary btn-sm" type="submit">+ 发起变更申请</button></div>
+            </form>
+          ` : ""}
+        </div>
+      `;
+    })()}
+
     <div class="card">
       <div class="card-header">
         <h3>成本与收支记录（含原始 Excel 来源定位）</h3>
@@ -539,15 +718,18 @@ function renderEvidencePerspective(container, detail, bl, reload, switchView) {
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>发生日期</th><th>类型</th><th>科目</th><th>金额</th><th>口径 / 来源定位</th></tr></thead>
+          <thead><tr><th>发生日期</th><th>类型</th><th>科目</th><th>金额</th><th>口径 / 来源定位</th><th style="width:72px;">操作</th></tr></thead>
           <tbody>
-            ${detail.ledgers.length === 0 ? `<tr><td colspan="5" class="muted">暂无收支记录</td></tr>` :
+            ${detail.ledgers.length === 0 ? `<tr><td colspan="6" class="muted">暂无收支记录</td></tr>` :
               detail.ledgers.map((l) => `<tr>
                 <td style="white-space:nowrap;">${esc(l.occurred_date)}</td>
                 <td><span class="badge badge-status">${esc(l.entry_type)}</span></td>
                 <td>${esc(l.category)}</td>
                 <td><strong>${fmtFullMoney(l.amount)}</strong></td>
                 <td class="muted" style="font-size:12px;">${esc(l.source_ref || l.description || "手工录入")}</td>
+                <td>
+                  ${!l.import_batch_id && p.status !== "已关闭" && p.status !== "已终止" ? `<button type="button" class="btn btn-danger btn-sm" data-void-ledger="${l.id}" data-ledger-desc="${esc(l.entry_type + ' · ' + l.category)}">作废</button>` : `<span class="muted">—</span>`}
+                </td>
               </tr>`).join("")}
           </tbody>
         </table>
@@ -567,13 +749,11 @@ function renderEvidencePerspective(container, detail, bl, reload, switchView) {
         ` : ""}
         <form id="form-ledger" class="sub-panel form-grid">
           <div class="form-field"><label>新增台账类型</label>
-            <select name="entry_type">
-              <option value="实际成本">实际成本</option><option value="回款到账">回款到账</option>
-              <option value="收入确认">收入确认</option><option value="现金支出">现金支出</option>
-              <option value="分包借款">分包借款</option><option value="借款冲抵">借款冲抵</option>
+            <select name="entry_type" id="ledger-entry-type">
+              ${Object.keys(state.meta.ledger_categories_by_type || { "实际成本": costCats, "回款到账": ["合同回款"], "收入确认": ["合同收入"], "开票记录": ["合同开票"], "现金支出": ["采购付款"], "分包借款": ["分包加急借款"], "借款冲抵": ["回款冲抵分包借款"] }).map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join("")}
             </select>
           </div>
-          <div class="form-field"><label>科目</label><select name="category">${costCats.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("")}<option value="合同回款">合同回款</option></select></div>
+          <div class="form-field"><label>科目（随类型联动）</label><select name="category" id="ledger-category"></select></div>
           <div class="form-field"><label>金额（元）*</label><input name="amount" type="number" step="0.01" required /></div>
           <div class="form-field"><label>发生日期</label><input name="occurred_date" type="date" value="${todayStr()}" /></div>
           <div class="form-field"><label>说明</label><input name="description" placeholder="凭证或摘要" /></div>
@@ -582,6 +762,147 @@ function renderEvidencePerspective(container, detail, bl, reload, switchView) {
       </div>
     </details>
   `;
+
+  const fpf = document.getElementById("form-profile-fields");
+  if (fpf) {
+    fpf.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(fpf);
+      const updatedCf = Object.assign({}, p.custom_fields || {});
+      fpf.querySelectorAll("[data-edit-cf]").forEach((inp) => {
+        if (inp.value === "") delete updatedCf[inp.dataset.editCf];
+        else updatedCf[inp.dataset.editCf] = inp.type === "number" ? Number(inp.value) : inp.value;
+      });
+      const satRaw = String(fd.get("satisfaction_score") || "").trim();
+      const payload = {
+        name: String(fd.get("name") || "").trim() || p.name,
+        customer_name: String(fd.get("customer_name") || "").trim(),
+        project_manager: String(fd.get("project_manager") || "").trim() || p.project_manager,
+        branch: fd.get("branch") || p.branch,
+        contract_amount: Number(fd.get("contract_amount") || 0),
+        target_margin_rate: Number(fd.get("target_margin_rate") || 20),
+        confidential_approved: Boolean(fd.get("confidential_approved")),
+        custom_fields: updatedCf,
+        operator: getOperator(),
+        reason: "更新项目基础主档与专项管理字段",
+      };
+      if (satRaw !== "") payload.satisfaction_score = Number(satRaw);
+      try {
+        await api(`/api/projects/${p.id}/profile`, {
+          method: "PUT",
+          body: JSON.stringify(payload),
+        });
+        toast("项目主档与管理字段已保存");
+        await refreshProjectsCache();
+        reload();
+      } catch (err) { toast(err.message, "err"); }
+    });
+  }
+
+  const formNewChange = document.getElementById("form-new-change");
+  if (formNewChange) {
+    formNewChange.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(formNewChange);
+      try {
+        await api(`/api/projects/${p.id}/changes`, {
+          method: "POST",
+          body: JSON.stringify({
+            record_type: "变更申请",
+            title: fd.get("title"),
+            category: fd.get("category"),
+            impact_budget_delta: Number(fd.get("impact_budget_delta") || 0),
+            impact_days_delta: Number(fd.get("impact_days_delta") || 0),
+            description: fd.get("description") || "",
+            operator: getOperator(),
+          }),
+        });
+        toast("变更申请已发起（系统已按幅度自动判定变更分级）");
+        await refreshProjectsCache();
+        reload();
+      } catch (err) { toast(err.message, "err"); }
+    });
+  }
+
+  container.querySelectorAll("[data-chg-approve]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const cid = btn.dataset.chgApprove;
+      const title = btn.dataset.chgTitle || `#${cid}`;
+      const ok = await confirmAction({
+        title: "确认批准变更申请",
+        message: `即将批准变更单「${title}」。`,
+        details: ["若包含预算或工期调整，系统将自动生成新版生效基线（保留原始 v1 基线对照）"],
+        confirmText: "确认批准并刷新基线",
+      });
+      if (!ok) return;
+      try {
+        await api(`/api/changes/${cid}/handle`, {
+          method: "POST",
+          body: JSON.stringify({ approval_status: "已批准", approver: getOperator(), reason: "审批通过变更申请" }),
+        });
+        toast("变更申请已批准，基线版本已同步更新");
+        await refreshProjectsCache();
+        reload();
+      } catch (err) { toast(err.message, "err"); }
+    });
+  });
+
+  container.querySelectorAll("[data-chg-reject]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const cid = btn.dataset.chgReject;
+      try {
+        await api(`/api/changes/${cid}/handle`, {
+          method: "POST",
+          body: JSON.stringify({ approval_status: "已驳回", approver: getOperator(), reason: "审批驳回变更申请" }),
+        });
+        toast("变更申请已驳回");
+        reload();
+      } catch (err) { toast(err.message, "err"); }
+    });
+  });
+
+  container.querySelectorAll("[data-chg-void]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const cid = btn.dataset.chgVoid;
+      const title = btn.dataset.chgTitle || `#${cid}`;
+      const ok = await confirmAction({
+        title: "确认作废变更申请",
+        message: `即将留痕作废待审批变更「${title}」。`,
+        details: ["作废记录将写入审计日志"],
+        confirmText: "确认作废",
+        danger: true,
+      });
+      if (!ok) return;
+      try {
+        const q = new URLSearchParams({ operator: getOperator(), reason: `作废误提变更：${title}` });
+        await api(`/api/changes/${cid}/void?${q.toString()}`, { method: "POST" });
+        toast("变更申请已作废");
+        reload();
+      } catch (err) { toast(err.message, "err"); }
+    });
+  });
+
+  container.querySelectorAll("[data-void-ledger]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const lid = btn.dataset.voidLedger;
+      const desc = btn.dataset.ledgerDesc || "该台账记录";
+      const ok = await confirmAction({
+        title: "确认作废手工台账记录",
+        message: `即将留痕作废「${desc}」（ID #${lid}）。`,
+        details: ["作废后不再计入最新实际成本/回款/现金流汇总", "作废前原始数据将完整保留在审计日志中"],
+        confirmText: "确认作废",
+        danger: true,
+      });
+      if (!ok) return;
+      try {
+        const q = new URLSearchParams({ operator: getOperator(), reason: `手工纠错作废：${desc}` });
+        await api(`/api/ledgers/${lid}/void?${q.toString()}`, { method: "POST" });
+        toast("台账记录已留痕作废");
+        await refreshProjectsCache();
+        reload();
+      } catch (err) { toast(err.message, "err"); }
+    });
+  });
 
   const fp = document.getElementById("form-progress");
   if (fp) {
@@ -606,6 +927,18 @@ function renderEvidencePerspective(container, detail, bl, reload, switchView) {
   }
 
   const fl = document.getElementById("form-ledger");
+  const typeSel = document.getElementById("ledger-entry-type");
+  const catSel = document.getElementById("ledger-category");
+  const catMap = state.meta.ledger_categories_by_type || { "实际成本": costCats, "回款到账": ["合同回款"], "收入确认": ["合同收入"], "开票记录": ["合同开票"], "现金支出": ["采购付款"], "分包借款": ["分包加急借款"], "借款冲抵": ["回款冲抵分包借款"] };
+  const syncLedgerCategories = () => {
+    if (!typeSel || !catSel) return;
+    const opts = catMap[typeSel.value] || [];
+    catSel.innerHTML = opts.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
+  };
+  if (typeSel && catSel) {
+    syncLedgerCategories();
+    typeSel.addEventListener("change", syncLedgerCategories);
+  }
   if (fl) {
     fl.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -623,6 +956,7 @@ function renderEvidencePerspective(container, detail, bl, reload, switchView) {
           }),
         });
         toast("台账记录已保存");
+        await refreshProjectsCache();
         reload();
       } catch (err) { toast(err.message, "err"); }
     });

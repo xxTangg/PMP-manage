@@ -94,7 +94,7 @@ export function renderRiskMatrixChart(domId, matrixItems, onSelectProject) {
             <span style="color:#2563eb;">点击气泡查看异常依据</span>`;
         },
       },
-      grid: { left: 56, right: 32, top: 44, bottom: 44 },
+      grid: { left: 56, right: 32, top: 48, bottom: 44 },
       xAxis: {
         name: "进度滞后率 (%)",
         nameLocation: "middle",
@@ -103,6 +103,10 @@ export function renderRiskMatrixChart(domId, matrixItems, onSelectProject) {
       },
       yAxis: {
         name: "EAC 预计超支率 (%)",
+        nameGap: 14,
+        nameTextStyle: { align: "left", padding: [0, 0, 0, -6] },
+        axisLine: { onZero: false },
+        max: (v) => Math.ceil((v.max + 5) / 5) * 5,
         splitLine: { lineStyle: { type: "dashed", color: "#e2e8f0" } },
       },
       series,
@@ -163,7 +167,10 @@ export function renderOverdueAgingChart(domId, agingBuckets, onSelectProject) {
     },
     (params) => {
       const b = agingBuckets[params.dataIndex];
-      if (b && b.projects && b.projects.length > 0) onSelectProject(b.projects[0].id);
+      if (b && b.projects && b.projects.length > 0) {
+        const sorted = [...b.projects].sort((x, y) => (y.unpaid_amount || 0) - (x.unpaid_amount || 0));
+        onSelectProject(sorted[0].id);
+      }
     }
   );
 }

@@ -72,7 +72,7 @@ ALLOWED_STATUS_TRANSITIONS: Dict[str, List[str]] = {
 
 SEALED_STATUSES = {"决算中", "已关闭", "已终止"}
 
-RULE_ENGINE_VERSION = "2.2.0"
+RULE_ENGINE_VERSION = "2.3.0"
 DATA_STALE_DAYS = 30
 UNMAPPED_COST_CATEGORY = "其他未归类成本"
 
@@ -166,6 +166,17 @@ PROFIT_VARIANCE_REASONS: List[str] = [
     "分摊调整",
     "管理因素",
 ]
+
+# 台账类型与合法科目映射（单一数据源：前后端联动下拉与后端强校验共用）
+LEDGER_CATEGORIES_BY_TYPE: Dict[str, List[str]] = {
+    "实际成本": STANDARD_COST_ITEM_NAMES,
+    "收入确认": ["合同收入", "阶段结算", "验收收入"],
+    "开票记录": ["合同开票", "阶段开票"],
+    "回款到账": ["合同回款", "首付款", "进度款", "验收款", "尾款"],
+    "现金支出": ["采购付款", "外协付款", "人工发放", "费用报销", "税费缴纳", "累计现金支出"],
+    "分包借款": ["分包加急借款", "外协垫资借款"],
+    "借款冲抵": ["回款冲抵分包借款", "分包借款归还"],
+}
 
 # 第五十条 & 第五十三条：决算归档清单（原文 1:1 精简版）
 DEFAULT_ARCHIVE_CHECKLIST: List[Dict[str, object]] = [

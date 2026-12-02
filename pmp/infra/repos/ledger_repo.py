@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections import defaultdict
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from pmp.domain.models import CostAndCashLedger
 from pmp.infra.database import now_iso
@@ -33,17 +33,37 @@ class LedgerRepo:
         )
 
     @classmethod
+    def get(cls, conn: sqlite3.Connection, ledger_id: int) -> Optional[CostAndCashLedger]:
+        row = conn.execute("SELECT * FROM cost_and_cash_ledger WHERE id = ? AND is_voided = 0", (ledger_id,)).fetchone()
+        return cls._from_row(row) if row else None
+
+    @classmethod
     def list_by_project(cls, conn: sqlite3.Connection, project_id: int) -> List[CostAndCashLedger]:
         rows = conn.execute(
-            "SELECT * FROM cost_and_cash_ledger WHERE project_id = ? ORDER BY occurred_date DESC, id DESC",
+            "SELECT * FROM cost_and_cash_ledger WHERE project_id = ? AND is_voided = 0 ORDER BY occurred_date DESC, id DESC",
             (project_id,),
         ).fetchall()
         return [cls._from_row(r) for r in rows]
 
     @classmethod
     def list_all(cls, conn: sqlite3.Connection) -> List[CostAndCashLedger]:
-        rows = conn.execute("SELECT * FROM cost_and_cash_ledger ORDER BY occurred_date ASC, id ASC").fetchall()
+        rows = conn.execute("SELECT * FROM cost_and_cash_ledger WHERE is_voided = 0 ORDER BY occurred_date ASC, id ASC").fetchall()
         return [cls._from_row(r) for r in rows]
+
+    @classmethod
+    def void(cls, conn: sqlite3.Connection, ledger_id: int, operator: str, reason: str) -> CostAndCashLedger:
+        existing = cls.get(conn, ledger_id)
+        if not existing:
+            raise KeyError(f"台账记录 ID {ledger_id} 不存在或已作废")
+        conn.execute(
+            "UPDATE cost_and_cash_ledger SET is_voided = 1, void_reason = ? WHERE id = ?",
+            (reason, ledger_id),
+        )
+        AuditRepo.write(
+            conn, existing.project_id, "CostAndCashLedger", ledger_id, f"VOID_LEDGER_{existing.entry_type}",
+            operator, reason or "作废台账记录", existing.to_dict(), {"is_voided": True, "void_reason": reason},
+        )
+        return existing
 
     @classmethod
     def group_all_by_project(cls, conn: sqlite3.Connection) -> Dict[int, List[CostAndCashLedger]]:

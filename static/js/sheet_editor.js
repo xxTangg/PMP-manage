@@ -1,0 +1,433 @@
+/**
+ * 零依赖轻量多 Sheet 可编辑电子表格组件
+ * - 兼容 Excel / WPS / 飞书 / Numbers 的 Ctrl+V 多行多列粘贴（支持 RFC 4180 引号转义与单元格内换行）
+ * - 支持中文输入法（IME）、Tab / Enter / 方向键导航、20 步 Ctrl+Z 撤销、增删行/列与空行保护
+ */
+
+import { esc } from "./api.js?v=2.3.0";
+
+const MAX_UNDO = 20;
+
+/**
+ * 标准 TSV 剪贴板解析器（兼容 Excel/WPS 单元格内换行与双引号转义）
+ * 返回二维字符串数组 [[cell, ...], ...]
+ */
+export function parseClipboardTSV(rawText) {
+  if (!rawText) return [];
+  const text = String(rawText).replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const rows = [];
+  let row = [];
+  let cell = "";
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          cell += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"' && cell.length === 0) {
+      inQuotes = true;
+    } else if (ch === "\t") {
+      row.push(cell);
+      cell = "";
+    } else if (ch === "\n") {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = "";
+    } else {
+      cell += ch;
+    }
+  }
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell);
+    rows.push(row);
+  }
+  // 去掉 Excel 复制末尾自带的空行
+  while (rows.length > 0 && rows[rows.length - 1].every((v) => v === "")) {
+    rows.pop();
+  }
+  return rows;
+}
+
+function deepCloneSheets(sheets) {
+  const out = {};
+  Object.keys(sheets || {}).forEach((k) => {
+    out[k] = (sheets[k] || []).map((r) => (Array.isArray(r) ? r.map((c) => (c == null ? "" : String(c))) : []));
+  });
+  return out;
+}
+
+function normalizeMatrix(rows, minRows = 2, minCols = 4) {
+  const mat = (rows || []).map((r) => (Array.isArray(r) ? r.map((c) => (c == null ? "" : String(c))) : []));
+  const colCount = Math.max(minCols, ...mat.map((r) => r.length));
+  const rowCount = Math.max(minRows, mat.length);
+  const out = [];
+  for (let r = 0; r < rowCount; r += 1) {
+    const src = mat[r] || [];
+    const line = [];
+    for (let c = 0; c < colCount; c += 1) {
+      line.push(src[c] == null ? "" : String(src[c]));
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+/**
+ * 挂载一个可编辑多 Sheet 表格编辑器
+ * @param {HTMLElement} container 容器元素
+ * @param {Object} options
+ *   - sheets: { [sheetName]: any[][] }
+ *   - singleSheet: boolean (默认 false，仅渲染单表时隐藏 Sheet 页签栏)
+ *   - readOnly: boolean (默认 false，大表截断保护时设为 true)
+ *   - maxHeight: number (默认 360)
+ *   - onChange: (sheets, meta) => void
+ */
+export function mountSheetEditor(container, options = {}) {
+  const singleSheet = Boolean(options.singleSheet);
+  const readOnly = Boolean(options.readOnly);
+  const maxHeight = options.maxHeight || 360;
+  const onChange = typeof options.onChange === "function" ? options.onChange : () => {};
+
+  let sheets = {};
+  const initRaw = options.sheets || { "项目经营总表": [["项目编号", "项目名称", "合同金额(元)", "累计实际成本"]] };
+  Object.keys(initRaw).forEach((k) => {
+    sheets[k] = normalizeMatrix(initRaw[k], 2, 2);
+  });
+
+  let sheetNames = Object.keys(sheets);
+  let activeSheet = sheetNames[0] || "Sheet1";
+  let selRow = 1;
+  let selCol = 0;
+  let undoStack = [];
+  let dirty = false;
+  let isComposing = false;
+
+  const pushUndo = () => {
+    undoStack.push({
+      activeSheet,
+      sheets: deepCloneSheets(sheets),
+    });
+    if (undoStack.length > MAX_UNDO) undoStack.shift();
+  };
+
+  const notifyChange = () => {
+    dirty = true;
+    onChange(getCleanSheets(), { dirty, activeSheet });
+  };
+
+  const getCleanSheets = () => {
+    const out = {};
+    sheetNames.forEach((name) => {
+      const mat = sheets[name] || [];
+      const rows = mat.map((r) => {
+        const copy = r.map((c) => (c == null ? "" : String(c)));
+        while (copy.length > 0 && copy[copy.length - 1] === "") copy.pop();
+        return copy;
+      });
+      while (rows.length > 1 && rows[rows.length - 1].length === 0) rows.pop();
+      out[name] = rows;
+    });
+    return out;
+  };
+
+  const focusCell = (r, c) => {
+    const inp = container.querySelector(`input.sheet-cell-input[data-r="${r}"][data-c="${c}"]`);
+    if (inp) {
+      inp.focus();
+      selRow = r;
+      selCol = c;
+      updateStatus();
+    }
+  };
+
+  const updateStatus = () => {
+    const st = container.querySelector(".sheet-status-text");
+    if (!st) return;
+    const mat = sheets[activeSheet] || [];
+    const dataRows = Math.max(0, mat.slice(1).filter((r) => r.some((v) => String(v || "").trim() !== "")).length);
+    const colLetter = String.fromCharCode(65 + (selCol % 26));
+    st.textContent = `当前格 ${colLetter}${selRow + 1} · 有效数据 ${dataRows} 行${dirty ? " · 已修改（待确认入库）" : ""}`;
+  };
+
+  const applyPasteAt = (startR, startC, pastedRows) => {
+    if (readOnly || !pastedRows.length) return;
+    pushUndo();
+    const mat = sheets[activeSheet];
+    const needRows = startR + pastedRows.length;
+    const needCols = Math.max(
+      mat[0] ? mat[0].length : 1,
+      startC + Math.max(...pastedRows.map((r) => r.length))
+    );
+
+    // 扩展列
+    for (let r = 0; r < mat.length; r += 1) {
+      while (mat[r].length < needCols) mat[r].push("");
+    }
+    // 扩展行
+    while (mat.length < needRows) {
+      mat.push(new Array(needCols).fill(""));
+    }
+
+    for (let dr = 0; dr < pastedRows.length; dr += 1) {
+      const pr = pastedRows[dr];
+      for (let dc = 0; dc < pr.length; dc += 1) {
+        mat[startR + dr][startC + dc] = pr[dc];
+      }
+    }
+    notifyChange();
+    render();
+    focusCell(startR, startC);
+  };
+
+  const render = () => {
+    const mat = sheets[activeSheet] || normalizeMatrix([], 2, 4);
+    const colCount = mat[0] ? mat[0].length : 0;
+
+    container.innerHTML = `
+      <div class="sheet-editor">
+        <div class="sheet-toolbar">
+          <div class="sheet-toolbar-left">
+            ${!singleSheet ? `
+              <div class="sheet-tabs">
+                ${sheetNames.map((name) => {
+                  const cnt = Math.max(0, (sheets[name] || []).slice(1).filter((r) => r.some((v) => String(v || "").trim() !== "")).length);
+                  return `<button type="button" class="sheet-tab ${name === activeSheet ? "active" : ""}" data-sheet-tab="${esc(name)}">${esc(name)} <span class="sheet-tab-cnt">${cnt}</span></button>`;
+                }).join("")}
+              </div>
+            ` : `<span class="muted" style="font-weight:600; color:var(--text-secondary);">在线预览与原地编辑（选中任意格支持 Ctrl+V 粘贴）</span>`}
+          </div>
+          ${!readOnly ? `
+            <div class="sheet-toolbar-actions">
+              <button type="button" class="btn btn-secondary btn-sm" data-se-action="add-row">+ 加一行</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-se-action="del-row">删当前行</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-se-action="undo" ${undoStack.length === 0 ? "disabled" : ""}>撤销</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-se-action="clear-data">清空数据</button>
+            </div>
+          ` : `<span class="badge badge-黄">大表只读预览（>300行）</span>`}
+        </div>
+
+        <div class="sheet-grid-wrap" style="max-height:${maxHeight}px;">
+          <table class="sheet-grid-table">
+            <thead>
+              <tr>
+                <th class="sheet-rownum-th">#</th>
+                ${Array.from({ length: colCount }, (_, c) => {
+                  const hVal = (mat[0] && mat[0][c]) || "";
+                  return `<th class="sheet-header-th">
+                    <input
+                      type="text"
+                      class="sheet-cell-input sheet-header-input"
+                      data-r="0"
+                      data-c="${c}"
+                      value="${esc(hVal)}"
+                      ${readOnly ? "readonly" : ""}
+                      title="表头列 ${c + 1}（可编辑，也可从第 1 行直接粘贴含表头数据）"
+                    />
+                  </th>`;
+                }).join("")}
+              </tr>
+            </thead>
+            <tbody>
+              ${mat.slice(1).map((row, idx) => {
+                const r = idx + 1;
+                return `<tr>
+                  <td class="sheet-rownum-td">${r}</td>
+                  ${row.map((val, c) => `
+                    <td class="sheet-cell-td">
+                      <input
+                        type="text"
+                        class="sheet-cell-input"
+                        data-r="${r}"
+                        data-c="${c}"
+                        value="${esc(val)}"
+                        ${readOnly ? "readonly" : ""}
+                      />
+                    </td>
+                  `).join("")}
+                </tr>`;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="sheet-statusbar">
+          <span class="sheet-status-text muted"></span>
+          <span class="muted">提示：在 Excel / WPS / 飞书框选复制后，点击任意单元格按 Ctrl+V / ⌘V 即可自动铺开粘贴</span>
+        </div>
+      </div>
+    `;
+
+    updateStatus();
+
+    // Sheet 页签切换
+    container.querySelectorAll("[data-sheet-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeSheet = btn.dataset.sheetTab;
+        selRow = 1;
+        selCol = 0;
+        render();
+      });
+    });
+
+    // 工具栏操作
+    container.querySelectorAll("[data-se-action]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const act = btn.dataset.seAction;
+        const curMat = sheets[activeSheet];
+        const cols = curMat[0] ? curMat[0].length : 4;
+        if (act === "add-row") {
+          pushUndo();
+          curMat.push(new Array(cols).fill(""));
+          notifyChange();
+          render();
+          focusCell(curMat.length - 1, 0);
+        } else if (act === "del-row") {
+          if (selRow <= 0 || curMat.length <= 2) return;
+          pushUndo();
+          curMat.splice(selRow, 1);
+          selRow = Math.min(selRow, curMat.length - 1);
+          notifyChange();
+          render();
+          focusCell(selRow, selCol);
+        } else if (act === "undo") {
+          if (!undoStack.length) return;
+          const snap = undoStack.pop();
+          sheets = snap.sheets;
+          sheetNames = Object.keys(sheets);
+          activeSheet = snap.activeSheet;
+          notifyChange();
+          render();
+        } else if (act === "clear-data") {
+          pushUndo();
+          sheets[activeSheet] = [curMat[0].slice(), new Array(cols).fill("")];
+          selRow = 1;
+          selCol = 0;
+          notifyChange();
+          render();
+        }
+      });
+    });
+
+    // 单元格事件（事件委托，避免大表绑定过多监听器）
+    const table = container.querySelector(".sheet-grid-table");
+    if (!table) return;
+
+    table.addEventListener("focusin", (e) => {
+      const inp = e.target.closest("input.sheet-cell-input");
+      if (!inp) return;
+      selRow = Number(inp.dataset.r);
+      selCol = Number(inp.dataset.c);
+      updateStatus();
+    });
+
+    table.addEventListener("compositionstart", () => { isComposing = true; });
+    table.addEventListener("compositionend", (e) => {
+      isComposing = false;
+      const inp = e.target.closest("input.sheet-cell-input");
+      if (!inp || readOnly) return;
+      const r = Number(inp.dataset.r);
+      const c = Number(inp.dataset.c);
+      sheets[activeSheet][r][c] = inp.value;
+      notifyChange();
+      updateStatus();
+    });
+
+    table.addEventListener("input", (e) => {
+      if (isComposing || readOnly) return;
+      const inp = e.target.closest("input.sheet-cell-input");
+      if (!inp) return;
+      const r = Number(inp.dataset.r);
+      const c = Number(inp.dataset.c);
+      sheets[activeSheet][r][c] = inp.value;
+      notifyChange();
+      updateStatus();
+    });
+
+    table.addEventListener("paste", (e) => {
+      if (readOnly) return;
+      const inp = e.target.closest("input.sheet-cell-input");
+      if (!inp) return;
+      const clip = (e.clipboardData || window.clipboardData)?.getData("text/plain");
+      if (!clip) return;
+      // 仅在多行或多列时接管粘贴；单个值走浏览器原生输入框粘贴体验更自然
+      if (clip.includes("\t") || clip.includes("\n")) {
+        e.preventDefault();
+        const parsed = parseClipboardTSV(clip);
+        if (parsed.length > 0) {
+          applyPasteAt(Number(inp.dataset.r), Number(inp.dataset.c), parsed);
+        }
+      }
+    });
+
+    table.addEventListener("keydown", (e) => {
+      const inp = e.target.closest("input.sheet-cell-input");
+      if (!inp || isComposing) return;
+      const r = Number(inp.dataset.r);
+      const c = Number(inp.dataset.c);
+      const curMat = sheets[activeSheet];
+      const maxR = curMat.length - 1;
+      const maxC = (curMat[0] ? curMat[0].length : 1) - 1;
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !readOnly) {
+        if (undoStack.length > 0) {
+          e.preventDefault();
+          const snap = undoStack.pop();
+          sheets = snap.sheets;
+          sheetNames = Object.keys(sheets);
+          activeSheet = snap.activeSheet;
+          notifyChange();
+          render();
+        }
+        return;
+      }
+
+      if (e.key === "Enter") {
+        e.preventDefault();
+        const nextR = e.shiftKey ? Math.max(0, r - 1) : r + 1;
+        if (nextR > maxR && !readOnly) {
+          pushUndo();
+          curMat.push(new Array(maxC + 1).fill(""));
+          notifyChange();
+          render();
+        }
+        focusCell(Math.min(nextR, curMat.length - 1), c);
+      } else if (e.key === "ArrowDown" && r < maxR) {
+        e.preventDefault();
+        focusCell(r + 1, c);
+      } else if (e.key === "ArrowUp" && r > 0) {
+        e.preventDefault();
+        focusCell(r - 1, c);
+      }
+    });
+  };
+
+  render();
+
+  return {
+    getSheets: getCleanSheets,
+    isDirty: () => dirty,
+    setSheets(newSheets) {
+      pushUndo();
+      sheets = {};
+      Object.keys(newSheets || {}).forEach((k) => {
+        sheets[k] = normalizeMatrix(newSheets[k], 2, 2);
+      });
+      sheetNames = Object.keys(sheets);
+      activeSheet = sheetNames[0] || "Sheet1";
+      selRow = 1;
+      selCol = 0;
+      dirty = false;
+      render();
+    },
+  };
+}

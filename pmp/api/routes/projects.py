@@ -60,6 +60,11 @@ def update_project_profile(request: Request, project_id: int, body: ProjectProfi
     return request.app.state.container.commands.update_project_profile(project_id, raw)
 
 
+@router.delete("/projects/{project_id}")
+def delete_opportunity_project(request: Request, project_id: int, operator: str = "项目经理", reason: str = "删除误建商机项目"):
+    return request.app.state.container.commands.delete_opportunity_project(project_id, operator=operator, reason=reason)
+
+
 @router.get("/projects/{project_id}/anomaly")
 def get_project_anomaly(request: Request, project_id: int):
     return request.app.state.container.queries.get_project_anomaly_panel(project_id)
@@ -98,6 +103,11 @@ def add_ledger(request: Request, project_id: int, body: LedgerCreateRequest):
     return request.app.state.container.commands.add_ledger_entry(project_id, to_dict(body))
 
 
+@router.post("/ledgers/{ledger_id}/void")
+def void_ledger(request: Request, ledger_id: int, operator: str = "项目经理", reason: str = "手工纠错作废"):
+    return request.app.state.container.commands.void_ledger_entry(ledger_id, operator=operator, reason=reason)
+
+
 @router.post("/projects/{project_id}/timesheets/settle")
 def settle_timesheets(request: Request, project_id: int, body: TimesheetSettleRequest):
     return request.app.state.container.commands.settle_timesheets(
@@ -116,6 +126,11 @@ def add_change_or_risk(request: Request, project_id: int, body: ChangeRiskCreate
 def handle_change_or_risk(request: Request, record_id: int, body: ChangeRiskHandleRequest):
     raw = {k: v for k, v in to_dict(body).items() if v is not None}
     return request.app.state.container.commands.handle_change_or_risk(record_id, raw)
+
+
+@router.post("/changes/{record_id}/void")
+def void_change_or_risk(request: Request, record_id: int, operator: str = "项目经理", reason: str = "作废误录备忘"):
+    return request.app.state.container.commands.void_change_or_risk(record_id, operator=operator, reason=reason)
 
 
 @router.put("/projects/{project_id}/settlement")

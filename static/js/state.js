@@ -42,6 +42,7 @@ export const state = {
   dashboardChartTab: "risk_receivable", // risk_receivable | cost_trend
   dashboardFocusFilter: "all", // all | red | orange | worsened | data_gap
   dashboardFocusSort: "composite", // composite | overdue | cost | delay
+  importTargetProject: null, // { id, project_code, name } 从单项目体检跳转导入时的定向上下文
   projectsCache: [],
   filters: {
     business_type: "",
@@ -52,6 +53,6 @@ export const state = {
     keyword: "",
   },
   quickRows: [
-    { project_id: "", employee_name: "林晓峰", staff_type: "自有人员", work_date: todayStr(), hours: 8, daily_rate: 1400, work_content: "" },
+    { project_id: "", employee_name: "", staff_type: "自有人员", work_date: todayStr(), hours: 8, daily_rate: 1400, work_content: "" },
   ],
 };

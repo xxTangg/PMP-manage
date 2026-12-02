@@ -2,6 +2,8 @@
 
 import { state } from "../state.js?v=2.3.0";
 import { alertBadge, api, esc, fmtMoney } from "../api.js?v=2.3.0";
+
+let showAllFocus = false;
 import { openAnomalyDrawer } from "../anomaly_drawer.js?v=2.3.0";
 import {
   renderDashboardForecastCharts,
@@ -124,11 +126,23 @@ export async function renderDashboard(switchView) {
     <div class="meta-strip">
       <span>统计范围：<strong>全部在管项目 ${k.total_projects} 个</strong>（已评估 ${k.evaluated_projects} 个${k.unassessed_count ? `，待补数据 ${k.unassessed_count} 个` : ""}）</span>
       <span>数据截止：<strong>${esc(k.as_of_date)}</strong></span>
-      <span>规则口径：<strong>v${esc(k.rule_version || "2.2.0")}</strong></span>
+      <span>规则口径：<strong>v${esc(k.rule_version || "2.3.0")}</strong></span>
       ${k.data_gap_project_count ? `<span>存在数据缺失：<strong>${k.data_gap_project_count} 个项目</strong>（未直接认定违规）</span>` : ""}
     </div>
 
-    <!-- 第一层：经营概况（简洁白卡，仅真实异常用强调色） -->
+    <!-- 第一层：专题分析图表（置顶，首屏直观看清风险分布、回款账龄与趋势） -->
+    <div class="card">
+      <div class="card-header">
+        <h3>专题分析图表</h3>
+        <div class="seg-tabs" id="dash-chart-tabs">
+          <button type="button" class="seg-tab ${state.dashboardChartTab === "risk_receivable" ? "active" : ""}" data-chart-tab="risk_receivable">风险分布与回款账龄</button>
+          <button type="button" class="seg-tab ${state.dashboardChartTab === "cost_trend" ? "active" : ""}" data-chart-tab="cost_trend">成本利润预测与月度趋势</button>
+        </div>
+      </div>
+      <div id="dash-chart-panel"></div>
+    </div>
+
+    <!-- 第二层：经营概况（简洁白卡，仅真实异常用强调色） -->
     <div class="kpi-grid">
       <div class="kpi-card">
         <div class="kpi-label">在管项目与合同总额</div>
@@ -157,67 +171,78 @@ export async function renderDashboard(switchView) {
       </div>
     </div>
 
-    <!-- 第二层：重点关注项目（核心主区） -->
-    <div class="card">
-      <div class="card-header">
-        <div>
-          <h3>重点关注项目</h3>
-          <div class="muted">按风险等级、经营影响金额与恶化趋势综合排序 · 点击行直接查看异常依据</div>
-        </div>
-        <div class="filter-bar" style="margin-bottom:0;">
-          <div class="seg-tabs" id="focus-filter-tabs">
-            ${[
-              ["all", `重点 (${allRows.filter((r) => r.alertLevel === "红" || r.alertLevel === "橙" || r.isWorsened || r.alertLevel === "未评估").length})`],
-              ["red", `红灯 (${k.red_count})`],
-              ["orange", `橙灯 (${k.orange_count})`],
-              ["worsened", `恶化/新增 (${allRows.filter((r) => r.isWorsened).length})`],
-              ["data_gap", `数据待补 (${staleOrGapList.length})`],
-            ].map(([val, lbl]) => `<button type="button" class="seg-tab ${state.dashboardFocusFilter === val ? "active" : ""}" data-focus-flt="${val}">${lbl}</button>`).join("")}
+    <!-- 第三层：重点关注项目（默认 Top 10 防红墙铺屏 · 支持展开全部） -->
+    ${(() => {
+      const displayFocus = showAllFocus ? focusCandidates : focusCandidates.slice(0, 10);
+      return `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3>重点关注项目 ${focusCandidates.length > 10 && !showAllFocus ? `（Top 10 / 共 ${focusCandidates.length}）` : `（${focusCandidates.length}）`}</h3>
+            <div class="muted">按风险等级、经营影响金额与恶化趋势综合排序 · 点击行直接查看异常依据</div>
           </div>
-          <select id="focus-sort-select" aria-label="排序依据">
-            <option value="composite" ${state.dashboardFocusSort === "composite" ? "selected" : ""}>排序：综合影响优先</option>
-            <option value="overdue" ${state.dashboardFocusSort === "overdue" ? "selected" : ""}>排序：逾期金额优先</option>
-            <option value="cost" ${state.dashboardFocusSort === "cost" ? "selected" : ""}>排序：成本超支优先</option>
-            <option value="delay" ${state.dashboardFocusSort === "delay" ? "selected" : ""}>排序：里程碑延期优先</option>
-          </select>
+          <div class="filter-bar" style="margin-bottom:0;">
+            <div class="seg-tabs" id="focus-filter-tabs">
+              ${[
+                ["all", `重点 (${allRows.filter((r) => r.alertLevel === "红" || r.alertLevel === "橙" || r.isWorsened || r.alertLevel === "未评估").length})`],
+                ["red", `红灯 (${k.red_count})`],
+                ["orange", `橙灯 (${k.orange_count})`],
+                ["worsened", `恶化/新增 (${allRows.filter((r) => r.isWorsened).length})`],
+                ["data_gap", `数据待补 (${staleOrGapList.length})`],
+              ].map(([val, lbl]) => `<button type="button" class="seg-tab ${state.dashboardFocusFilter === val ? "active" : ""}" data-focus-flt="${val}">${lbl}</button>`).join("")}
+            </div>
+            <select id="focus-sort-select" aria-label="排序依据">
+              <option value="composite" ${state.dashboardFocusSort === "composite" ? "selected" : ""}>排序：综合影响优先</option>
+              <option value="overdue" ${state.dashboardFocusSort === "overdue" ? "selected" : ""}>排序：逾期金额优先</option>
+              <option value="cost" ${state.dashboardFocusSort === "cost" ? "selected" : ""}>排序：成本超支优先</option>
+              <option value="delay" ${state.dashboardFocusSort === "delay" ? "selected" : ""}>排序：里程碑延期优先</option>
+            </select>
+          </div>
         </div>
-      </div>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>项目名称</th>
-              <th>风险等级</th>
-              <th>核心异常</th>
-              <th>关键经营影响</th>
-              <th>较上期变化</th>
-              <th style="width:92px;">操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${focusCandidates.length === 0 ? `<tr><td colspan="6" class="muted">当前筛选条件下无匹配项目</td></tr>` :
-              focusCandidates.map((r) => `<tr class="clickable" data-anomaly-id="${r.id}">
-                <td>
-                  <strong>${esc(r.name)}</strong>
-                  <div class="muted">
-                    ${esc(r.code)} · ${esc(r.manager)} · 截止 ${esc(r.dataAsOf)}
-                    ${r.gapsCount ? ` · <span style="color:var(--yellow-fg);">缺 ${r.gapsCount} 项数据</span>` : ""}
-                  </div>
-                </td>
-                <td>${alertBadge(r.alertLevel)}</td>
-                <td style="max-width:300px;">${esc(r.coreIssue)}</td>
-                <td class="${r.alertLevel === "红" ? "text-red" : r.alertLevel === "橙" ? "text-orange" : ""}">${esc(r.keyImpact)}</td>
-                <td>
-                  <span class="badge ${r.isWorsened ? "badge-红" : r.trend.includes("改善") ? "badge-ok" : "badge-status"}">${esc(r.trend)}</span>
-                </td>
-                <td><button class="btn btn-secondary btn-sm" data-anomaly-btn="${r.id}">查看依据</button></td>
-              </tr>`).join("")}
-          </tbody>
-        </table>
-      </div>
-    </div>
+        <div class="table-wrap" style="max-height:460px; overflow-y:auto;">
+          <table>
+            <thead style="position:sticky; top:0; z-index:2; background:var(--surface-subtle);">
+              <tr>
+                <th>项目名称</th>
+                <th>风险等级</th>
+                <th>核心异常</th>
+                <th>关键经营影响</th>
+                <th>较上期变化</th>
+                <th style="width:92px;">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${displayFocus.length === 0 ? `<tr><td colspan="6" class="muted">当前筛选条件下无匹配项目</td></tr>` :
+                displayFocus.map((r) => `<tr class="clickable" data-anomaly-id="${r.id}">
+                  <td>
+                    <strong>${esc(r.name)}</strong>
+                    <div class="muted">
+                      ${esc(r.code)} · ${esc(r.manager)} · 截止 ${esc(r.dataAsOf)}
+                      ${r.gapsCount ? ` · <span style="color:var(--yellow-fg);">缺 ${r.gapsCount} 项数据</span>` : ""}
+                    </div>
+                  </td>
+                  <td>${alertBadge(r.alertLevel)}</td>
+                  <td style="max-width:300px;">${esc(r.coreIssue)}</td>
+                  <td style="font-weight:600;">${esc(r.keyImpact)}</td>
+                  <td>
+                    <span class="badge ${r.isWorsened ? "badge-红" : r.trend.includes("改善") ? "badge-ok" : "badge-status"}">${esc(r.trend)}</span>
+                  </td>
+                  <td><button class="btn btn-secondary btn-sm" data-anomaly-btn="${r.id}">查看依据</button></td>
+                </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>
+        ${focusCandidates.length > 10 ? `
+          <div style="margin-top:10px; text-align:center;">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-toggle-focus-all">
+              ${showAllFocus ? "收起至 Top 10" : `展开全部 (${focusCandidates.length} 项)`}
+            </button>
+          </div>
+        ` : ""}
+      </div>`;
+    })()}
 
-    <!-- 第三层：经营变化（轻量四类摘要） -->
+    <!-- 第四层：经营变化与数据时效 -->
     <div class="card">
       <div class="card-header">
         <h3>经营变化与数据时效</h3>
@@ -241,18 +266,6 @@ export async function renderDashboard(switchView) {
           <div class="change-bucket-list">${renderBucketLinks(staleOrGapList, "所有项目数据完整")}</div>
         </div>
       </div>
-    </div>
-
-    <!-- 第四层：专题分析图表（按专题切换，避免同屏堆叠全部大图） -->
-    <div class="card">
-      <div class="card-header">
-        <h3>专题分析图表</h3>
-        <div class="seg-tabs" id="dash-chart-tabs">
-          <button type="button" class="seg-tab ${state.dashboardChartTab === "risk_receivable" ? "active" : ""}" data-chart-tab="risk_receivable">风险分布与回款账龄</button>
-          <button type="button" class="seg-tab ${state.dashboardChartTab === "cost_trend" ? "active" : ""}" data-chart-tab="cost_trend">成本利润预测与月度趋势</button>
-        </div>
-      </div>
-      <div id="dash-chart-panel"></div>
     </div>
   `;
 
@@ -298,9 +311,18 @@ export async function renderDashboard(switchView) {
 
   renderChartPanel();
 
+  const toggleFocusBtn = document.getElementById("btn-toggle-focus-all");
+  if (toggleFocusBtn) {
+    toggleFocusBtn.addEventListener("click", () => {
+      showAllFocus = !showAllFocus;
+      renderDashboard(switchView);
+    });
+  }
+
   el.querySelectorAll("[data-focus-flt]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.dashboardFocusFilter = btn.dataset.focusFlt;
+      showAllFocus = false;
       renderDashboard(switchView);
     });
   });

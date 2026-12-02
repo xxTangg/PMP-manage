@@ -311,3 +311,7 @@ class Database:
             self._ensure_column(conn, "cost_and_cash_ledger", "import_batch_id", "INTEGER")
             self._ensure_column(conn, "cost_and_cash_ledger", "amount_scope", "TEXT NOT NULL DEFAULT 'transaction'")
             self._ensure_column(conn, "cost_and_cash_ledger", "source_ref", "TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "cost_and_cash_ledger", "is_voided", "INTEGER NOT NULL DEFAULT 0")
+            self._ensure_column(conn, "cost_and_cash_ledger", "void_reason", "TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "change_and_risk_records", "is_voided", "INTEGER NOT NULL DEFAULT 0")
+            self._ensure_column(conn, "change_and_risk_records", "void_reason", "TEXT NOT NULL DEFAULT ''")

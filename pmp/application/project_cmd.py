@@ -6,7 +6,7 @@ from datetime import date
 from typing import Any, Dict, List, Optional
 
 from pmp.application.analytics_query import AnalyticsQuery
-from pmp.domain.config import DEFAULT_MARGIN_BY_BUSINESS_TYPE, DEFAULT_TARGET_MARGIN_RATE
+from pmp.domain.config import COST_CATEGORY_MAP, DEFAULT_MARGIN_BY_BUSINESS_TYPE, DEFAULT_TARGET_MARGIN_RATE, LEDGER_CATEGORIES_BY_TYPE
 from pmp.domain.models import BaselinePlan, ChangeAndRiskRecord, CostAndCashLedger, FieldDefinition, Project, TimesheetEntry
 from pmp.domain.rules import (
     RuleViolationError,
@@ -140,7 +140,7 @@ class ProjectCommands:
         return self.queries.get_project_detail(pid)
 
     def update_project_profile(self, project_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
-        """更新项目主档扩展字段、自定义管理字段、涉密定密审核与客户满意度评分。"""
+        """更新项目主档基础字段、自定义管理字段、涉密定密审核与客户满意度评分。"""
         with self.db.transaction() as conn:
             existing = ProjectRepo.get(conn, project_id)
             if not existing:
@@ -148,9 +148,31 @@ class ProjectCommands:
             operator = str(payload.get("operator") or existing.project_manager or "项目经理")
             updates = dict(payload)
             if "contract_amount" in updates and updates["contract_amount"] is not None:
-                updates["scale_level"] = determine_scale_level(float(updates["contract_amount"]))
+                amt = float(updates["contract_amount"])
+                updates["scale_level"] = determine_scale_level(amt)
+                updates["contract_amount_excl_tax"] = round(amt / 1.06, 2)
             ProjectRepo.update(conn, project_id, updates, operator=operator, reason=str(payload.get("reason") or "更新项目主档与管理字段"))
         return self.queries.get_project_detail(project_id)
+
+    def delete_opportunity_project(self, project_id: int, operator: str, reason: str = "删除误建商机项目") -> Dict[str, Any]:
+        """仅允许物理删除尚未发生任何台账、工时或变更记录的「商机筹备」项目；已立项项目须走「已终止」流程。"""
+        with self.db.transaction() as conn:
+            existing = ProjectRepo.get(conn, project_id)
+            if not existing:
+                raise KeyError(f"项目 ID {project_id} 不存在")
+            if existing.status != "商机筹备":
+                raise RuleViolationError(
+                    "RULE_DELETE_ONLY_OPPORTUNITY",
+                    f"项目当前状态为「{existing.status}」，依据审计留痕要求不允许物理删除，请使用「终止项目」功能。",
+                )
+            if LedgerRepo.list_by_project(conn, project_id):
+                raise RuleViolationError("RULE_DELETE_HAS_LEDGERS", "该项目已有收支或成本台账记录，禁止删除。")
+            if TimesheetRepo.list(conn, project_id=project_id):
+                raise RuleViolationError("RULE_DELETE_HAS_TIMESHEETS", "该项目已有工时记录，禁止删除。")
+            if ChangeRiskRepo.list_by_project(conn, project_id):
+                raise RuleViolationError("RULE_DELETE_HAS_CHANGES", "该项目已有变更或风险记录，禁止删除。")
+            ProjectRepo.delete(conn, project_id, operator=operator or "管理员", reason=reason or "删除误建商机项目")
+        return {"deleted": True, "id": project_id}
 
     def transition_status(
         self,
@@ -297,6 +319,48 @@ class ProjectCommands:
                 for eid in entry_ids
             ]
 
+    def update_timesheet(self, entry_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """仅允许修改尚未归集入账且处于「草稿 / 异常」状态的工时记录。"""
+        with self.db.transaction() as conn:
+            existing = TimesheetRepo.get(conn, entry_id)
+            if not existing:
+                raise KeyError(f"工时记录 ID {entry_id} 不存在")
+            if existing.settled_to_ledger:
+                raise RuleViolationError("RULE_TS_SETTLED_LOCKED", "该工时已归集入实际成本台账，禁止修改。")
+            if existing.review_status == "已审核":
+                raise RuleViolationError("RULE_TS_APPROVED_LOCKED", "已审核工时禁止直接修改，请先退回或保留审核留痕。")
+            hours = float(payload["hours"]) if payload.get("hours") is not None else existing.hours
+            daily_rate = float(payload["daily_rate"]) if payload.get("daily_rate") is not None else existing.daily_rate
+            if hours <= 0 or hours > 24:
+                raise RuleViolationError("RULE_INVALID_HOURS", "单条工时必须在 0~24 小时之间。")
+            if daily_rate < 0:
+                raise RuleViolationError("RULE_INVALID_RATE", "人天单价不能为负数。")
+            updates: Dict[str, Any] = {
+                "hours": hours,
+                "daily_rate": daily_rate,
+                "allocated_cost": calculate_timesheet_allocation(hours, daily_rate),
+            }
+            for k in ("employee_name", "staff_type", "work_date", "work_content"):
+                if payload.get(k) is not None:
+                    updates[k] = str(payload[k]).strip()
+            operator = str(payload.get("operator") or existing.employee_name or "一线人员")
+            reason = str(payload.get("reason") or "修改工时草稿")
+            updated = TimesheetRepo.update(conn, entry_id, updates, operator=operator, reason=reason)
+        return updated.to_dict()
+
+    def delete_timesheet(self, entry_id: int, operator: str, reason: str = "删除误录工时草稿") -> Dict[str, Any]:
+        """仅允许删除尚未归集入账且处于「草稿 / 异常」状态的工时记录。"""
+        with self.db.transaction() as conn:
+            existing = TimesheetRepo.get(conn, entry_id)
+            if not existing:
+                raise KeyError(f"工时记录 ID {entry_id} 不存在")
+            if existing.settled_to_ledger:
+                raise RuleViolationError("RULE_TS_SETTLED_LOCKED", "该工时已归集入实际成本台账，禁止删除。")
+            if existing.review_status == "已审核":
+                raise RuleViolationError("RULE_TS_APPROVED_LOCKED", "已审核工时禁止删除。")
+            TimesheetRepo.delete(conn, entry_id, operator=operator or "一线人员", reason=reason or "删除误录工时草稿")
+        return {"deleted": True, "id": entry_id}
+
     def settle_timesheets(self, project_id: int, operator: str, month_label: str = "") -> Dict[str, Any]:
         """按附件 9 区分自有员工成本与劳务派遣成本分别归集入账（单一原子事务）。"""
         with self.db.transaction() as conn:
@@ -336,10 +400,69 @@ class ProjectCommands:
             TimesheetRepo.mark_settled(conn, [int(t.id) for t in approved if t.id is not None])
         return self.queries.get_project_detail(project_id)
 
+    def settle_timesheets_batch(self, project_ids: List[int], operator: str, month_label: str = "") -> Dict[str, Any]:
+        """单事务批量归集多个项目的已审核工时入实际成本台账。"""
+        unique_ids = list(dict.fromkeys(int(pid) for pid in project_ids)) if project_ids else []
+        if not unique_ids:
+            raise RuleViolationError("RULE_EMPTY_BATCH", "请选择至少一个待归集项目。")
+        settled_projects: List[Dict[str, Any]] = []
+        with self.db.transaction() as conn:
+            label = month_label or date.today().strftime("%Y-%m")
+            for pid in unique_ids:
+                project = ProjectRepo.get(conn, pid)
+                if not project:
+                    raise KeyError(f"项目 ID {pid} 不存在")
+                validate_project_initiated(project, "月度人工成本归集")
+                validate_not_sealed(project, "月度人工成本归集")
+                approved = [
+                    t for t in TimesheetRepo.list(conn, project_id=pid, review_status="已审核")
+                    if not t.settled_to_ledger
+                ]
+                if not approved:
+                    continue
+                total_cost = 0.0
+                for stype, ledger_cat in (("自有人员", "自有员工成本"), ("劳务外包", "劳务派遣成本")):
+                    group = [t for t in approved if (t.staff_type or "自有人员") == stype]
+                    if not group:
+                        continue
+                    hrs = round(sum(t.hours for t in group), 2)
+                    cost = round(sum(t.allocated_cost for t in group), 2)
+                    total_cost += cost
+                    LedgerRepo.create(
+                        conn,
+                        CostAndCashLedger(
+                            id=None,
+                            project_id=pid,
+                            entry_type="实际成本",
+                            category=ledger_cat,
+                            amount=cost,
+                            occurred_date=date.today().isoformat(),
+                            description=f"{label} 月度{stype}工时分摊归集（{len(group)}条，{hrs}h，待双签提交财资部）",
+                            operator=operator or project.project_manager,
+                        ),
+                        operator=operator or project.project_manager,
+                    )
+                TimesheetRepo.mark_settled(conn, [int(t.id) for t in approved if t.id is not None])
+                settled_projects.append({"project_id": pid, "project_name": project.name, "count": len(approved), "amount": round(total_cost, 2)})
+        if not settled_projects:
+            raise RuleViolationError("RULE_NO_UNSETTLED_TIMESHEET", "当前没有待归集的已审核工时记录。")
+        return {"settled_projects": settled_projects}
+
     def add_ledger_entry(self, project_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
         entry_type = str(payload.get("entry_type") or "")
-        if entry_type not in ("实际成本", "收入确认", "开票记录", "回款到账", "现金支出", "分包借款", "借款冲抵"):
+        if entry_type not in LEDGER_CATEGORIES_BY_TYPE:
             raise RuleViolationError("RULE_INVALID_LEDGER_TYPE", f"不支持的台账类型：{entry_type}")
+        category = str(payload.get("category") or "").strip()
+        allowed_cats = LEDGER_CATEGORIES_BY_TYPE[entry_type]
+        if entry_type == "实际成本":
+            canon = COST_CATEGORY_MAP.get(category, category)
+            if canon not in allowed_cats:
+                raise RuleViolationError("RULE_INVALID_LEDGER_CATEGORY", f"「实际成本」不支持科目「{category}」，请选择标准成本科目。")
+        elif category not in allowed_cats:
+            raise RuleViolationError(
+                "RULE_INVALID_LEDGER_CATEGORY",
+                f"台账类型「{entry_type}」不允许使用科目「{category}」（允许科目：{'、'.join(allowed_cats)}）。",
+            )
         amount = float(payload.get("amount") or 0.0)
         if amount <= 0:
             raise RuleViolationError("RULE_INVALID_AMOUNT", "台账金额必须大于 0。")
@@ -358,7 +481,7 @@ class ProjectCommands:
                     id=None,
                     project_id=project_id,
                     entry_type=entry_type,
-                    category=str(payload.get("category") or "其他"),
+                    category=category,
                     amount=amount,
                     occurred_date=str(payload.get("occurred_date") or date.today().isoformat()),
                     planned_due_date=str(payload.get("planned_due_date") or ""),
@@ -369,6 +492,20 @@ class ProjectCommands:
                 operator=operator,
             )
         return self.queries.get_project_detail(project_id)
+
+    def void_ledger_entry(self, ledger_id: int, operator: str, reason: str = "") -> Dict[str, Any]:
+        with self.db.transaction() as conn:
+            item = LedgerRepo.get(conn, ledger_id)
+            if not item:
+                raise KeyError(f"台账记录 ID {ledger_id} 不存在或已作废")
+            project = ProjectRepo.get(conn, item.project_id)
+            if not project:
+                raise KeyError(f"项目 ID {item.project_id} 不存在")
+            if item.entry_type in ("实际成本", "现金支出", "分包借款"):
+                validate_not_sealed(project, f"作废{item.entry_type}记录")
+            LedgerRepo.void(conn, ledger_id, operator or project.project_manager, reason or "手工纠错作废")
+            pid = item.project_id
+        return self.queries.get_project_detail(pid)
 
     def add_change_or_risk(self, project_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
         record_type = str(payload.get("record_type") or "变更申请")
@@ -496,6 +633,17 @@ class ProjectCommands:
                         ),
                         operator=operator,
                     )
+            pid = rec.project_id
+        return self.queries.get_project_detail(pid)
+
+    def void_change_or_risk(self, record_id: int, operator: str, reason: str = "") -> Dict[str, Any]:
+        with self.db.transaction() as conn:
+            rec = ChangeRiskRepo.get(conn, record_id)
+            if not rec:
+                raise KeyError(f"记录 ID {record_id} 不存在或已作废")
+            if rec.record_type == "变更申请" and rec.approval_status == "已批准":
+                raise RuleViolationError("RULE_VOID_APPROVED_CHANGE", "已批准并生效的变更申请不允许作废。")
+            ChangeRiskRepo.void(conn, record_id, operator or "项目经理", reason or "作废误录备忘")
             pid = rec.project_id
         return self.queries.get_project_detail(pid)
 

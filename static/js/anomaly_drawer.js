@@ -1,7 +1,7 @@
 /** 异常解释抽屉：结论先行（默认单行摘要），按需展开（五问证据与溯源） */
 
 import { state, todayStr } from "./state.js?v=2.3.0";
-import { alertBadge, api, esc, fmtMoney, getOperator, toast } from "./api.js?v=2.3.0";
+import { alertBadge, api, confirmAction, esc, fmtMoney, getOperator, toast } from "./api.js?v=2.3.0";
 import { renderMarkdown } from "./markdown.js?v=2.3.0";
 
 let onNavigateToDetail = () => {};
@@ -144,13 +144,14 @@ export async function openAnomalyDrawer(projectId) {
                 <span class="badge ${r.approval_status === "已闭环" ? "badge-ok" : "badge-status"}">${esc(r.approval_status)}</span>
               </div>
               <div class="muted" style="margin-top:3px;">${esc(r.rectification_plan || "")} · 责任人：${esc(r.owner || p.project_manager)} · 期限：${esc(r.due_date || "-")}</div>
-              ${r.approval_status !== "已闭环" ? `
-                <div style="display:flex; gap:6px; margin-top:6px; align-items:center;">
+              <div style="display:flex; gap:6px; margin-top:6px; align-items:center; flex-wrap:wrap;">
+                ${r.approval_status !== "已闭环" ? `
                   <input type="number" min="0" max="100" step="10" value="${r.progress_pct}" data-rect-pct="${r.id}" style="width:68px; padding:3px 6px; border:1px solid var(--border-strong); border-radius:5px;" />
                   <button class="btn btn-secondary btn-sm" data-rect-save="${r.id}">更新进度</button>
                   <button class="btn btn-secondary btn-sm" data-rect-close="${r.id}">标记已处理</button>
-                </div>
-              ` : ""}
+                ` : ""}
+                <button class="btn btn-danger btn-sm" data-rect-void="${r.id}" data-rect-title="${esc(r.title)}">作废</button>
+              </div>
             </div>`).join("")}
           <form id="form-drawer-rect" style="margin-top:10px; border-top:1px dashed var(--border); padding-top:10px;">
             <div class="form-grid">
@@ -248,6 +249,27 @@ export async function openAnomalyDrawer(projectId) {
             body: JSON.stringify({ approval_status: "已闭环", progress_pct: 100, operator: getOperator(), reason: "标记备忘已处理" }),
           });
           toast("已标记处理");
+          openAnomalyDrawer(projectId);
+          onAfterMutate();
+        } catch (err) { toast(err.message, "err"); }
+      });
+    });
+
+    body.querySelectorAll("[data-rect-void]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const rid = btn.dataset.rectVoid;
+        const title = btn.dataset.rectTitle || "该备忘记录";
+        const ok = await confirmAction({
+          title: "确认作废备忘记录",
+          message: `即将留痕作废「${title}」，作废后将从备忘列表移除并保留审计记录。`,
+          confirmText: "确认作废",
+          danger: true,
+        });
+        if (!ok) return;
+        try {
+          const q = new URLSearchParams({ operator: getOperator(), reason: `作废备忘：${title}` });
+          await api(`/api/changes/${rid}/void?${q.toString()}`, { method: "POST" });
+          toast("备忘已留痕作废");
           openAnomalyDrawer(projectId);
           onAfterMutate();
         } catch (err) { toast(err.message, "err"); }

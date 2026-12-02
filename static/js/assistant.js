@@ -117,7 +117,13 @@ export function initAIAssistant() {
         <div class="md-body">${renderMarkdown(res.content)}</div>
       `;
     } catch (err) {
-      loadingEl.innerHTML = `<div class="banner banner-red" style="margin:0;">${esc(err.message)}</div>`;
+      loadingEl.innerHTML = `
+        <div class="banner banner-red" style="margin:0;">
+          <div>
+            <strong>AI 经营问数暂时不可用</strong>，请稍后重试或前往对应工作台查看确定性数据。
+            <details style="margin-top:6px; font-size:12px;"><summary style="cursor:pointer;">查看技术诊断信息</summary><div style="margin-top:4px; word-break:break-all;">${esc(err.message)}</div></details>
+          </div>
+        </div>`;
     } finally {
       sendBtn.disabled = false;
       msgBox.scrollTop = msgBox.scrollHeight;

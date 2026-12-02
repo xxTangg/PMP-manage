@@ -46,6 +46,30 @@ export async function renderCurrentView() {
 
 async function boot() {
   state.meta = await api("/api/meta");
+  const badge = document.getElementById("sidebar-rule-badge");
+  if (badge && state.meta && state.meta.rule_version) {
+    badge.textContent = `规则引擎 v${state.meta.rule_version}`;
+  }
+
+  // 操作人身份持久化与桌面/窄屏双向同步
+  const deskOp = document.getElementById("global-operator");
+  const mobOp = document.getElementById("mobile-operator");
+  const savedOp = localStorage.getItem("pmp_operator");
+  if (savedOp) {
+    if (deskOp) deskOp.value = savedOp;
+    if (mobOp) mobOp.value = savedOp;
+  }
+  const syncOp = (src, other) => {
+    if (!src) return;
+    src.addEventListener("input", () => {
+      const val = src.value;
+      if (other) other.value = val;
+      if (val.trim()) localStorage.setItem("pmp_operator", val.trim());
+    });
+  };
+  syncOp(deskOp, mobOp);
+  syncOp(mobOp, deskOp);
+
   setupNewProjectModal((pid) => switchView("detail", pid));
   setupAIBriefingModal();
   initAIAssistant();

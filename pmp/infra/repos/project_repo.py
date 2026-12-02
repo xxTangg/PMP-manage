@@ -189,3 +189,15 @@ class ProjectRepo:
         assert updated is not None
         AuditRepo.write(conn, project_id, "Project", project_id, action, operator, reason, before, updated.to_dict())
         return updated
+
+    @classmethod
+    def delete(cls, conn: sqlite3.Connection, project_id: int, operator: str, reason: str = "删除误建商机项目") -> None:
+        existing = cls.get(conn, project_id)
+        if not existing:
+            raise KeyError(f"项目 ID {project_id} 不存在")
+        before = existing.to_dict()
+        conn.execute("DELETE FROM project_snapshots WHERE project_id = ?", (project_id,))
+        conn.execute("DELETE FROM baseline_plans WHERE project_id = ?", (project_id,))
+        conn.execute("DELETE FROM settlement_and_closeout WHERE project_id = ?", (project_id,))
+        conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+        AuditRepo.write(conn, None, "Project", project_id, "DELETE_OPPORTUNITY_PROJECT", operator, reason, before, {})

@@ -4,7 +4,9 @@ import { state } from "./state.js?v=2.3.0";
 
 export function getOperator() {
   const el = document.getElementById("global-operator");
-  return (el && el.value.trim()) || "钱总 / 项目管理部";
+  const mob = document.getElementById("mobile-operator");
+  const saved = typeof localStorage !== "undefined" ? localStorage.getItem("pmp_operator") : "";
+  return (el && el.value.trim()) || (mob && mob.value.trim()) || (saved && saved.trim()) || "钱总 / 项目管理部";
 }
 
 export function toWan(val) {
@@ -51,9 +53,95 @@ export function toast(msg, type = "ok") {
   const box = document.getElementById("toast-container");
   const el = document.createElement("div");
   el.className = "toast " + (type === "err" ? "toast-err" : type === "info" ? "toast-info" : "toast-ok");
-  el.textContent = msg;
+  el.style.display = "flex";
+  el.style.alignItems = "center";
+  el.style.gap = "10px";
+  const span = document.createElement("span");
+  span.textContent = msg;
+  span.style.flex = "1";
+  el.appendChild(span);
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.textContent = "✕";
+  closeBtn.style.cssText = "background:none;border:none;color:inherit;cursor:pointer;font-size:14px;padding:0 2px;opacity:0.85;";
+  closeBtn.onclick = () => el.remove();
+  el.appendChild(closeBtn);
   box.appendChild(el);
-  setTimeout(() => el.remove(), 4600);
+  if (type !== "err") {
+    setTimeout(() => el.remove(), 4600);
+  }
+}
+
+/** 统一高危/不可逆操作二次确认弹窗 */
+export function confirmAction({
+  title = "请确认操作",
+  message = "",
+  details = [],
+  confirmText = "确认执行",
+  cancelText = "取消",
+  danger = false,
+} = {}) {
+  return new Promise((resolve) => {
+    let modal = document.getElementById("modal-global-confirm");
+    if (!modal) {
+      modal = document.createElement("div");
+      modal.id = "modal-global-confirm";
+      modal.className = "modal hidden";
+      modal.innerHTML = `
+        <div class="modal-backdrop"></div>
+        <div class="modal-card" style="max-width:480px;">
+          <div class="modal-header">
+            <h3 id="confirm-modal-title" style="margin:0;"></h3>
+            <button type="button" class="icon-btn" id="confirm-modal-x">✕</button>
+          </div>
+          <div class="modal-body" style="padding:16px 20px;">
+            <p id="confirm-modal-msg" style="margin:0 0 10px; line-height:1.6;"></p>
+            <ul id="confirm-modal-details" style="margin:0; padding-left:18px; color:var(--text-secondary); font-size:13px; line-height:1.6;"></ul>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" id="confirm-modal-cancel"></button>
+            <button type="button" class="btn" id="confirm-modal-ok"></button>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(modal);
+    }
+
+    document.getElementById("confirm-modal-title").textContent = title;
+    document.getElementById("confirm-modal-msg").textContent = message;
+    const ul = document.getElementById("confirm-modal-details");
+    ul.innerHTML = (details || []).map((d) => `<li>${esc(d)}</li>`).join("");
+    ul.style.display = details && details.length ? "block" : "none";
+
+    const okBtn = document.getElementById("confirm-modal-ok");
+    const cancelBtn = document.getElementById("confirm-modal-cancel");
+    const xBtn = document.getElementById("confirm-modal-x");
+    const backdrop = modal.querySelector(".modal-backdrop");
+    okBtn.textContent = confirmText;
+    okBtn.className = danger ? "btn btn-danger" : "btn btn-primary";
+    cancelBtn.textContent = cancelText;
+
+    const cleanup = (val) => {
+      modal.classList.add("hidden");
+      document.removeEventListener("keydown", onKey);
+      okBtn.onclick = null;
+      cancelBtn.onclick = null;
+      xBtn.onclick = null;
+      backdrop.onclick = null;
+      resolve(val);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") cleanup(false);
+    };
+
+    okBtn.onclick = () => cleanup(true);
+    cancelBtn.onclick = () => cleanup(false);
+    xBtn.onclick = () => cleanup(false);
+    backdrop.onclick = () => cleanup(false);
+    document.addEventListener("keydown", onKey);
+    modal.classList.remove("hidden");
+    okBtn.focus();
+  });
 }
 
 export async function api(path, options = {}) {

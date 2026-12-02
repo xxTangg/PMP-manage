@@ -86,9 +86,16 @@ class ProjectCreateRequest(BaseModel):
 
 
 class ProjectProfileUpdateRequest(BaseModel):
+    name: Optional[str] = None
+    project_code: Optional[str] = None
     contract_no: Optional[str] = None
     initiation_basis: Optional[str] = None
     customer_name: Optional[str] = None
+    business_type: Optional[str] = None
+    branch: Optional[str] = None
+    contract_amount: Optional[float] = None
+    target_margin_rate: Optional[float] = None
+    project_manager: Optional[str] = None
     sales_owner: Optional[str] = None
     tech_owner: Optional[str] = None
     is_confidential: Optional[bool] = None
@@ -151,6 +158,17 @@ class TimesheetReviewRequest(BaseModel):
     review_status: str = "已审核"
     reviewer: str = "项目经理"
     reason: str = ""
+
+
+class TimesheetUpdateRequest(BaseModel):
+    employee_name: Optional[str] = None
+    staff_type: Optional[str] = None
+    work_date: Optional[str] = None
+    hours: Optional[float] = None
+    daily_rate: Optional[float] = None
+    work_content: Optional[str] = None
+    operator: str = "一线人员"
+    reason: str = "修改工时草稿"
 
 
 class ChangeRiskCreateRequest(BaseModel):

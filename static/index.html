@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>销售项目管理 MVP — 1:1 对齐《销售项目管理办法》</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d4ed8'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='sans-serif' font-size='13' font-weight='700' fill='%23fff'%3EPM%3C/text%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/styles.css?v=2.3.0" />
 </head>
 <body>
@@ -33,7 +34,7 @@
           <label for="global-operator">当前操作人</label>
           <input id="global-operator" type="text" value="钱总 / 项目管理部" />
         </div>
-        <div class="rule-badge">规则引擎 v2.2</div>
+        <div class="rule-badge" id="sidebar-rule-badge">规则引擎 v2.3.0</div>
       </div>
     </aside>
 
@@ -44,6 +45,10 @@
           <p id="page-subtitle" class="muted">快速掌握项目经营状况、定位重点风险并跟踪跨期变化</p>
         </div>
         <div class="topbar-actions">
+          <div class="mobile-operator-wrap">
+            <label for="mobile-operator" class="muted" style="margin:0;">操作人</label>
+            <input id="mobile-operator" type="text" value="钱总 / 项目管理部" />
+          </div>
           <button class="btn btn-primary" id="btn-goto-imports">上传 / 更新 Excel</button>
           <button class="btn btn-secondary" id="btn-open-ai-briefing">AI 经营简报</button>
           <button class="btn btn-ghost" id="btn-refresh">刷新</button>
@@ -99,6 +104,7 @@
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <button type="button" class="btn btn-secondary btn-sm" id="btn-ai-test">测试模型连接</button>
+          <button type="button" class="btn btn-danger btn-sm hidden" id="btn-ai-stop">停止生成</button>
           <button type="button" class="btn btn-secondary btn-sm" id="btn-ai-regen">重新生成</button>
           <button type="button" class="btn btn-primary btn-sm" id="btn-ai-copy">一键复制</button>
         </div>
@@ -143,9 +149,9 @@
           <div class="form-field"><label>合同编号</label><input name="contract_no" placeholder="例如：HT-2026-088" /></div>
           <div class="form-field"><label>合同金额/概算（含税，元）*</label><input name="contract_amount" type="number" step="1000" required value="3000000" /></div>
           <div class="form-field"><label>行业毛利控制线（%）</label><input name="target_margin_rate" type="number" step="0.5" value="20" /></div>
-          <div class="form-field"><label>项目经理 *</label><input name="project_manager" required value="陈志远" /></div>
-          <div class="form-field"><label>销售负责人</label><input name="sales_owner" value="刘建军" /></div>
-          <div class="form-field"><label>技术负责人</label><input name="tech_owner" value="陈志远" /></div>
+          <div class="form-field"><label>项目经理 *</label><input name="project_manager" required placeholder="例如：项目经理姓名" /></div>
+          <div class="form-field"><label>销售负责人</label><input name="sales_owner" placeholder="例如：销售负责人姓名" /></div>
+          <div class="form-field"><label>技术负责人</label><input name="tech_owner" placeholder="例如：技术负责人姓名" /></div>
           <div class="form-field"><label>计划工期（天）</label><input name="planned_duration_days" type="number" value="120" /></div>
         </div>
 

@@ -20,14 +20,28 @@ export async function renderGovernanceView() {
           <table>
             <thead><tr><th>管控维度</th><th>制度条款</th><th>确定性规则阈值</th></tr></thead>
             <tbody>
-              <tr><td><strong>规模自动划档</strong></td><td>第3条(三)</td><td>重大 ≥1000万 · 中型 300~1000万 · 小型 30~300万 · 零星 &lt;30万（战略性项目不受金额限制）</td></tr>
-              <tr><td><strong>立项与涉密卡点</strong></td><td>第7/8/9/61条</td><td>未立项/无项目编号拦截执行与成本；涉密项目须保密办定密审核通过方可进入执行</td></tr>
-              <tr><td><strong>变更自动分级</strong></td><td>第12/44条</td><td>预算或工期调整 &gt;10% 自动升为「重要变更」，&gt;20% 自动升为「重大变更」</td></tr>
-              <tr><td><strong>进度四色预警</strong></td><td>第17/44条</td><td>滞后比例 &lt;25%蓝 / 25~50%黄 / 50~75%橙 / ≥75%红（或超终验 1/2/3/6个月）</td></tr>
-              <tr><td><strong>成本与毛利预警</strong></td><td>第37/44条</td><td>超目标/EAC 5%橙、10%红；单项超单项预算黄；毛利率 &lt;3%红、&lt;0%四级亏损</td></tr>
-              <tr><td><strong>回款逾期与分包借款</strong></td><td>第27/49条</td><td>回款逾期 1/3/6/9个月四档督办；分包加急借款超 90 天未冲抵触发红灯</td></tr>
-              <tr><td><strong>质量与满意度</strong></td><td>第44条/附件19</td><td>客户满意度 &lt;80分三级橙灯、80~85分二级黄灯、85~90分一级蓝灯</td></tr>
-              <tr><td><strong>决算封口与关闭</strong></td><td>第10/50/51条</td><td>决算中/已关闭拦截变更与采购成本；关闭须验收+决算+回款+归档全齐（异常关闭须专项审批）</td></tr>
+              ${(() => {
+                const rows = [];
+                if (gov.scale_thresholds_yuan) {
+                  rows.push(["规模自动划档", "第3条(三)", `重大 ≥${(gov.scale_thresholds_yuan["重大"] || 10000000) / 10000}万 · 中型 ${(gov.scale_thresholds_yuan["中型"] || 3000000) / 10000}~${(gov.scale_thresholds_yuan["重大"] || 10000000) / 10000}万 · 小型 ${(gov.scale_thresholds_yuan["小型"] || 300000) / 10000}~${(gov.scale_thresholds_yuan["中型"] || 3000000) / 10000}万 · 零星 <${(gov.scale_thresholds_yuan["小型"] || 300000) / 10000}万`]);
+                }
+                rows.push(["立项与涉密卡点", "第7/8/9/61条", "未立项/无项目编号拦截执行与成本；涉密项目须保密办定密审核通过方可进入执行"]);
+                if (gov.change_major_thresholds_pct) {
+                  rows.push(["变更自动分级", "第12/44条", `预算或工期调整 >${gov.change_major_thresholds_pct.important_pct}% 自动升为「重要变更」，>${gov.change_major_thresholds_pct.major_pct}% 自动升为「重大变更」`]);
+                }
+                if (gov.schedule_delay_pct_thresholds) {
+                  rows.push(["进度四色预警", "第17/44条", `滞后比例 <${gov.schedule_delay_pct_thresholds["黄"]}%蓝 / ${gov.schedule_delay_pct_thresholds["黄"]}~${gov.schedule_delay_pct_thresholds["橙"]}%黄 / ${gov.schedule_delay_pct_thresholds["橙"]}~${gov.schedule_delay_pct_thresholds["红"]}%橙 / ≥${gov.schedule_delay_pct_thresholds["红"]}%红（或超终验 1/2/3/6个月）`]);
+                }
+                if (gov.cost_overrun_pct_thresholds) {
+                  rows.push(["成本与毛利预警", "第37/44条", `超目标/EAC ${gov.cost_overrun_pct_thresholds["橙"]}%橙、${gov.cost_overrun_pct_thresholds["红"]}%红；单项超单项预算黄；毛利率 <${gov.margin_red_pct ?? 3}%红、<0%四级亏损`]);
+                }
+                if (gov.receivable_overdue_months) {
+                  rows.push(["回款逾期与分包借款", "第27/49条", `回款逾期 ${gov.receivable_overdue_months.join("/")}个月四档督办；分包加急借款超 ${gov.subcontract_loan_overdue_days ?? 90} 天未冲抵触发红灯`]);
+                }
+                rows.push(["质量与满意度", "第44条/附件19", "客户满意度 <80分三级橙灯、80~85分二级黄灯、85~90分一级蓝灯"]);
+                rows.push(["决算封口与关闭", "第10/50/51条", "决算中/已关闭拦截变更与采购成本；关闭须验收+决算+回款+归档全齐（异常关闭须专项审批）"]);
+                return rows.map(([dim, clause, desc]) => `<tr><td><strong>${esc(dim)}</strong></td><td>${esc(clause)}</td><td>${esc(desc)}</td></tr>`).join("");
+              })()}
             </tbody>
           </table>
         </div>

@@ -31,8 +31,15 @@ class ExcelConfirmRequest(BaseModel):
     amount_unit: str = "元"
     amount_scope: str = "cumulative"
     sheet_configs: Optional[List[SheetConfigInput]] = None
+    edited_sheets: Optional[Dict[str, List[List[Any]]]] = None
     operator: str = "项目经理"
     note: str = ""
+
+
+class GridParseRequest(BaseModel):
+    sheets: Dict[str, List[List[Any]]]
+    filename: str = ""
+    operator: str = "项目经理"
 
 
 @router.get("/batches")
@@ -48,6 +55,38 @@ def download_sample_template(request: Request):
         content=data,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": 'attachment; filename="pmp_operating_ledger_template.xlsx"'},
+    )
+
+
+@router.get("/grid/template")
+def get_grid_template(request: Request, include_sample: bool = False):
+    sheets = request.app.state.container.imports.get_template_grid(include_sample=include_sample)
+    return {"sheets": sheets}
+
+
+@router.get("/projects/{project_id}/grid")
+def get_project_grid(request: Request, project_id: int):
+    return request.app.state.container.imports.get_project_grid(project_id)
+
+
+@router.post("/parse-grid")
+def parse_grid_data(request: Request, body: GridParseRequest):
+    return request.app.state.container.imports.parse_grid(
+        sheets=body.sheets,
+        filename=body.filename,
+        operator=body.operator,
+    )
+
+
+@router.get("/batches/{batch_id}/download")
+def download_import_batch_file(request: Request, batch_id: int):
+    filename, content_bytes = request.app.state.container.imports.get_batch_file(batch_id)
+    from urllib.parse import quote
+    encoded = quote(filename)
+    return Response(
+        content=content_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{encoded}"},
     )
 
 
@@ -80,6 +119,7 @@ def confirm_excel_import(request: Request, body: ExcelConfirmRequest):
         amount_unit=body.amount_unit,
         amount_scope=body.amount_scope,
         sheet_configs=cfgs,
+        edited_sheets=body.edited_sheets,
         operator=body.operator,
         note=body.note,
     )

@@ -113,6 +113,53 @@ class TimesheetRepo:
         )
         return updated
 
+    @classmethod
+    def get(cls, conn: sqlite3.Connection, entry_id: int) -> Optional[TimesheetEntry]:
+        row = conn.execute("SELECT * FROM timesheet_entries WHERE id = ?", (entry_id,)).fetchone()
+        return cls._from_row(row) if row else None
+
+    @classmethod
+    def update(
+        cls,
+        conn: sqlite3.Connection,
+        entry_id: int,
+        updates: dict,
+        operator: str,
+        reason: str = "修改工时记录",
+    ) -> TimesheetEntry:
+        existing = cls.get(conn, entry_id)
+        if not existing:
+            raise KeyError(f"工时记录 ID {entry_id} 不存在")
+        before = existing.to_dict()
+        allowed = {"employee_name", "staff_type", "work_date", "hours", "daily_rate", "allocated_cost", "work_content"}
+        clauses, params = [], []
+        for k, v in updates.items():
+            if k in allowed:
+                clauses.append(f"{k} = ?")
+                params.append(v)
+        if clauses:
+            params.append(entry_id)
+            conn.execute(f"UPDATE timesheet_entries SET {', '.join(clauses)} WHERE id = ?", params)
+        updated = cls.get(conn, entry_id)
+        assert updated is not None
+        AuditRepo.write(
+            conn, updated.project_id, "TimesheetEntry", entry_id, "UPDATE_TIMESHEET", operator,
+            reason, before, updated.to_dict(),
+        )
+        return updated
+
+    @classmethod
+    def delete(cls, conn: sqlite3.Connection, entry_id: int, operator: str, reason: str = "删除工时草稿") -> None:
+        existing = cls.get(conn, entry_id)
+        if not existing:
+            raise KeyError(f"工时记录 ID {entry_id} 不存在")
+        before = existing.to_dict()
+        conn.execute("DELETE FROM timesheet_entries WHERE id = ?", (entry_id,))
+        AuditRepo.write(
+            conn, existing.project_id, "TimesheetEntry", entry_id, "DELETE_TIMESHEET", operator,
+            reason, before, {},
+        )
+
     @staticmethod
     def mark_settled(conn: sqlite3.Connection, entry_ids: List[int]) -> None:
         if not entry_ids:

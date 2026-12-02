@@ -1,6 +1,6 @@
 /** 两阶段建档弹窗（商机立项 / 正式立项 + 自动规模划档 + 动态管理字段 + 里程碑与回款计划） & AI 经营简报弹窗 */
 
-import { addDaysStr, state, todayStr } from "./state.js?v=2.3.0";
+import { addDaysStr, state } from "./state.js?v=2.3.0";
 import { api, esc, getOperator, refreshProjectsCache, toast } from "./api.js?v=2.3.0";
 import { renderMarkdown } from "./markdown.js?v=2.3.0";
 
@@ -32,8 +32,34 @@ export function setupNewProjectModal(onProjectCreated) {
     { name: "里程碑款(40%)", planned_date: addDaysStr(75), amount: 1200000 },
     { name: "终验款(30%)", planned_date: addDaysStr(120), amount: 900000 },
   ];
+  let paymentsEdited = false;
+  let formDirty = false;
 
-  const close = () => modal.classList.add("hidden");
+  const close = () => {
+    formDirty = false;
+    modal.classList.add("hidden");
+  };
+
+  const requestClose = () => {
+    if (formDirty && !window.confirm("表单已有未保存的填写内容，确定放弃并关闭建档弹窗吗？")) {
+      return;
+    }
+    close();
+  };
+
+  const syncDefaultPayments = () => {
+    if (paymentsEdited) return;
+    const amt = Number(form.querySelector("[name='contract_amount']").value || 0);
+    if (amt <= 0) return;
+    const p1 = Math.round(amt * 0.3);
+    const p2 = Math.round(amt * 0.4);
+    const p3 = Math.max(0, Math.round(amt - p1 - p2));
+    payments = [
+      { name: "首付款(30%)", planned_date: addDaysStr(15), amount: p1 },
+      { name: "里程碑款(40%)", planned_date: addDaysStr(75), amount: p2 },
+      { name: "终验款(30%)", planned_date: addDaysStr(120), amount: p3 },
+    ];
+  };
 
   const renderDynamicFields = () => {
     const bt = document.getElementById("new-proj-business-type").value;
@@ -82,10 +108,11 @@ export function setupNewProjectModal(onProjectCreated) {
       inp.addEventListener("change", () => {
         const i = Number(inp.dataset.msIdx);
         milestones[i][inp.dataset.msF] = inp.dataset.msF === "planned_days" ? Number(inp.value) : inp.value;
+        formDirty = true;
       });
     });
     msBox.querySelectorAll("[data-ms-del]").forEach((b) => {
-      b.addEventListener("click", () => { milestones.splice(Number(b.dataset.msDel), 1); renderPlanTables(); });
+      b.addEventListener("click", () => { milestones.splice(Number(b.dataset.msDel), 1); formDirty = true; renderPlanTables(); });
     });
 
     const pyBox = document.getElementById("new-proj-payments");
@@ -100,10 +127,12 @@ export function setupNewProjectModal(onProjectCreated) {
       inp.addEventListener("change", () => {
         const i = Number(inp.dataset.pyIdx);
         payments[i][inp.dataset.pyF] = inp.dataset.pyF === "amount" ? Number(inp.value) : inp.value;
+        if (inp.dataset.pyF === "amount") paymentsEdited = true;
+        formDirty = true;
       });
     });
     pyBox.querySelectorAll("[data-py-del]").forEach((b) => {
-      b.addEventListener("click", () => { payments.splice(Number(b.dataset.pyDel), 1); renderPlanTables(); });
+      b.addEventListener("click", () => { payments.splice(Number(b.dataset.pyDel), 1); paymentsEdited = true; formDirty = true; renderPlanTables(); });
     });
   };
 
@@ -118,6 +147,9 @@ export function setupNewProjectModal(onProjectCreated) {
     fill("new-proj-decision", state.meta.decision_types);
     fill("new-proj-branch", state.meta.branches);
     fill("new-proj-basis", state.meta.initiation_basis_types);
+    paymentsEdited = false;
+    formDirty = false;
+    syncDefaultPayments();
     blBox.style.display = statusSel.value === "已立项执行" ? "block" : "none";
     renderDynamicFields();
     renderPlanTables();
@@ -125,17 +157,26 @@ export function setupNewProjectModal(onProjectCreated) {
   };
 
   document.getElementById("btn-open-new-project").addEventListener("click", open);
-  document.getElementById("btn-close-new-project").addEventListener("click", close);
-  document.getElementById("btn-cancel-new-project").addEventListener("click", close);
+  document.getElementById("btn-close-new-project").addEventListener("click", requestClose);
+  document.getElementById("btn-cancel-new-project").addEventListener("click", requestClose);
   const newProjBackdrop = modal.querySelector(".modal-backdrop");
-  if (newProjBackdrop) newProjBackdrop.addEventListener("click", close);
+  if (newProjBackdrop) newProjBackdrop.addEventListener("click", requestClose);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !modal.classList.contains("hidden")) {
+      requestClose();
+    }
+  });
+  form.addEventListener("input", () => { formDirty = true; });
 
   document.getElementById("btn-add-ms-row").addEventListener("click", () => {
     milestones.push({ name: "新里程碑节点", planned_days: 30, status: "未开始" });
+    formDirty = true;
     renderPlanTables();
   });
   document.getElementById("btn-add-py-row").addEventListener("click", () => {
     payments.push({ name: "新回款节点", planned_date: addDaysStr(60), amount: 500000 });
+    paymentsEdited = true;
+    formDirty = true;
     renderPlanTables();
   });
 
@@ -151,7 +192,11 @@ export function setupNewProjectModal(onProjectCreated) {
     if (defMargin != null) form.querySelector("[name='target_margin_rate']").value = defMargin;
     renderDynamicFields();
   });
-  form.querySelector("[name='contract_amount']").addEventListener("input", renderDynamicFields);
+  form.querySelector("[name='contract_amount']").addEventListener("input", () => {
+    syncDefaultPayments();
+    renderPlanTables();
+    renderDynamicFields();
+  });
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -222,13 +267,34 @@ export function setupAIBriefingModal() {
   const reasoningBox = document.getElementById("ai-briefing-reasoning");
   const reasoningText = document.getElementById("ai-briefing-reasoning-text");
   const btnRegen = document.getElementById("btn-ai-regen");
+  const btnStop = document.getElementById("btn-ai-stop");
   const btnCopy = document.getElementById("btn-ai-copy");
   const btnTest = document.getElementById("btn-ai-test");
 
   let lastMarkdown = "";
   let activeController = null;
+  let timerId = null;
+
+  const stopTimer = () => {
+    if (timerId) {
+      clearInterval(timerId);
+      timerId = null;
+    }
+    if (btnStop) btnStop.classList.add("hidden");
+  };
+
+  const renderBriefingError = (rawMessage) => {
+    return `<div class="banner banner-red" style="flex-direction:column; gap:6px;">
+      <div><strong>AI 经营简报服务暂时不可用</strong>，请检查网络连接或点击“测试模型连接”后重试。</div>
+      <details style="font-size:12px;">
+        <summary style="cursor:pointer;">查看技术诊断信息</summary>
+        <div style="margin-top:4px; word-break:break-all;">${esc(rawMessage)}</div>
+      </details>
+    </div>`;
+  };
 
   const close = () => {
+    stopTimer();
     if (activeController) {
       activeController.abort();
       activeController = null;
@@ -237,18 +303,26 @@ export function setupAIBriefingModal() {
   };
 
   const runStreamBriefing = async () => {
+    stopTimer();
     if (activeController) activeController.abort();
     activeController = new AbortController();
 
     lastMarkdown = "";
     let reasoningAcc = "";
+    const startedAt = Date.now();
     reasoningBox.classList.add("hidden");
     reasoningText.textContent = "";
-    latencyEl.textContent = "";
+    latencyEl.textContent = "已耗时 0.0s";
     modeTag.className = "badge badge-蓝";
     modeTag.textContent = "正在生成经营简报...";
-    body.innerHTML = `<p class="muted">正在实时汇总确定性经营指标并生成简报...</p>`;
+    body.innerHTML = `<p class="muted">正在实时汇总确定性经营指标并连接 DeepSeek 生成简报...</p>`;
     btnRegen.disabled = true;
+    if (btnStop) btnStop.classList.remove("hidden");
+
+    timerId = setInterval(() => {
+      const sec = ((Date.now() - startedAt) / 1000).toFixed(1);
+      latencyEl.textContent = `已耗时 ${sec}s · 已输出 ${lastMarkdown.length} 字`;
+    }, 300);
 
     try {
       const resp = await fetch("/api/ai/briefing/stream", {
@@ -295,29 +369,44 @@ export function setupAIBriefingModal() {
             streamError = ev.message || "DeepSeek 调用失败";
             modeTag.className = "badge badge-红";
             modeTag.textContent = "DeepSeek 调用失败";
-            body.innerHTML = `<div class="banner banner-red">${esc(streamError)}</div>`;
+            body.innerHTML = renderBriefingError(streamError);
           } else if (ev.type === "done" && typeof ev.latency_ms === "number") {
-            latencyEl.textContent = ev.latency_ms > 0 ? `耗时 ${(ev.latency_ms / 1000).toFixed(1)}s` : "";
+            stopTimer();
+            latencyEl.textContent = ev.latency_ms > 0 ? `耗时 ${(ev.latency_ms / 1000).toFixed(1)}s · ${lastMarkdown.length} 字` : "";
           }
         }
       }
       if (!lastMarkdown && !streamError) {
         modeTag.className = "badge badge-红";
         modeTag.textContent = "生成失败";
-        body.innerHTML = `<div class="banner banner-red">未收到 DeepSeek 简报内容，请点击“重新生成”重试。</div>`;
+        body.innerHTML = renderBriefingError("未收到 DeepSeek 简报内容，请点击“重新生成”重试。");
       }
     } catch (err) {
-      if (err.name === "AbortError") return;
+      if (err.name === "AbortError") {
+        modeTag.className = "badge badge-status";
+        modeTag.textContent = "已停止生成";
+        if (!lastMarkdown) body.innerHTML = `<p class="muted">已手动停止生成。</p>`;
+        return;
+      }
       modeTag.className = "badge badge-红";
       modeTag.textContent = "生成失败";
-      body.innerHTML = `<div class="banner banner-red">${esc(err.message)}</div>`;
+      body.innerHTML = renderBriefingError(err.message);
     } finally {
+      stopTimer();
       btnRegen.disabled = false;
     }
   };
 
+  if (btnStop) {
+    btnStop.addEventListener("click", () => {
+      if (activeController) activeController.abort();
+    });
+  }
   document.getElementById("btn-close-ai-briefing").addEventListener("click", close);
   document.getElementById("modal-ai-briefing-backdrop").addEventListener("click", close);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !modal.classList.contains("hidden")) close();
+  });
   document.getElementById("btn-open-ai-briefing").addEventListener("click", () => {
     modal.classList.remove("hidden");
     runStreamBriefing();

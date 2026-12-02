@@ -1,6 +1,8 @@
-/** 视图：Excel 经营数据接入与重复更新（上传 -> 识别与列级映射确认 -> 体检与变化复核） */
+/** 视图：Excel 经营数据接入与在线表格编辑（支持 Ctrl+V 粘贴 / 上传 .xlsx / 载入已有项目微调 -> 核对与原地纠错 -> 生成体检快照） */
 
 import { alertBadge, api, esc, getOperator, refreshProjectsCache, toast } from "../api.js?v=2.3.0";
+import { state } from "../state.js?v=2.3.0";
+import { mountSheetEditor } from "../sheet_editor.js?v=2.3.0";
 
 const ROLE_LABELS = {
   project_summary: "项目经营总表",
@@ -13,11 +15,13 @@ const ROLE_LABELS = {
 
 const ROLE_FIELDS = {
   project_summary: [
-    ["project_code", "项目编号"], ["name", "项目名称"], ["contract_amount", "合同金额"],
-    ["target_cost", "目标成本"], ["actual_cost", "累计实际成本"], ["etc_cost", "剩余完工成本(ETC)"],
+    ["project_code", "项目编号"], ["name", "项目名称"], ["customer_name", "甲方单位"],
+    ["business_type", "业务类型"], ["branch", "分支机构"], ["project_manager", "项目经理"],
+    ["contract_amount", "合同金额"], ["target_margin_rate", "目标毛利率(%)"], ["target_cost", "目标成本"],
+    ["actual_cost", "累计实际成本"], ["etc_cost", "剩余完工成本(ETC)"],
     ["recognized_revenue", "累计确认收入"], ["received_amount", "累计回款"], ["cash_outflow", "累计现金支出"],
     ["planned_duration_days", "计划工期(天)"], ["actual_elapsed_days", "实际已耗工期(天)"],
-    ["project_manager", "项目经理"], ["branch", "分支机构"], ["data_as_of", "统计日期"],
+    ["status", "项目状态"], ["data_as_of", "统计日期"], ["satisfaction_score", "客户满意度"],
   ],
   budget_cost: [
     ["project_code", "项目编号"], ["project_name", "项目名称"],
@@ -39,7 +43,14 @@ const ROLE_FIELDS = {
   ],
 };
 
+let inputMode = "grid"; // grid(在线粘贴/编辑) | upload(上传.xlsx)
+let onlineGridSheets = null;
+let onlineGridFilename = "";
+let onlineEditorHandle = null;
+let loadedTargetProjectId = null;
+
 let currentDraft = null;
+let draftEditedSheets = {}; // { [sheetName]: any[][] } 仅记录用户在确认页原地修改过的 Sheet
 let lastImportResult = null;
 
 function fileToBase64(file) {
@@ -55,29 +66,92 @@ function fileToBase64(file) {
   });
 }
 
+async function ensureOnlineGridInitialized() {
+  // 若从单项目体检页定向跳转而来，自动加载该项目的最新 4 Sheet 数据
+  if (state.importTargetProject && loadedTargetProjectId !== state.importTargetProject.id) {
+    try {
+      const res = await api(`/api/imports/projects/${state.importTargetProject.id}/grid`);
+      onlineGridSheets = res.sheets;
+      onlineGridFilename = res.filename || "";
+      loadedTargetProjectId = state.importTargetProject.id;
+      inputMode = "grid";
+      return;
+    } catch (err) {
+      toast("加载项目表格失败：" + err.message, "err");
+    }
+  }
+  if (!onlineGridSheets) {
+    try {
+      const tpl = await api("/api/imports/grid/template?include_sample=false");
+      onlineGridSheets = tpl.sheets;
+      onlineGridFilename = "";
+    } catch {
+      onlineGridSheets = {
+        "项目经营总表": [["项目编号", "项目名称", "甲方单位", "合同金额(元)", "目标成本(元)", "累计实际成本", "剩余完工成本(ETC)", "统计日期"], ["", "", "", "", "", "", "", ""]],
+      };
+    }
+  }
+}
+
 export async function renderImportsView(switchView) {
-  const batchesRes = await api("/api/imports/batches");
+  if (!state.projectsCache.length) {
+    await refreshProjectsCache().catch(() => {});
+  }
+  const [batchesRes] = await Promise.all([
+    api("/api/imports/batches"),
+    ensureOnlineGridInitialized(),
+  ]);
   const batches = batchesRes.items || [];
   const el = document.getElementById("view-imports");
 
   el.innerHTML = `
     <div class="meta-strip">
-      <span>操作路径：<strong>1. 上传 .xlsx 台账</strong> → <strong>2. 核对截止日、口径与字段映射</strong> → <strong>3. 生成体检并留存快照</strong></span>
-      <span>安全提示：请仅上传脱敏或经营统计 Excel，严禁上传盖章扫描件。</span>
+      <span>操作路径：<strong>1. 直接粘贴 / 在线改表或上传 .xlsx</strong> → <strong>2. 核对口径与原地纠错</strong> → <strong>3. 生成体检并留存快照</strong></span>
+      <span>安全提示：请仅录入脱敏经营数据，严禁上传盖章扫描件。</span>
     </div>
+
+    ${state.importTargetProject ? `
+      <div class="banner banner-blue" style="align-items:center;">
+        <span>定向更新上下文：已为项目 <strong>[${esc(state.importTargetProject.project_code || "未编号")}] ${esc(state.importTargetProject.name)}</strong> 自动载入当前经营数据，可直接在下方在线表格中修改后提交。</span>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-clear-import-target">清除定向</button>
+      </div>
+    ` : ""}
 
     <div class="card">
       <div class="card-header">
         <div>
-          <h3>上传或更新项目经营 Excel</h3>
-          <div class="muted">支持多 Sheet 自动识别；同一项目再次上传自动复用上次映射配置并防重复累加</div>
+          <h3>数据接入工作台（在线粘贴编辑 / 上传 Excel）</h3>
+          <div class="muted">支持从 Excel / WPS / 飞书直接 Ctrl+C → Ctrl+V 粘贴一整块数据，也支持上传 .xlsx 文件并原地修改</div>
         </div>
-        <a class="btn btn-secondary btn-sm" href="/api/imports/template" download>下载标准样例 Excel</a>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <div class="seg-tabs">
+            <button type="button" class="seg-tab ${inputMode === "grid" ? "active" : ""}" data-import-mode="grid">在线粘贴 / 表格编辑</button>
+            <button type="button" class="seg-tab ${inputMode === "upload" ? "active" : ""}" data-import-mode="upload">上传 .xlsx 文件</button>
+          </div>
+          <a class="btn btn-secondary btn-sm" href="/api/imports/template" download>下载标准样例 .xlsx</a>
+        </div>
       </div>
-      <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-        <input type="file" id="inp-excel-file" accept=".xlsx" />
-        <button class="btn btn-primary" id="btn-parse-excel">解析并识别字段</button>
-      </div>
+
+      ${inputMode === "grid" ? `
+        <div class="filter-bar" style="margin-bottom:10px; justify-content:space-between;">
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <select id="sel-load-proj-grid" style="min-width:230px;">
+              <option value="">— 选择已有项目载入当前数据 —</option>
+              ${state.projectsCache.map((x) => `<option value="${x.project.id}" ${loadedTargetProjectId === x.project.id ? "selected" : ""}>[${esc(x.project.project_code || "未编号")}] ${esc(x.project.name)}</option>`).join("")}
+            </select>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-load-proj-grid">载入该项目数据</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-load-blank-grid">载入空白标准表</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-load-sample-grid">载入演示样例</button>
+          </div>
+          <button type="button" class="btn btn-primary" id="btn-parse-online-grid">解析在线表格并核对映射</button>
+        </div>
+        <div id="online-sheet-editor-host"></div>
+      ` : `
+        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+          <input type="file" id="inp-excel-file" accept=".xlsx" />
+          <button class="btn btn-primary" id="btn-parse-excel">解析并识别字段</button>
+        </div>
+      `}
     </div>
 
     ${currentDraft ? renderDraftConfirmCard(currentDraft) : ""}
@@ -86,13 +160,13 @@ export async function renderImportsView(switchView) {
     <div class="card">
       <div class="card-header">
         <h3>历史导入批次留痕</h3>
-        <span class="muted">共 ${batches.length} 条记录 · 保留原始文件与数据截止日</span>
+        <span class="muted">共 ${batches.length} 条记录 · 在线编辑与文件上传均自动归档标准 .xlsx 原件</span>
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>批次</th><th>原始文件名</th><th>数据截止日</th><th>单位 / 口径</th><th>工作表</th><th>操作人 / 时间</th></tr></thead>
+          <thead><tr><th>批次</th><th>原始文件名</th><th>数据截止日</th><th>单位 / 口径</th><th>工作表</th><th>操作人 / 时间</th><th style="width:96px;">操作</th></tr></thead>
           <tbody>
-            ${batches.length === 0 ? `<tr><td colspan="6" class="muted">尚无导入记录，可下载上方样例模板体验完整闭环。</td></tr>` :
+            ${batches.length === 0 ? `<tr><td colspan="7" class="muted">尚无导入记录，可直接在上方粘贴数据或载入样例体验完整闭环。</td></tr>` :
               batches.map((b) => `<tr>
                 <td>#${b.id}</td>
                 <td><strong>${esc(b.filename)}</strong></td>
@@ -100,6 +174,7 @@ export async function renderImportsView(switchView) {
                 <td>${esc(b.amount_unit)} · ${esc(b.amount_scope)}</td>
                 <td class="muted">${esc((b.sheet_names || []).join("、"))}</td>
                 <td class="muted">${esc(b.operator)} · ${esc(b.created_at)}</td>
+                <td><a class="btn btn-secondary btn-sm" href="/api/imports/batches/${b.id}/download" download>下载原件</a></td>
               </tr>`).join("")}
           </tbody>
         </table>
@@ -107,26 +182,169 @@ export async function renderImportsView(switchView) {
     </div>
   `;
 
-  document.getElementById("btn-parse-excel").addEventListener("click", async () => {
-    const fileInp = document.getElementById("inp-excel-file");
-    const file = fileInp && fileInp.files && fileInp.files[0];
-    if (!file) {
-      toast("请先选择一个 .xlsx 文件", "info");
-      return;
-    }
-    try {
-      const b64 = await fileToBase64(file);
-      currentDraft = await api("/api/imports/parse", {
-        method: "POST",
-        body: JSON.stringify({ filename: file.name, content_base64: b64, operator: getOperator() }),
+  // 挂载在线表格编辑器
+  if (inputMode === "grid") {
+    const host = document.getElementById("online-sheet-editor-host");
+    if (host) {
+      onlineEditorHandle = mountSheetEditor(host, {
+        sheets: onlineGridSheets,
+        maxHeight: 340,
+        onChange: (updatedSheets) => {
+          onlineGridSheets = updatedSheets;
+        },
       });
-      lastImportResult = null;
-      toast(`已解析「${file.name}」，请核对下方字段后确认导入`);
-      renderImportsView(switchView);
-    } catch (err) {
-      toast(err.message, "err");
     }
+  } else {
+    onlineEditorHandle = null;
+  }
+
+  // 挂载确认页内各工作表的原地纠错编辑器
+  if (currentDraft) {
+    (currentDraft.sheets || []).forEach((s, idx) => {
+      const host = document.getElementById(`draft-sheet-editor-${idx}`);
+      if (!host || !s.grid_rows || !s.grid_rows.length) return;
+      const initialData = draftEditedSheets[s.sheet_name] || s.grid_rows;
+      mountSheetEditor(host, {
+        sheets: { [s.sheet_name]: initialData },
+        singleSheet: true,
+        readOnly: Boolean(s.grid_truncated),
+        maxHeight: 240,
+        onChange: (updated) => {
+          if (updated && updated[s.sheet_name]) {
+            draftEditedSheets[s.sheet_name] = updated[s.sheet_name];
+            const badge = document.getElementById(`draft-sheet-edited-badge-${idx}`);
+            if (badge) badge.classList.remove("hidden");
+          }
+        },
+      });
+    });
+  }
+
+  // 模式切换
+  el.querySelectorAll("[data-import-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (onlineEditorHandle) onlineGridSheets = onlineEditorHandle.getSheets();
+      inputMode = btn.dataset.importMode;
+      renderImportsView(switchView);
+    });
   });
+
+  const clearTargetBtn = document.getElementById("btn-clear-import-target");
+  if (clearTargetBtn) {
+    clearTargetBtn.addEventListener("click", () => {
+      state.importTargetProject = null;
+      loadedTargetProjectId = null;
+      renderImportsView(switchView);
+    });
+  }
+
+  // 载入已有项目数据到在线表格
+  const btnLoadProj = document.getElementById("btn-load-proj-grid");
+  if (btnLoadProj) {
+    btnLoadProj.addEventListener("click", async () => {
+      const sel = document.getElementById("sel-load-proj-grid");
+      const pid = Number(sel && sel.value);
+      if (!pid) {
+        toast("请先选择一个已有项目", "info");
+        return;
+      }
+      try {
+        const res = await api(`/api/imports/projects/${pid}/grid`);
+        onlineGridSheets = res.sheets;
+        onlineGridFilename = res.filename || "";
+        loadedTargetProjectId = pid;
+        toast(`已载入「${res.project_name}」的当前经营数据，修改后点击解析即可更新`);
+        renderImportsView(switchView);
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    });
+  }
+
+  const btnLoadBlank = document.getElementById("btn-load-blank-grid");
+  if (btnLoadBlank) {
+    btnLoadBlank.addEventListener("click", async () => {
+      try {
+        const res = await api("/api/imports/grid/template?include_sample=false");
+        onlineGridSheets = res.sheets;
+        onlineGridFilename = "";
+        loadedTargetProjectId = null;
+        toast("已重置为空白标准表，可直接 Ctrl+V 粘贴数据");
+        renderImportsView(switchView);
+      } catch (err) { toast(err.message, "err"); }
+    });
+  }
+
+  const btnLoadSample = document.getElementById("btn-load-sample-grid");
+  if (btnLoadSample) {
+    btnLoadSample.addEventListener("click", async () => {
+      try {
+        const res = await api("/api/imports/grid/template?include_sample=true");
+        onlineGridSheets = res.sheets;
+        onlineGridFilename = "演示样例_智慧能源管控平台.xlsx";
+        loadedTargetProjectId = null;
+        toast("已载入演示样例数据，可修改任意单元格体验导入");
+        renderImportsView(switchView);
+      } catch (err) { toast(err.message, "err"); }
+    });
+  }
+
+  // 解析在线表格
+  const btnParseGrid = document.getElementById("btn-parse-online-grid");
+  if (btnParseGrid) {
+    btnParseGrid.addEventListener("click", async () => {
+      const payloadSheets = onlineEditorHandle ? onlineEditorHandle.getSheets() : onlineGridSheets;
+      btnParseGrid.disabled = true;
+      btnParseGrid.textContent = "解析中...";
+      try {
+        currentDraft = await api("/api/imports/parse-grid", {
+          method: "POST",
+          body: JSON.stringify({
+            sheets: payloadSheets,
+            filename: onlineGridFilename,
+            operator: getOperator(),
+          }),
+        });
+        draftEditedSheets = {};
+        lastImportResult = null;
+        toast("在线表格已解析，请核对下方数据口径后确认入库");
+        await renderImportsView(switchView);
+        const card = document.getElementById("card-confirm-import");
+        if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
+      } catch (err) {
+        toast(err.message, "err");
+      } finally {
+        btnParseGrid.disabled = false;
+        btnParseGrid.textContent = "解析在线表格并核对映射";
+      }
+    });
+  }
+
+  // 上传并解析 .xlsx 文件
+  const btnParseFile = document.getElementById("btn-parse-excel");
+  if (btnParseFile) {
+    btnParseFile.addEventListener("click", async () => {
+      const fileInp = document.getElementById("inp-excel-file");
+      const file = fileInp && fileInp.files && fileInp.files[0];
+      if (!file) {
+        toast("请先选择一个 .xlsx 文件", "info");
+        return;
+      }
+      try {
+        const b64 = await fileToBase64(file);
+        currentDraft = await api("/api/imports/parse", {
+          method: "POST",
+          body: JSON.stringify({ filename: file.name, content_base64: b64, operator: getOperator() }),
+        });
+        draftEditedSheets = {};
+        lastImportResult = null;
+        toast(`已解析「${file.name}」，支持在下方预览表中直接双击改错后确认导入`);
+        renderImportsView(switchView);
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    });
+  }
 
   // 工作表角色变更时重绘列映射选项
   el.querySelectorAll("[data-sheet-role]").forEach((sel) => {
@@ -162,6 +380,7 @@ export async function renderImportsView(switchView) {
         role: s.role,
         mapping: s.mapping || {},
       }));
+      const hasInlineEdits = Object.keys(draftEditedSheets).length > 0;
       try {
         lastImportResult = await api("/api/imports/confirm", {
           method: "POST",
@@ -171,11 +390,13 @@ export async function renderImportsView(switchView) {
             amount_unit: fd.get("amount_unit"),
             amount_scope: fd.get("amount_scope"),
             sheet_configs: sheetConfigs,
+            edited_sheets: hasInlineEdits ? draftEditedSheets : null,
             operator: getOperator(),
             note: fd.get("note") || "",
           }),
         });
         currentDraft = null;
+        draftEditedSheets = {};
         await refreshProjectsCache();
         toast("经营数据已入库并生成新一期体检快照");
         renderImportsView(switchView);
@@ -192,7 +413,7 @@ export async function renderImportsView(switchView) {
 
 function renderDraftConfirmCard(draft) {
   return `
-    <div class="card" style="border-color:var(--primary);">
+    <div id="card-confirm-import" class="card" style="border-color:var(--primary);">
       <div class="card-header">
         <h3>确认数据口径与字段映射：${esc(draft.filename)}</h3>
         <span class="badge ${draft.reused_mapping_profile ? "badge-ok" : "badge-status"}">${draft.reused_mapping_profile ? "已自动复用上次映射" : "首次自动识别"}</span>
@@ -235,41 +456,56 @@ function renderDraftConfirmCard(draft) {
         ` : ""}
 
         <div class="finding-list" style="margin-bottom:14px;">
-          ${draft.sheets.map((s, idx) => {
-            const fields = ROLE_FIELDS[s.role] || [];
-            const mappedCount = Object.keys(s.mapping || {}).length;
-            return `
-              <details class="finding-item" ${s.unmapped_headers && s.unmapped_headers.length > 0 && s.role !== "ignore" ? "" : ""}>
-                <summary class="finding-summary">
-                  <div class="finding-summary-main">
-                    <strong>${esc(s.sheet_name)}</strong>
-                    <span class="muted">(${s.row_count} 行)</span>
-                    <select data-sheet-role="${idx}" onclick="event.stopPropagation()" style="padding:3px 7px; border:1px solid var(--border-strong); border-radius:5px; font-size:12px;">
-                      ${Object.entries(ROLE_LABELS).map(([k, v]) => `<option value="${k}" ${s.role === k ? "selected" : ""}>${esc(v)}</option>`).join("")}
-                    </select>
-                    <span class="muted">已映射 ${mappedCount} 列${s.unmapped_headers && s.unmapped_headers.length ? ` · 未映射 ${s.unmapped_headers.length} 列` : ""}</span>
-                  </div>
-                  <span class="finding-chevron">▶</span>
-                </summary>
-                <div class="finding-body">
-                  ${fields.length === 0 ? `<div class="muted">当前工作表已设为忽略。</div>` : `
-                    <div class="form-grid">
-                      ${fields.map(([fkey, flbl]) => {
-                        const curCol = (s.mapping || {})[fkey] || "";
-                        return `<div class="form-field">
-                          <label>${esc(flbl)}</label>
-                          <select data-col-map-sheet="${idx}" data-col-map-field="${esc(fkey)}">
-                            <option value="">— 未映射 —</option>
-                            ${(s.headers || []).map((h) => `<option value="${esc(h)}" ${curCol === h ? "selected" : ""}>${esc(h)}</option>`).join("")}
-                          </select>
-                        </div>`;
-                      }).join("")}
+          ${(() => {
+            const rolesSet = new Set(draft.sheets.map((x) => x.role));
+            const derivedHints = {
+              actual_cost: rolesSet.has("budget_cost") ? "可由「成本预算与实际」推导" : "",
+              received_amount: rolesSet.has("payment_plan") ? "可由「回款计划与实收」推导" : "",
+            };
+            return draft.sheets.map((s, idx) => {
+              const fields = ROLE_FIELDS[s.role] || [];
+              const visibleMatched = fields.filter(([fkey]) => Boolean((s.mapping || {})[fkey])).length;
+              const isEdited = Boolean(draftEditedSheets[s.sheet_name]);
+              return `
+                <details class="finding-item" ${idx === 0 ? "open" : ""}>
+                  <summary class="finding-summary">
+                    <div class="finding-summary-main">
+                      <strong>${esc(s.sheet_name)}</strong>
+                      <span class="muted">(${s.row_count} 行)</span>
+                      <select data-sheet-role="${idx}" onclick="event.stopPropagation()" style="padding:3px 7px; border:1px solid var(--border-strong); border-radius:5px; font-size:12px;">
+                        ${Object.entries(ROLE_LABELS).map(([k, v]) => `<option value="${k}" ${s.role === k ? "selected" : ""}>${esc(v)}</option>`).join("")}
+                      </select>
+                      <span class="muted">已映射 ${visibleMatched} / ${fields.length} 字段${s.unmapped_headers && s.unmapped_headers.length ? ` · 原表未映射 ${s.unmapped_headers.length} 列` : ""}</span>
+                      <span id="draft-sheet-edited-badge-${idx}" class="badge badge-黄 ${isEdited ? "" : "hidden"}">已原地修改</span>
                     </div>
-                  `}
-                </div>
-              </details>
-            `;
-          }).join("")}
+                    <span class="finding-chevron">▶</span>
+                  </summary>
+                  <div class="finding-body">
+                    ${s.grid_rows && s.grid_rows.length ? `
+                      <div style="margin-bottom:12px;">
+                        <div id="draft-sheet-editor-${idx}"></div>
+                      </div>
+                    ` : ""}
+                    ${fields.length === 0 ? `<div class="muted">当前工作表已设为忽略。</div>` : `
+                      <div class="form-grid">
+                        ${fields.map(([fkey, flbl]) => {
+                          const curCol = (s.mapping || {})[fkey] || "";
+                          const hint = !curCol && s.role === "project_summary" && derivedHints[fkey] ? ` <span class="muted" style="font-weight:400;">(${derivedHints[fkey]})</span>` : "";
+                          return `<div class="form-field">
+                            <label>${esc(flbl)}${hint}</label>
+                            <select data-col-map-sheet="${idx}" data-col-map-field="${esc(fkey)}">
+                              <option value="">— 未映射 —</option>
+                              ${(s.headers || []).map((h) => `<option value="${esc(h)}" ${curCol === h ? "selected" : ""}>${esc(h)}</option>`).join("")}
+                            </select>
+                          </div>`;
+                        }).join("")}
+                      </div>
+                    `}
+                  </div>
+                </details>
+              `;
+            }).join("");
+          })()}
         </div>
 
         <button class="btn btn-primary" type="submit">确认导入并生成项目经营体检</button>
@@ -287,10 +523,10 @@ function renderImportResultCard(res) {
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>项目 ID</th><th>最新风险等级</th><th>异常 / 缺失</th><th>较上期变化</th><th>操作</th></tr></thead>
+          <thead><tr><th>项目名称 / 编号</th><th>最新风险等级</th><th>异常 / 缺失</th><th>较上期变化</th><th>操作</th></tr></thead>
           <tbody>
             ${(res.projects || []).map((p) => `<tr>
-              <td>#${p.project_id}</td>
+              <td><strong>${esc(p.project_name || ("项目 #" + p.project_id))}</strong><div class="muted">${esc(p.project_code || ("#" + p.project_id))}</div></td>
               <td>${alertBadge(p.overall_alert_level)}</td>
               <td>${p.findings_count} 异常 / ${p.data_gaps_count} 缺失</td>
               <td><strong>${esc(p.comparison ? p.comparison.overall_trend : "首期快照已留存")}</strong></td>

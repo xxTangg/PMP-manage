@@ -250,32 +250,190 @@ class ExcelImportService:
         # 内存中保存解析草稿（key = draft_token）
         self._drafts: Dict[str, Dict[str, Any]] = {}
 
-    def build_sample_template_bytes(self) -> bytes:
-        """生成符合《销售项目管理办法》附件口径的标准经营台账样例 .xlsx。"""
-        return write_xlsx_bytes({
+    MAX_EDITABLE_GRID_ROWS = 300
+
+    @staticmethod
+    def _clean_cell_value(val: Any) -> Any:
+        if val is None:
+            return ""
+        if isinstance(val, (int, float, bool)):
+            return val
+        s = str(val)
+        # 剔除 XML 1.0 非法控制字符，防止序列化为 .xlsx 时报错
+        s = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", s)
+        return s.strip()
+
+    @classmethod
+    def _clean_grid_sheets(cls, sheets: Dict[str, List[List[Any]]]) -> Dict[str, List[List[Any]]]:
+        if not isinstance(sheets, dict) or not sheets:
+            raise ValueError("表格数据为空，请至少填写或粘贴一个工作表。")
+        cleaned: Dict[str, List[List[Any]]] = {}
+        for raw_name, raw_rows in sheets.items():
+            sname = re.sub(r"[:\\/?*\[\]\x00-\x1f]", "_", str(raw_name or "").strip())[:31] or "Sheet1"
+            if not isinstance(raw_rows, list):
+                continue
+            norm_rows: List[List[Any]] = []
+            for row in raw_rows:
+                if not isinstance(row, list):
+                    continue
+                vals = [cls._clean_cell_value(c) for c in row]
+                # 去掉行尾空单元格
+                while vals and vals[-1] == "":
+                    vals.pop()
+                norm_rows.append(vals)
+            # 去掉表尾全空行
+            while norm_rows and all(c == "" for c in norm_rows[-1]):
+                norm_rows.pop()
+            if norm_rows:
+                cleaned[sname] = norm_rows
+        if not cleaned:
+            raise ValueError("所有工作表均为空，请先填写或粘贴有效数据。")
+        return cleaned
+
+    def get_template_grid(self, include_sample: bool = False) -> Dict[str, List[List[Any]]]:
+        """返回内置在线表格编辑器使用的标准 4 Sheet 模板（支持空白表或样例数据）。"""
+        today_str = date.today().isoformat()
+        if include_sample:
+            return {
+                "项目经营总表": [
+                    ["项目编号", "项目名称", "甲方单位", "业务类型", "所属分支机构", "项目经理", "合同金额(元)", "目标毛利率(%)", "目标成本(元)", "计划工期(天)", "实际已耗工期(天)", "剩余完工成本(ETC)", "累计确认收入", "累计现金支出", "统计日期"],
+                    ["XM-2026-DEMO", "智慧能源管控平台建设项目", "某能源科技公司", "系统集成类项目", "华东分公司", "陈志远", 5000000, 20, 4000000, 180, 120, 1200000, 2500000, 2600000, today_str],
+                ],
+                "成本预算与实际": [
+                    ["项目编号", "成本科目", "目标预算", "实际成本"],
+                    ["XM-2026-DEMO", "自有员工成本", 1800000, 1650000],
+                    ["XM-2026-DEMO", "外协服务费", 1000000, 1150000],
+                    ["XM-2026-DEMO", "软硬件采购/租赁费", 1000000, 800000],
+                    ["XM-2026-DEMO", "其他直接费(差旅/招待/交通)", 200000, 120000],
+                ],
+                "关键里程碑计划": [
+                    ["项目编号", "里程碑名称", "计划完成日期", "实际完成日期", "完成状态", "是否关键里程碑"],
+                    ["XM-2026-DEMO", "需求冻结与方案评审", "2026-03-15", "2026-03-18", "已完成", "是"],
+                    ["XM-2026-DEMO", "核心模块联调交付", "2026-05-01", "", "进行中", "是"],
+                ],
+                "回款计划与实收": [
+                    ["项目编号", "回款节点", "计划回款日期", "计划回款金额", "实际回款金额", "实际回款日期"],
+                    ["XM-2026-DEMO", "首付款(30%)", "2026-02-01", 1500000, 1500000, "2026-02-10"],
+                    ["XM-2026-DEMO", "联调验收款(40%)", "2026-04-15", 2000000, 500000, "2026-05-20"],
+                    ["XM-2026-DEMO", "终验尾款(30%)", "2026-09-30", 1500000, 0, ""],
+                ],
+            }
+        return {
             "项目经营总表": [
                 ["项目编号", "项目名称", "甲方单位", "业务类型", "所属分支机构", "项目经理", "合同金额(元)", "目标毛利率(%)", "目标成本(元)", "计划工期(天)", "实际已耗工期(天)", "剩余完工成本(ETC)", "累计确认收入", "累计现金支出", "统计日期"],
-                ["XM-2026-DEMO", "智慧能源管控平台建设项目", "某能源科技公司", "系统集成类项目", "华东分公司", "陈志远", 5000000, 20, 4000000, 180, 120, 1200000, 2500000, 2600000, date.today().isoformat()],
+                ["", "", "", "", "", "", "", "", "", "", "", "", "", "", today_str],
             ],
             "成本预算与实际": [
                 ["项目编号", "成本科目", "目标预算", "实际成本"],
-                ["XM-2026-DEMO", "自有员工成本", 1800000, 1650000],
-                ["XM-2026-DEMO", "外协服务费", 1000000, 1150000],
-                ["XM-2026-DEMO", "软硬件采购/租赁费", 1000000, 800000],
-                ["XM-2026-DEMO", "其他直接费(差旅/招待/交通)", 200000, 120000],
+                ["", "自有员工成本", "", ""],
+                ["", "外协服务费", "", ""],
+                ["", "软硬件采购/租赁费", "", ""],
             ],
             "关键里程碑计划": [
                 ["项目编号", "里程碑名称", "计划完成日期", "实际完成日期", "完成状态", "是否关键里程碑"],
-                ["XM-2026-DEMO", "需求冻结与方案评审", "2026-03-15", "2026-03-18", "已完成", "是"],
-                ["XM-2026-DEMO", "核心模块联调交付", "2026-05-01", "", "进行中", "是"],
+                ["", "", "", "", "进行中", "是"],
             ],
             "回款计划与实收": [
                 ["项目编号", "回款节点", "计划回款日期", "计划回款金额", "实际回款金额", "实际回款日期"],
-                ["XM-2026-DEMO", "首付款(30%)", "2026-02-01", 1500000, 1500000, "2026-02-10"],
-                ["XM-2026-DEMO", "联调验收款(40%)", "2026-04-15", 2000000, 500000, "2026-05-20"],
-                ["XM-2026-DEMO", "终验尾款(30%)", "2026-09-30", 1500000, 0, ""],
+                ["", "", "", "", "", ""],
             ],
-        })
+        }
+
+    def get_project_grid(self, project_id: int) -> Dict[str, Any]:
+        """将已有项目的当前经营数据导出为标准 4 Sheet 二维数组，供在线表格快速微调更新。"""
+        detail = self.queries.get_project_detail(project_id)
+        p = detail["project"]
+        m = detail["metrics"]
+        bl = detail.get("current_baseline") or {}
+        code = p.get("project_code") or ""
+        today_str = date.today().isoformat()
+
+        summary_rows: List[List[Any]] = [
+            ["项目编号", "项目名称", "甲方单位", "业务类型", "所属分支机构", "项目经理", "合同金额(元)", "目标毛利率(%)", "目标成本(元)", "计划工期(天)", "实际已耗工期(天)", "剩余完工成本(ETC)", "累计确认收入", "累计现金支出", "统计日期"],
+            [
+                code,
+                p.get("name", ""),
+                p.get("customer_name", ""),
+                p.get("business_type", ""),
+                p.get("branch", ""),
+                p.get("project_manager", ""),
+                m.get("contract_amount", 0),
+                m.get("target_margin_rate", 20),
+                m.get("target_cost", 0),
+                bl.get("planned_duration_days", 0),
+                bl.get("actual_elapsed_days", 0),
+                bl.get("etc_cost") if bl.get("etc_cost") is not None else "",
+                m.get("recognized_revenue", 0),
+                m.get("cash_outflow_amount", 0),
+                today_str,
+            ],
+        ]
+
+        budget_rows: List[List[Any]] = [["项目编号", "成本科目", "目标预算", "实际成本"]]
+        for item in (m.get("cost_structure_variance") or []):
+            if float(item.get("budget") or 0) > 0 or float(item.get("actual") or 0) > 0:
+                budget_rows.append([code, item.get("category", ""), item.get("budget", 0), item.get("actual", 0)])
+        if len(budget_rows) == 1:
+            budget_rows.append([code, "自有员工成本", 0, 0])
+
+        ms_rows: List[List[Any]] = [["项目编号", "里程碑名称", "计划完成日期", "实际完成日期", "完成状态", "是否关键里程碑"]]
+        for ms in (bl.get("milestones") or []):
+            ms_rows.append([
+                code,
+                ms.get("name", ""),
+                ms.get("planned_end", ""),
+                ms.get("actual_end", ""),
+                ms.get("status", "进行中"),
+                "是" if ms.get("is_key", True) else "否",
+            ])
+        if len(ms_rows) == 1:
+            ms_rows.append([code, "", "", "", "进行中", "是"])
+
+        rec_items = (m.get("receivable") or {}).get("items") or []
+        pay_rows: List[List[Any]] = [["项目编号", "回款节点", "计划回款日期", "计划回款金额", "实际回款金额", "实际回款日期"]]
+        for it in rec_items:
+            pay_rows.append([
+                code,
+                it.get("name", ""),
+                it.get("planned_date", ""),
+                it.get("planned_amount", 0),
+                it.get("received_covered", 0),
+                "",
+            ])
+        if len(pay_rows) == 1:
+            pay_rows.append([code, "", "", "", "", ""])
+
+        return {
+            "project_id": p["id"],
+            "project_code": code,
+            "project_name": p.get("name", ""),
+            "filename": f"{code or '项目'}_{p.get('name', '在线更新')}_{today_str}.xlsx",
+            "sheets": {
+                "项目经营总表": summary_rows,
+                "成本预算与实际": budget_rows,
+                "关键里程碑计划": ms_rows,
+                "回款计划与实收": pay_rows,
+            },
+        }
+
+    def parse_grid(
+        self,
+        sheets: Dict[str, List[List[Any]]],
+        *,
+        filename: str = "",
+        operator: str = "项目经理",
+    ) -> Dict[str, Any]:
+        """将在线表格编辑/粘贴的二维数组序列化为标准 .xlsx 并复用 parse_workbook 全链路。"""
+        cleaned = self._clean_grid_sheets(sheets)
+        safe_fname = (filename or "").strip() or f"在线表格录入_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
+        if not safe_fname.lower().endswith(".xlsx"):
+            safe_fname += ".xlsx"
+        xlsx_bytes = write_xlsx_bytes(cleaned)
+        return self.parse_workbook(filename=safe_fname, content_bytes=xlsx_bytes, operator=operator)
+
+    def build_sample_template_bytes(self) -> bytes:
+        """生成符合《销售项目管理办法》附件口径的标准经营台账样例 .xlsx。"""
+        return write_xlsx_bytes(self.get_template_grid(include_sample=True))
 
     def parse_workbook(
         self,
@@ -345,6 +503,11 @@ class ExcelImportService:
                             detected_as_of = dt.isoformat()
 
             unmapped = [h for h in headers if h not in mapping.values()]
+            grid_truncated = len(records) > self.MAX_EDITABLE_GRID_ROWS
+            editable_recs = records[: self.MAX_EDITABLE_GRID_ROWS]
+            grid_rows: List[List[Any]] = [list(headers)]
+            for _, rec in editable_recs:
+                grid_rows.append(["" if rec.get(h) is None else rec.get(h) for h in headers])
             sheets_info.append({
                 "sheet_name": sname,
                 "role": role,
@@ -354,23 +517,39 @@ class ExcelImportService:
                 "unmapped_headers": unmapped,
                 "row_count": len(records),
                 "sample_rows": [rec for _, rec in records[:5]],
+                "grid_rows": grid_rows,
+                "grid_truncated": grid_truncated,
             })
 
         # 匹配已有项目并尝试复用历史映射配置
         matched_projects: List[Dict[str, Any]] = []
         reused_profile: Optional[Dict[str, Any]] = None
         h_fp = _header_fingerprint(sheets_headers_map)
+        effective_as_of = detected_as_of or date.today().isoformat()
+        duplicate_snapshot_warnings: List[str] = []
 
         with self.db.read_session() as conn:
             for code, name in candidate_codes:
                 existing = ProjectRepo.find_by_code_or_name(conn, code, name)
                 if existing:
+                    existing_dates = [
+                        row["snapshot_date"]
+                        for row in conn.execute(
+                            "SELECT DISTINCT snapshot_date FROM project_snapshots WHERE project_id = ?",
+                            (existing.id,),
+                        ).fetchall()
+                    ]
+                    if effective_as_of in existing_dates:
+                        duplicate_snapshot_warnings.append(
+                            f"项目「{existing.name}」已存在 {effective_as_of} 的体检快照，若不修改截止日期将新增同日对比快照。"
+                        )
                     matched_projects.append({
                         "project_id": existing.id,
                         "project_code": existing.project_code,
                         "name": existing.name,
                         "action": "update_existing",
                         "prev_data_as_of": existing.data_as_of,
+                        "existing_snapshot_dates": existing_dates,
                     })
                     if reused_profile is None:
                         prof = ImportRepo.get_mapping_profile(conn, f"project:{existing.id}")
@@ -383,6 +562,7 @@ class ExcelImportService:
                         "name": name,
                         "action": "create_new",
                         "prev_data_as_of": "",
+                        "existing_snapshot_dates": [],
                     })
             if reused_profile is None:
                 prof = ImportRepo.get_mapping_profile(conn, h_fp)
@@ -406,7 +586,7 @@ class ExcelImportService:
                         sinfo["unmapped_headers"] = [h for h in sinfo["headers"] if h not in sinfo["mapping"].values()]
 
         # 识别可能缺失的关键经营字段（提前告知用户）
-        missing_warnings: List[str] = []
+        missing_warnings: List[str] = list(duplicate_snapshot_warnings)
         roles_present = {s["role"] for s in sheets_info}
         summary_sheet = next((s for s in sheets_info if s["role"] == "project_summary"), None)
         if summary_sheet:
@@ -454,6 +634,7 @@ class ExcelImportService:
         amount_unit: str = "元",
         amount_scope: str = "cumulative",
         sheet_configs: Optional[List[Dict[str, Any]]] = None,
+        edited_sheets: Optional[Dict[str, List[List[Any]]]] = None,
         operator: str = "项目经理",
         note: str = "",
     ) -> Dict[str, Any]:
@@ -469,8 +650,21 @@ class ExcelImportService:
         unit_mult = 10000.0 if amount_unit == "万元" else 1.0
         scope = amount_scope if amount_scope in ("cumulative", "period", "transaction") else "cumulative"
 
-        raw_sheets: Dict[str, List[List[Any]]] = draft["raw_sheets"]
+        raw_sheets: Dict[str, List[List[Any]]] = dict(draft["raw_sheets"])
         filename: str = draft["filename"]
+        stored_path: str = draft["stored_path"]
+        file_hash: str = draft["file_hash"]
+
+        # 若用户在确认页内置表格中进行了原地修改/增删行，合并并重新归档 .xlsx 保证留痕一致
+        if edited_sheets:
+            cleaned_edits = self._clean_grid_sheets(edited_sheets)
+            for sname, erows in cleaned_edits.items():
+                raw_sheets[sname] = erows
+            updated_bytes = write_xlsx_bytes(raw_sheets)
+            file_hash = hashlib.sha256(updated_bytes).hexdigest()[:16]
+            with open(stored_path, "wb") as f:
+                f.write(updated_bytes)
+            draft["file_hash"] = file_hash
 
         # 组织每个 Sheet 的最终角色与字段映射
         cfg_by_sheet: Dict[str, Dict[str, Any]] = {}
@@ -915,6 +1109,8 @@ class ExcelImportService:
             diff_bundle = self.queries.get_project_snapshots_and_diff(pid)
             results.append({
                 "project_id": pid,
+                "project_code": diff_bundle["project_code"],
+                "project_name": diff_bundle["project_name"],
                 "snapshot_id": snap["id"],
                 "snapshot_date": snap["snapshot_date"],
                 "overall_alert_level": snap["metrics"]["overall_alert_level"],
@@ -938,3 +1134,13 @@ class ExcelImportService:
     def list_import_batches(self, limit: int = 30) -> List[Dict[str, Any]]:
         with self.db.read_session() as conn:
             return [b.to_dict() for b in ImportRepo.list_batches(conn, limit=limit)]
+
+    def get_batch_file(self, batch_id: int) -> Tuple[str, bytes]:
+        with self.db.read_session() as conn:
+            batch = ImportRepo.get_batch(conn, batch_id)
+            if not batch:
+                raise KeyError(f"导入批次 #{batch_id} 不存在")
+        if not batch.stored_path or not os.path.isfile(batch.stored_path):
+            raise FileNotFoundError(f"批次 #{batch_id} 的原始文件「{batch.filename}」在服务器上已不存在")
+        with open(batch.stored_path, "rb") as f:
+            return batch.filename, f.read()

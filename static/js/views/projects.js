@@ -4,6 +4,10 @@ import { state } from "../state.js?v=2.3.0";
 import { alertBadge, api, esc, fmtMoney } from "../api.js?v=2.3.0";
 import { openAnomalyDrawer } from "../anomaly_drawer.js?v=2.3.0";
 
+let projectsPage = 1;
+const PROJECTS_PAGE_SIZE = 15;
+let keywordDebounceTimer = null;
+
 export async function renderProjectsList(switchView) {
   const q = new URLSearchParams();
   Object.keys(state.filters).forEach((k) => {
@@ -17,16 +21,25 @@ export async function renderProjectsList(switchView) {
     `<option value="">全部${label}</option>` +
     arr.map((v) => `<option value="${esc(v)}" ${cur === v ? "selected" : ""}>${esc(v)}</option>`).join("");
 
+  const totalItems = res.items.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / PROJECTS_PAGE_SIZE));
+  if (projectsPage > totalPages) projectsPage = totalPages;
+  const pageItems = res.items.slice((projectsPage - 1) * PROJECTS_PAGE_SIZE, projectsPage * PROJECTS_PAGE_SIZE);
+
   el.innerHTML = `
     <div class="card">
       <div class="filter-bar">
-        <input id="flt-keyword" placeholder="搜索项目名 / 编号 / 项目经理" value="${esc(state.filters.keyword)}" style="min-width:210px;" />
+        <input id="flt-keyword" placeholder="输入项目名 / 编号 / 经理自动筛选" value="${esc(state.filters.keyword)}" style="min-width:220px;" />
         <select id="flt-alert">${optHtml(state.meta.alert_levels, state.filters.alert_level, "风险等级")}</select>
         <select id="flt-business">${optHtml(state.meta.business_types, state.filters.business_type, "业务类型")}</select>
         <select id="flt-scale">${optHtml(state.meta.scale_levels, state.filters.scale_level, "规模分级")}</select>
         <select id="flt-status">${optHtml(state.meta.project_statuses, state.filters.status, "项目状态")}</select>
         <select id="flt-branch">${optHtml(state.meta.branches, state.filters.branch, "分支机构")}</select>
         <button class="btn btn-ghost btn-sm" id="btn-reset-filters">重置</button>
+        <div style="margin-left:auto; display:flex; gap:6px;">
+          <button class="btn btn-secondary btn-sm" id="btn-export-projects-csv">导出台账 CSV</button>
+          <button class="btn btn-secondary btn-sm" id="btn-print-projects">打印 / PDF</button>
+        </div>
       </div>
       <div class="table-wrap">
         <table>
@@ -42,8 +55,8 @@ export async function renderProjectsList(switchView) {
             </tr>
           </thead>
           <tbody>
-            ${res.items.length === 0 ? `<tr><td colspan="7" class="muted">没有匹配条件的项目</td></tr>` :
-              res.items.map((item) => {
+            ${pageItems.length === 0 ? `<tr><td colspan="7" class="muted">没有匹配条件的项目</td></tr>` :
+              pageItems.map((item) => {
                 const p = item.project;
                 const m = item.metrics;
                 const gaps = item.data_gaps || [];
@@ -81,8 +94,8 @@ export async function renderProjectsList(switchView) {
                   </td>
                   <td>
                     <div style="display:flex; gap:6px;">
-                      <button class="btn btn-secondary btn-sm" data-proj-anom="${p.id}">异常</button>
-                      <button class="btn btn-ghost btn-sm" data-proj-detail="${p.id}">体检</button>
+                      <button class="btn btn-secondary btn-sm" data-proj-anom="${p.id}">异常依据</button>
+                      <button class="btn btn-ghost btn-sm" data-proj-detail="${p.id}">项目体检</button>
                     </div>
                   </td>
                 </tr>`;
@@ -90,12 +103,20 @@ export async function renderProjectsList(switchView) {
           </tbody>
         </table>
       </div>
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-top:12px; font-size:12.5px;">
+        <span class="muted">共 ${totalItems} 个项目 · 第 ${projectsPage} / ${totalPages} 页</span>
+        <div style="display:flex; gap:6px;">
+          <button class="btn btn-secondary btn-sm" id="btn-proj-prev" ${projectsPage <= 1 ? "disabled" : ""}>上一页</button>
+          <button class="btn btn-secondary btn-sm" id="btn-proj-next" ${projectsPage >= totalPages ? "disabled" : ""}>下一页</button>
+        </div>
+      </div>
     </div>
   `;
 
   const bind = (id, key) => {
     document.getElementById(id).addEventListener("change", (e) => {
       state.filters[key] = e.target.value;
+      projectsPage = 1;
       renderProjectsList(switchView);
     });
   };
@@ -105,15 +126,60 @@ export async function renderProjectsList(switchView) {
   bind("flt-alert", "alert_level");
   bind("flt-branch", "branch");
 
-  document.getElementById("flt-keyword").addEventListener("keydown", (e) => {
+  const kwInput = document.getElementById("flt-keyword");
+  kwInput.addEventListener("input", (e) => {
+    const val = e.target.value;
+    clearTimeout(keywordDebounceTimer);
+    keywordDebounceTimer = setTimeout(async () => {
+      state.filters.keyword = val;
+      projectsPage = 1;
+      await renderProjectsList(switchView);
+      const newInp = document.getElementById("flt-keyword");
+      if (newInp) { newInp.focus(); newInp.setSelectionRange(val.length, val.length); }
+    }, 300);
+  });
+  kwInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
+      clearTimeout(keywordDebounceTimer);
       state.filters.keyword = e.target.value;
+      projectsPage = 1;
       renderProjectsList(switchView);
     }
   });
+  document.getElementById("btn-proj-prev").addEventListener("click", () => {
+    if (projectsPage > 1) { projectsPage -= 1; renderProjectsList(switchView); }
+  });
+  document.getElementById("btn-proj-next").addEventListener("click", () => {
+    if (projectsPage < totalPages) { projectsPage += 1; renderProjectsList(switchView); }
+  });
   document.getElementById("btn-reset-filters").addEventListener("click", () => {
     state.filters = { business_type: "", scale_level: "", status: "", alert_level: "", branch: "", keyword: "" };
+    projectsPage = 1;
     renderProjectsList(switchView);
+  });
+  document.getElementById("btn-print-projects").addEventListener("click", () => window.print());
+  document.getElementById("btn-export-projects-csv").addEventListener("click", () => {
+    const headers = ["项目编号", "项目名称", "项目经理", "分支机构", "业务类型", "规模分级", "项目状态", "风险等级", "合同金额(元)", "累计实际成本(元)", "EAC预测成本(元)", "预计毛利率(%)", "毛利控制线(%)", "逾期回款(元)", "数据截止日", "较上期变化"];
+    const csvEsc = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
+    const rows = res.items.map((item) => {
+      const p = item.project;
+      const m = item.metrics;
+      const trend = item.latest_change ? item.latest_change.overall_trend : "单期数据";
+      return [
+        p.project_code || "", p.name, p.project_manager, p.branch, p.business_type, p.scale_level, p.status,
+        m.overall_alert_level, m.contract_amount, m.actual_cost, m.eac_reliable ? m.eac_cost : "",
+        m.estimated_margin_reliable ? m.estimated_margin_rate : "", m.target_margin_rate,
+        (m.receivable && m.receivable.total_overdue_amount) || 0, m.as_of_date, trend,
+      ].map(csvEsc).join(",");
+    });
+    const csvContent = "\uFEFF" + [headers.map(csvEsc).join(","), ...rows].join("\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `项目经营台账_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   });
   el.querySelectorAll("[data-open-id]").forEach((tr) => {
     tr.addEventListener("click", () => switchView("detail", tr.dataset.openId));

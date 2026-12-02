@@ -1,7 +1,7 @@
 /** 视图 5：决算与复盘归档页（附件 17：5 类利润偏差归因勾选 + AI 自动起草复盘摘要 + 归档封口校验） */
 
 import { state } from "../state.js?v=2.3.0";
-import { api, esc, fmtMoney, getOperator, refreshProjectsCache, toast } from "../api.js?v=2.3.0";
+import { api, confirmAction, esc, fmtMoney, getOperator, refreshProjectsCache, toast } from "../api.js?v=2.3.0";
 import { renderMarkdown } from "../markdown.js?v=2.3.0";
 
 export async function renderSettlementView() {
@@ -162,6 +162,17 @@ export async function renderSettlementView() {
   const sealBtn = document.getElementById("btn-seal-settlement");
   if (sealBtn) {
     sealBtn.addEventListener("click", async () => {
+      const ok = await confirmAction({
+        title: "确认进入决算封口（第 50 条）",
+        message: `即将把项目「${p.name}」从「${p.status}」推进至「决算中」封口状态。`,
+        details: [
+          "封口后将拦截新增变更申请、基线调整及采购/成本录入",
+          "若缺少阶段必填管理字段，请先前往「单项目体检 → 数据依据与明细」补录",
+        ],
+        confirmText: "确认进入决算封口",
+        danger: true,
+      });
+      if (!ok) return;
       try {
         await api(`/api/projects/${p.id}/transition`, { method: "POST", body: JSON.stringify({ target_status: "决算中", operator: getOperator(), reason: "进入决算封口" }) });
         toast("项目已进入「决算中」封口状态");
@@ -173,6 +184,19 @@ export async function renderSettlementView() {
   const closeBtn = document.getElementById("btn-close-project");
   if (closeBtn) {
     closeBtn.addEventListener("click", async () => {
+      const doneArch = (s.archive_checklist || []).filter((x) => x.checked).length;
+      const totalArch = (s.archive_checklist || []).length;
+      const ok = await confirmAction({
+        title: "确认执行项目关闭（第 51 条）",
+        message: `项目「${p.name}」关闭后状态机将永久锁定，不可再退回执行或修改台账。`,
+        details: [
+          `归档清单完成度：${doneArch} / ${totalArch} 项`,
+          "关闭前须已保存验收通过、决算完成、回款结清（或异常关闭审批）及完整归档清单",
+        ],
+        confirmText: "确认永久关闭",
+        danger: true,
+      });
+      if (!ok) return;
       try {
         await api(`/api/projects/${p.id}/transition`, { method: "POST", body: JSON.stringify({ target_status: "已关闭", operator: getOperator(), reason: "完成决算复盘与归档封口关闭" }) });
         toast("项目已正式关闭并完成封口归档");
