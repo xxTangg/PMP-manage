@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from typing import Dict, List, Tuple
 
 # 第二条 & 第三条(四)：9 类业务类型（原文 1:1）
@@ -29,6 +31,36 @@ DEFAULT_MARGIN_BY_BUSINESS_TYPE: Dict[str, float] = {
     "系统运维项目": 22.0,
     "定向任务项目": 10.0,
 }
+
+BUSINESS_TYPE_SYNONYMS = {
+    "软件研发类项目": "软件技术类项目",
+    "软件研发": "软件技术类项目",
+    "软件开发": "软件技术类项目",
+    "智能化工程类项目": "系统集成类项目",
+    "智能化工程": "系统集成类项目",
+    "智慧园区集成": "系统集成类项目",
+    "运维服务": "系统运维项目",
+    "安全测评": "网络安全类项目",
+    "等保": "网络安全类项目",
+    "硬件销售": "设备销售类项目",
+}
+
+
+def normalize_business_type(raw: str) -> tuple[str, bool, str]:
+    name = "".join(unicodedata.normalize("NFKC", raw).split())
+    if name in BUSINESS_TYPES:
+        return name, True, ""
+    matched = BUSINESS_TYPE_SYNONYMS.get(name)
+    canonical = matched or "系统集成类项目"
+    rate = DEFAULT_MARGIN_BY_BUSINESS_TYPE[canonical]
+    if matched:
+        message = f"业务类型「{raw}」已映射为「{canonical}」（默认毛利控制线 {rate:g}%）。"
+    elif name:
+        message = f"业务类型「{raw}」无法识别，暂按「{canonical}」（默认毛利控制线 {rate:g}%）归类，请在确认页核对。"
+    else:
+        message = ""
+    return canonical, False, message
+
 
 # 第三条(一)：项目来源（原文 1:1）
 PROJECT_SOURCES: List[str] = ["母公司内项目", "集团内项目", "集团外项目"]
@@ -72,7 +104,13 @@ ALLOWED_STATUS_TRANSITIONS: Dict[str, List[str]] = {
 
 SEALED_STATUSES = {"决算中", "已关闭", "已终止"}
 
-RULE_ENGINE_VERSION = "2.3.0"
+RULE_ENGINE_VERSION = "2.5.0"
+COST_LEDGER_EVIDENCE = "附件 13 实际成本"
+DATED_CUMULATIVE_RECEIPT = "回款台账已列实际回款日"
+UNDATED_RECEIPT = "回款台账未列实际回款日"
+RISK_MEASURE_STATUSES = ("推进中", "按时", "滞后", "取消")
+DATA_SOURCE_TRUST_LEVELS = ("填报数据", "项目管理部复核", "财资部确认")
+TERMINAL_MILESTONE_MONTH_TIERS = ((6, "红"), (3, "橙"), (2, "黄"), (1, "蓝"))
 DATA_STALE_DAYS = 30
 UNMAPPED_COST_CATEGORY = "其他未归类成本"
 
@@ -99,17 +137,9 @@ CHANGE_MAJOR_PCT = 20.0
 # 第四十九条 & 第四十四条：回款逾期四级督办阈值（按自然月精确计算，不再用固定 30 天折算）
 RECEIVABLE_OVERDUE_MONTH_TIERS: List[Tuple[int, str, str]] = [
     (9, "公司层面督办", "红"),
-    (6, "项目管理部督办", "红"),
-    (3, "重点督办", "橙"),
-    (1, "1个月提示", "黄"),
-]
-
-# 兼容保留旧常量引用（仅用于口径说明展示）
-RECEIVABLE_OVERDUE_LEVELS: List[Tuple[int, str, str]] = [
-    (270, "公司层面督办", "红"),
-    (180, "项目管理部督办", "红"),
-    (90, "重点督办", "橙"),
-    (30, "1个月提示", "黄"),
+    (6, "项目管理部督办", "橙"),
+    (3, "重点督办", "黄"),
+    (1, "1个月提示", "蓝"),
 ]
 
 # 第二十七条：分包项目借款最长天数
@@ -157,6 +187,24 @@ COST_CATEGORY_MAP: Dict[str, str] = {
     "间接/税费": "税费",
     "间接税费": "税费",
 }
+
+def normalize_cost_category(raw: str) -> tuple[str, bool]:
+    """识别制度成本台账的叶子科目和汇总行。"""
+    name = re.sub(r"\s+", "", unicodedata.normalize("NFKC", raw))
+    name = name.removeprefix("三、") if name == "三、不可预见预备费" else name
+    if re.match(r"^[一二三四五][、.]", name) or any(
+        word in name for word in ("合计", "总计", "小计", "项目总预算", "累计完成比例", "成本预警")
+    ):
+        return name, True
+    match = re.match(r"^(\d+(?:\.\d+)?)[、.]?(.*)$", name)
+    if match:
+        code, name = match.groups()
+        if code == "4.1" and name in ("专项费用", "专线费用"):
+            name = "专线费用"
+    if name.startswith("其他直接费("):
+        name = "其他直接费(差旅/招待/交通)"
+    return COST_CATEGORY_MAP.get(name, name), False
+
 
 # 附件 17：决算利润偏差 5 大标准归因
 PROFIT_VARIANCE_REASONS: List[str] = [

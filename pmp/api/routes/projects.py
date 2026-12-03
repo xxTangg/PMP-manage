@@ -65,7 +65,7 @@ def delete_opportunity_project(request: Request, project_id: int, operator: str 
     return request.app.state.container.commands.delete_opportunity_project(project_id, operator=operator, reason=reason)
 
 
-@router.get("/projects/{project_id}/anomaly")
+@router.get("/projects/{project_id}/anomaly-panel")
 def get_project_anomaly(request: Request, project_id: int):
     return request.app.state.container.queries.get_project_anomaly_panel(project_id)
 
@@ -88,7 +88,7 @@ def transition_project(request: Request, project_id: int, body: TransitionReques
 
 @router.post("/projects/{project_id}/baselines", status_code=status.HTTP_201_CREATED)
 def create_baseline(request: Request, project_id: int, body: BaselineInput):
-    return request.app.state.container.commands.create_or_adjust_baseline(project_id, to_dict(body))
+    return request.app.state.container.commands.create_initial_baseline(project_id, to_dict(body))
 
 
 @router.post("/projects/{project_id}/progress")

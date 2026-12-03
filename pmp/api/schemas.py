@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -47,7 +47,7 @@ class BaselineInput(BaseModel):
     cost_items: Dict[str, float] = Field(default_factory=dict)
     planned_duration_days: int = 90
     actual_elapsed_days: int = 0
-    etc_cost: float = 0.0
+    etc_cost: Optional[float] = None
     milestones: List[Dict[str, Any]] = Field(default_factory=list)
     payment_plan: List[Dict[str, Any]] = Field(default_factory=list)
     change_reason: str = "目标基线制定/调整"
@@ -68,6 +68,8 @@ class ProjectCreateRequest(BaseModel):
     business_type: str = "系统集成类项目"
     contract_amount: float = 0.0
     contract_amount_excl_tax: float = 0.0
+    bid_budget: float = 0.0
+    contract_signed_date: str = ""
     target_margin_rate: Optional[float] = None
     project_manager: str = "未指定"
     sales_owner: str = ""
@@ -94,6 +96,9 @@ class ProjectProfileUpdateRequest(BaseModel):
     business_type: Optional[str] = None
     branch: Optional[str] = None
     contract_amount: Optional[float] = None
+    contract_amount_excl_tax: Optional[float] = None
+    bid_budget: Optional[float] = None
+    contract_signed_date: Optional[str] = None
     target_margin_rate: Optional[float] = None
     project_manager: Optional[str] = None
     sales_owner: Optional[str] = None
@@ -124,6 +129,7 @@ class ProgressUpdateRequest(BaseModel):
 
 class LedgerCreateRequest(BaseModel):
     entry_type: str
+    data_source_trust: Literal["填报数据", "项目管理部复核", "财资部确认"] = "填报数据"
     category: str = "其他"
     amount: float
     occurred_date: Optional[str] = None
@@ -178,9 +184,13 @@ class ChangeRiskCreateRequest(BaseModel):
     title: str
     description: str = ""
     impact_budget_delta: float = 0.0
+    impact_cost_category: str = ""
+    approval_basis: str = ""
     impact_days_delta: int = 0
     alert_level: str = "黄"
     rectification_plan: str = ""
+    measure_status: Literal["推进中", "按时", "滞后", "取消"] = "推进中"
+    control_result: str = ""
     owner: Optional[str] = None
     due_date: str = ""
     progress_pct: int = 0
@@ -193,6 +203,8 @@ class ChangeRiskHandleRequest(BaseModel):
     operator: Optional[str] = None
     reason: Optional[str] = None
     rectification_plan: Optional[str] = None
+    measure_status: Optional[Literal["推进中", "按时", "滞后", "取消"]] = None
+    control_result: Optional[str] = None
     alert_level: Optional[str] = None
     owner: Optional[str] = None
     due_date: Optional[str] = None

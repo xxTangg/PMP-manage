@@ -40,6 +40,8 @@ class Project:
     updated_at: str = ""
     data_as_of: str = ""  # 最近一次经营数据统计截止日 YYYY-MM-DD
     last_import_batch_id: Optional[int] = None
+    bid_budget: float = 0.0
+    contract_signed_date: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -69,6 +71,10 @@ class BaselinePlan:
     created_by: str = ""
     created_at: str = ""
     source_meta: Dict[str, Any] = field(default_factory=dict)
+    cost_plan_periods: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    approval_status: str = "已批准"
+    linked_change_id: Optional[int] = None
+    unapproved_drift: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -114,6 +120,8 @@ class CostAndCashLedger:
     created_at: str = ""
     import_batch_id: Optional[int] = None
     amount_scope: str = "transaction"  # transaction(原始流水) | cumulative(累计口径) | period(本期发生)
+    data_source_trust: str = "填报数据"
+    batch_as_of: str = ""
     source_ref: str = ""  # 如 "项目经营台账.xlsx / 成本明细!Row 12"
 
     def to_dict(self) -> Dict[str, Any]:
@@ -136,6 +144,8 @@ class ChangeAndRiskRecord:
     alert_level: str = "蓝"
     approval_status: str = "待审批"
     rectification_plan: str = ""
+    measure_status: str = "推进中"
+    control_result: str = ""
     owner: str = ""
     due_date: str = ""
     progress_pct: int = 0
@@ -143,6 +153,51 @@ class ChangeAndRiskRecord:
     approver: str = ""
     created_at: str = ""
     updated_at: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class LaborAllocation:
+    allocation_month: str
+    source_attachment: int
+    employee_name: str
+    role_name: str
+    staff_type: str
+    hours: float
+    person_days: float
+    monthly_labor_cost: float
+    allocation_ratio_pct: float
+    allocated_amount: float
+    dual_signed: bool
+    source_ref: str
+    id: Optional[int] = None
+    project_id: Optional[int] = None
+    import_batch_id: Optional[int] = None
+    data_source_trust: str = "填报数据"
+    data_as_of: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class ProcessSettlement:
+    id: Optional[int]
+    project_id: int
+    stage_name: str
+    settlement_period: str = ""
+    submitted_amount: float = 0.0
+    approved_amount: float = 0.0
+    deducted_amount: float = 0.0
+    settlement_date: str = ""
+    remark: str = ""
+    import_batch_id: Optional[int] = None
+    data_source_trust: str = "填报数据"
+    source_ref: str = ""
+    created_at: str = ""
+    data_as_of: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -229,6 +284,7 @@ class ImportBatch:
     data_as_of: str
     amount_unit: str = "元"  # 元 | 万元
     amount_scope: str = "cumulative"  # cumulative | period | transaction
+    data_source_trust: str = "填报数据"
     sheet_names: List[str] = field(default_factory=list)
     mapping_used: Dict[str, Any] = field(default_factory=dict)
     project_ids: List[int] = field(default_factory=list)

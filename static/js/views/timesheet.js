@@ -1,7 +1,7 @@
-/** 视图 4：“一日一填报”快捷工时页（区分自有人员与劳务外包 + 状态筛选 + 草稿/异常行内编辑与删除 + 单事务批量归集入账） */
+/** 零星工时补录、审核和归集。 */
 
-import { state, todayStr } from "../state.js?v=2.3.0";
-import { api, confirmAction, esc, fmtFullMoney, getOperator, refreshProjectsCache, toast } from "../api.js?v=2.3.0";
+import { state, todayStr } from "../state.js?v=2.5.0";
+import { api, confirmAction, esc, fmtFullMoney, getOperator, refreshProjectsCache, toast } from "../api.js?v=2.5.0";
 
 let tsStatusFilter = "";
 let tsProjectFilter = "";
@@ -42,12 +42,12 @@ export async function renderTimesheetView() {
 
   el.innerHTML = `
     <div class="banner banner-blue">
-      <span>第 31/32 条节点提醒：分支机构每月 3 日前上报上月工时 → 项目管理部与经营管理部双签《自有/劳务外包人工成本分摊表》→ 次月 12 日内交财资部入账。</span>
+      <span>人工成本核查请在「上传 / 更新 Excel」导入附件 9 和 12。本页用于补录零星工时，归集后按附件 13 累计台账截止日自动去重。</span>
     </div>
 
     <div class="card">
       <div class="card-header">
-        <h3>一日一填报 — 极简批量提交</h3>
+        <h3>手工补录工时</h3>
         <button class="btn btn-secondary btn-sm" id="btn-add-ts-row">+ 增加一行</button>
       </div>
       <div id="ts-quick-rows">

@@ -1,12 +1,16 @@
 /** 视图：Excel 经营数据接入与在线表格编辑（支持 Ctrl+V 粘贴 / 上传 .xlsx / 载入已有项目微调 -> 核对与原地纠错 -> 生成体检快照） */
 
-import { alertBadge, api, esc, getOperator, refreshProjectsCache, toast } from "../api.js?v=2.3.0";
-import { state } from "../state.js?v=2.3.0";
-import { mountSheetEditor } from "../sheet_editor.js?v=2.3.0";
+import { alertBadge, api, esc, getOperator, refreshProjectsCache, toast } from "../api.js?v=2.5.0";
+import { state } from "../state.js?v=2.5.0";
+import { mountSheetEditor } from "../sheet_editor.js?v=2.5.0";
 
 const ROLE_LABELS = {
   project_summary: "项目经营总表",
   budget_cost: "成本预算与实际明细",
+  cost_plan: "分期成本计划",
+  revenue_ledger: "项目收入台账",
+  process_settlement: "过程结算台账",
+  labor_allocation: "人工分摊与工时核查",
   ledger: "收支/成本/回款流水",
   milestones: "关键里程碑计划",
   payment_plan: "回款计划与实收",
@@ -15,6 +19,9 @@ const ROLE_LABELS = {
 
 const ROLE_FIELDS = {
   project_summary: [
+    ["bid_budget", "投标预算"], ["contract_amount_excl_tax", "不含税合同金额"],
+    ["contract_signed_date", "合同签订日"], ["start_date", "计划开工日"],
+    ["end_date", "计划完工日"], ["planned_months", "计划工期(月)"],
     ["project_code", "项目编号"], ["name", "项目名称"], ["customer_name", "甲方单位"],
     ["business_type", "业务类型"], ["branch", "分支机构"], ["project_manager", "项目经理"],
     ["contract_amount", "合同金额"], ["target_margin_rate", "目标毛利率(%)"], ["target_cost", "目标成本"],
@@ -24,8 +31,35 @@ const ROLE_FIELDS = {
     ["status", "项目状态"], ["data_as_of", "统计日期"], ["satisfaction_score", "客户满意度"],
   ],
   budget_cost: [
+    ["period_plan_amount", "本期计划"], ["period_actual_amount", "本期实际"],
+    ["cumulative_actual_amount", "累计实际"],
     ["project_code", "项目编号"], ["project_name", "项目名称"],
     ["category", "成本科目"], ["budget_amount", "目标预算"], ["actual_amount", "实际成本"],
+  ],
+  cost_plan: [
+    ["category", "成本科目"], ["target_cost", "目标成本"],
+    ["project_code", "项目编号"], ["project_name", "项目名称"],
+  ],
+  revenue_ledger: [
+    ["stage", "阶段/里程碑"], ["recognition_method", "确收方式"],
+    ["contract_item_amount", "合同该项金额"], ["period_recognized", "本期应确认"],
+    ["cumulative_recognized", "累计已确认"], ["recognition_pct", "确认进度"],
+    ["remark", "备注"],
+    ["project_code", "项目编号"], ["project_name", "项目名称"],
+  ],
+  process_settlement: [
+    ["stage_name", "结算阶段"], ["settlement_period", "结算期间"],
+    ["submitted_amount", "申报结算金额"], ["approved_amount", "审核确认金额"],
+    ["deducted_amount", "审减金额"], ["settlement_date", "结算日期"],
+    ["remark", "备注"],
+    ["project_code", "项目编号"], ["project_name", "项目名称"],
+  ],
+  labor_allocation: [
+    ["project_code", "项目编号"], ["project_name", "项目名称"], ["employee_name", "人员姓名"],
+    ["role_name", "岗位"], ["staff_type", "用工类型"], ["allocation_month", "分摊年月"],
+    ["fill_date", "填报日期"], ["work_content", "工作内容"], ["hours", "投入工时"],
+    ["person_days", "投入人天"], ["monthly_labor_cost", "月人工成本"], ["allocation_ratio_pct", "分摊比例"],
+    ["allocated_amount", "分摊金额"], ["dual_signed", "双签状态"],
   ],
   ledger: [
     ["project_code", "项目编号"], ["project_name", "项目名称"], ["entry_type", "台账类型"],
@@ -33,10 +67,17 @@ const ROLE_FIELDS = {
     ["payment_milestone", "对应回款节点"], ["description", "摘要"],
   ],
   milestones: [
+    ["stage", "阶段"], ["task_name", "任务名称"], ["owner", "责任人"],
+    ["planned_start", "计划开始日"], ["actual_start", "实际开始日"],
+    ["planned_days", "计划工期(天)"], ["progress_pct", "完成进度(%)"],
+    ["planned_person_days", "计划人天"], ["is_final_acceptance", "是否终验"],
     ["project_code", "项目编号"], ["project_name", "项目名称"], ["name", "里程碑名称"],
     ["planned_end", "计划完成日"], ["actual_end", "实际完成日"], ["status", "状态"], ["is_key", "是否关键"],
   ],
   payment_plan: [
+    ["invoiced_amount", "含税开票金额"], ["invoice_date", "开票日期"],
+    ["payment_status", "回款状态"], ["overdue_reason", "逾期说明"],
+    ["collection_measures", "措施"],
     ["project_code", "项目编号"], ["project_name", "项目名称"], ["name", "回款节点"],
     ["planned_date", "计划回款日"], ["amount", "计划回款金额"],
     ["received_amount", "实际回款金额"], ["received_date", "实际回款日"],
@@ -346,11 +387,26 @@ export async function renderImportsView(switchView) {
     });
   }
 
+  const formConfirm = document.getElementById("form-confirm-import");
+  if (formConfirm && currentDraft?.formValues) {
+    for (const [name, value] of Object.entries(currentDraft.formValues)) {
+      const field = formConfirm.elements.namedItem(name);
+      if (!field) continue;
+      if (field.type === "checkbox") field.checked = true;
+      else field.value = value;
+    }
+    if (formConfirm.elements.baseline_change_approved?.checked) {
+      formConfirm.elements.baseline_change_basis.disabled = false;
+      formConfirm.elements.baseline_change_basis.required = true;
+    }
+  }
+
   // 工作表角色变更时重绘列映射选项
   el.querySelectorAll("[data-sheet-role]").forEach((sel) => {
     sel.addEventListener("change", () => {
       const idx = Number(sel.dataset.sheetRole);
       if (currentDraft && currentDraft.sheets[idx]) {
+        currentDraft.formValues = Object.fromEntries(new FormData(formConfirm));
         currentDraft.sheets[idx].role = sel.value;
         renderImportsView(switchView);
       }
@@ -370,17 +426,33 @@ export async function renderImportsView(switchView) {
     });
   });
 
-  const formConfirm = document.getElementById("form-confirm-import");
+  el.querySelectorAll("[data-sheet-unit]").forEach((select) => {
+    select.addEventListener("change", () => {
+      currentDraft.sheets[Number(select.dataset.sheetUnit)].unitOverride = select.value;
+    });
+  });
   if (formConfirm && currentDraft) {
+    const approval = formConfirm.elements.baseline_change_approved;
+    const basis = formConfirm.elements.baseline_change_basis;
+    approval?.addEventListener("change", () => {
+      basis.disabled = !approval.checked;
+      basis.required = approval.checked;
+    });
     formConfirm.addEventListener("submit", async (e) => {
       e.preventDefault();
       const fd = new FormData(formConfirm);
       const sheetConfigs = currentDraft.sheets.map((s) => ({
         sheet_name: s.sheet_name,
         role: s.role,
+        amount_unit: s.unitOverride || null,
         mapping: s.mapping || {},
       }));
       const hasInlineEdits = Object.keys(draftEditedSheets).length > 0;
+      const businessOverrides = Object.fromEntries(currentDraft.business_type_previews
+        .map(({ key, business_type }) => [key, fd.get(`business:${key}`), business_type])
+        .filter(([, value, suggested]) => value && value !== suggested));
+      const taskAssignments = Object.fromEntries(currentDraft.progress_task_previews
+        .map(({ key }) => [key, fd.get(`task:${key}`)]).filter(([, value]) => value !== null && value !== "__auto__"));
       try {
         lastImportResult = await api("/api/imports/confirm", {
           method: "POST",
@@ -389,6 +461,12 @@ export async function renderImportsView(switchView) {
             data_as_of: fd.get("data_as_of"),
             amount_unit: fd.get("amount_unit"),
             amount_scope: fd.get("amount_scope"),
+            data_source_trust: fd.get("data_source_trust"),
+            baseline_change_approved: fd.has("baseline_change_approved"),
+            baseline_change_basis: fd.get("baseline_change_basis") || "",
+            labor_dual_signed: fd.has("labor_dual_signed"),
+            task_assignments: taskAssignments,
+            business_type_overrides: businessOverrides,
             sheet_configs: sheetConfigs,
             edited_sheets: hasInlineEdits ? draftEditedSheets : null,
             operator: getOperator(),
@@ -430,7 +508,7 @@ function renderDraftConfirmCard(draft) {
       <form id="form-confirm-import">
         <div class="form-grid" style="margin-bottom:14px;">
           <div class="form-field"><label>数据统计截止日 *</label><input name="data_as_of" type="date" required value="${esc(draft.data_as_of)}" /></div>
-          <div class="form-field"><label>金额单位</label>
+          <div class="form-field"><label>未标明单位时</label>
             <select name="amount_unit">
               <option value="元" ${draft.amount_unit === "元" ? "selected" : ""}>元</option>
               <option value="万元" ${draft.amount_unit === "万元" ? "selected" : ""}>万元（自动换算为元）</option>
@@ -438,14 +516,39 @@ function renderDraftConfirmCard(draft) {
           </div>
           <div class="form-field"><label>收支/成本口径</label>
             <select name="amount_scope">
-              <option value="cumulative" ${draft.amount_scope === "cumulative" ? "selected" : ""}>累计发生额（更新时覆盖上期累计）</option>
+              <option value="cumulative" ${draft.amount_scope === "cumulative" ? "selected" : ""}>累计发生额</option>
               <option value="transaction" ${draft.amount_scope === "transaction" ? "selected" : ""}>原始逐笔流水（按凭证去重）</option>
               <option value="period" ${draft.amount_scope === "period" ? "selected" : ""}>本期发生额</option>
+            </select>
+          </div>
+          <div class="form-field"><label>数据可信等级</label>
+            <select name="data_source_trust">
+              ${draft.data_source_trust_options.map((level) => `<option>${esc(level)}</option>`).join("")}
             </select>
           </div>
           <div class="form-field"><label>本次更新备注</label><input name="note" placeholder="例如：7月底月度复核更新" /></div>
         </div>
 
+        ${draft.sheets.some((sheet) => sheet.role === "labor_allocation" && sheet.attachment_hint === "识别为附件 9") ? `
+          <div class="sub-panel" style="margin:0 0 12px;">
+            <label><input type="checkbox" name="labor_dual_signed"> 附件 9 已完成项目管理部与企管或经营管理部双签</label>
+          </div>` : ""}
+        ${draft.business_type_previews.some((project) => project.message) ? `
+          <div class="sub-panel" style="margin:0 0 12px;">
+            <h4>核对业务类型</h4>
+            <div class="form-grid">
+              ${draft.business_type_previews.filter((project) => project.message).map((project) => `
+                <div class="form-field">
+                  <label for="business-${esc(project.key)}">${esc(project.project_name)} · ${esc(project.raw)}</label>
+                  <select name="business:${esc(project.key)}" id="business-${esc(project.key)}">
+                    ${draft.business_type_options.map((type) => `<option value="${esc(type)}" ${type === project.business_type ? "selected" : ""}>
+                      ${esc(type)}（${draft.default_margin_by_business_type[type]}%）
+                    </option>`).join("")}
+                  </select>
+                  ${project.unrecognized ? `<span class="text-orange">原业务类型无法识别，请确认归类。</span>` : ""}
+                </div>`).join("")}
+            </div>
+          </div>` : ""}
         ${draft.matched_projects.length ? `
           <div class="meta-strip" style="margin-bottom:12px;">
             <span>识别项目：</span>
@@ -455,6 +558,26 @@ function renderDraftConfirmCard(draft) {
           </div>
         ` : ""}
 
+        ${draft.baseline_drift_warnings.length ? `
+          <div class="banner banner-yellow" style="margin-bottom:12px;">
+            <div>
+              <strong>检测到批准基线与导入计划存在差异</strong>
+              ${draft.baseline_drift_warnings.map((warning) => `
+                <div><b>${esc(warning.project_name)}</b> · v${warning.baseline_version} · ${esc(warning.change_level)}
+                  ${alertBadge(warning.risk_alert_level)}
+                  <ul>${warning.changes.map((change) => `<li>${esc(change.label)}
+                    ${typeof change.approved !== "object" ? `${esc(change.approved)} → ${esc(change.proposed)}` : "有调整"}
+                    ${change.change_pct == null ? "" : `（${change.change_pct > 0 ? "+" : ""}${change.change_pct}%）`}
+                  </li>`).join("")}</ul>
+                </div>`).join("")}
+              <label><input type="checkbox" name="baseline_change_approved"> 已履行附件 10 变更审批</label>
+              <div class="form-field"><label>变更审批依据</label>
+                <input name="baseline_change_basis" placeholder="填写审批单或补充协议编号" disabled>
+              </div>
+              <p class="muted">未确认审批时保留原批准基线，并记录待审批差异。</p>
+            </div>
+          </div>` : ""}
+
         <div class="finding-list" style="margin-bottom:14px;">
           ${(() => {
             const rolesSet = new Set(draft.sheets.map((x) => x.role));
@@ -463,7 +586,15 @@ function renderDraftConfirmCard(draft) {
               received_amount: rolesSet.has("payment_plan") ? "可由「回款计划与实收」推导" : "",
             };
             return draft.sheets.map((s, idx) => {
-              const fields = ROLE_FIELDS[s.role] || [];
+              const periodFields = s.role === "cost_plan"
+                ? s.period_columns.map((key) => [key, key])
+                : [];
+              const fields = [...(ROLE_FIELDS[s.role] || []), ...periodFields];
+              const meta = s.sheet_meta || {};
+              const progressRows = s.role === "milestones" ? draft.progress_task_previews.filter(
+                (task) => task.source_ref.startsWith(`${draft.filename} / ${s.sheet_name}!Row `)
+              ) : [];
+              const sheetLabel = [meta.project_code, meta.project_name, meta.stat_month].filter(Boolean).join(" · ");
               const visibleMatched = fields.filter(([fkey]) => Boolean((s.mapping || {})[fkey])).length;
               const isEdited = Boolean(draftEditedSheets[s.sheet_name]);
               return `
@@ -475,6 +606,12 @@ function renderDraftConfirmCard(draft) {
                       <select data-sheet-role="${idx}" onclick="event.stopPropagation()" style="padding:3px 7px; border:1px solid var(--border-strong); border-radius:5px; font-size:12px;">
                         ${Object.entries(ROLE_LABELS).map(([k, v]) => `<option value="${k}" ${s.role === k ? "selected" : ""}>${esc(v)}</option>`).join("")}
                       </select>
+                      <select data-sheet-unit="${idx}" aria-label="${esc(s.sheet_name)} 金额单位" onclick="event.stopPropagation()">
+                        <option value="" ${!s.unitOverride ? "selected" : ""}>自动（${esc(s.amount_unit)}）</option>
+                        ${["元", "万元"].map((unit) => `<option value="${unit}" ${s.unitOverride === unit ? "selected" : ""}>${unit}</option>`).join("")}
+                      </select>
+                      ${s.attachment_hint ? `<span class="muted">${esc(s.attachment_hint)}</span>` : ""}
+                      ${sheetLabel ? `<span class="muted">${esc(sheetLabel)}</span>` : ""}
                       <span class="muted">已映射 ${visibleMatched} / ${fields.length} 字段${s.unmapped_headers && s.unmapped_headers.length ? ` · 原表未映射 ${s.unmapped_headers.length} 列` : ""}</span>
                       <span id="draft-sheet-edited-badge-${idx}" class="badge badge-黄 ${isEdited ? "" : "hidden"}">已原地修改</span>
                     </div>
@@ -486,6 +623,23 @@ function renderDraftConfirmCard(draft) {
                         <div id="draft-sheet-editor-${idx}"></div>
                       </div>
                     ` : ""}
+                    ${progressRows.length ? `<div class="table-wrap" style="margin-bottom:12px;">
+                      <table>
+                        <thead><tr><th>任务 / 原表阶段</th><th>阶段归属</th></tr></thead>
+                        <tbody>${progressRows.map((task) => `
+                          <tr>
+                            <td title="${esc(task.source_ref)}"><strong>${esc(task.task_name)}</strong>
+                              <div class="muted">${esc(task.project_name)} · ${esc(task.stage || "阶段未填")}</div>
+                            </td>
+                            <td><select name="task:${esc(task.key)}" aria-label="${esc(task.task_name)} 阶段归属">
+                              <option value="__auto__">${task.suggested_milestone
+                                ? `${esc(task.suggested_milestone)}（${esc(task.alignment)}）` : "待确认阶段归属"}</option>
+                              ${task.milestones.map((name) => `<option value="${esc(name)}">${esc(name)}</option>`).join("")}
+                              <option value="">保留为独立任务项</option>
+                            </select></td>
+                          </tr>`).join("")}</tbody>
+                      </table>
+                    </div>` : ""}
                     ${fields.length === 0 ? `<div class="muted">当前工作表已设为忽略。</div>` : `
                       <div class="form-grid">
                         ${fields.map(([fkey, flbl]) => {
@@ -519,8 +673,9 @@ function renderImportResultCard(res) {
     <div class="card" style="border-color:#15803d;">
       <div class="card-header">
         <h3>导入完成（批次 #${res.import_batch_id} · 截止 ${esc(res.data_as_of)}）</h3>
-        <span class="badge badge-ok">新建 ${res.created_count} / 更新 ${res.updated_count}</span>
+        <span class="badge badge-ok">新建 ${res.created_count} / 更新 ${res.updated_count} · ${esc(res.data_source_trust)}</span>
       </div>
+      ${res.warnings.length ? `<div class="banner banner-yellow"><ul>${res.warnings.map((message) => `<li>${esc(message)}</li>`).join("")}</ul></div>` : ""}
       <div class="table-wrap">
         <table>
           <thead><tr><th>项目名称 / 编号</th><th>最新风险等级</th><th>异常 / 缺失</th><th>较上期变化</th><th>操作</th></tr></thead>

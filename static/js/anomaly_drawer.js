@@ -1,8 +1,8 @@
 /** 异常解释抽屉：结论先行（默认单行摘要），按需展开（五问证据与溯源） */
 
-import { state, todayStr } from "./state.js?v=2.3.0";
-import { alertBadge, api, confirmAction, esc, fmtMoney, getOperator, toast } from "./api.js?v=2.3.0";
-import { renderMarkdown } from "./markdown.js?v=2.3.0";
+import { state, todayStr } from "./state.js?v=2.5.0";
+import { alertBadge, api, confirmAction, esc, fmtMoney, getOperator, toast } from "./api.js?v=2.5.0";
+import { renderMarkdown } from "./markdown.js?v=2.5.0";
 
 let onNavigateToDetail = () => {};
 let onAfterMutate = () => {};
@@ -66,7 +66,7 @@ export async function openAnomalyDrawer(projectId) {
   body.innerHTML = `<p class="muted">正在加载异常摘要与依据...</p>`;
 
   try {
-    const data = await api(`/api/projects/${projectId}/anomaly`);
+    const data = await api(`/api/projects/${projectId}/anomaly-panel`);
     const p = data.project;
     const d = data.diagnosis;
     const findings = data.findings || [];
@@ -94,7 +94,13 @@ export async function openAnomalyDrawer(projectId) {
         ${lc ? `<span>较上期 <strong>${esc(lc.overall_trend)}</strong></span>` : ""}
       </div>
 
-      <!-- 数据可信度提示（不可隐藏） -->
+      <div class="meta-strip" style="margin-bottom:12px;">
+        ${[["成本", "cost_trust"], ["确收", "revenue_trust"], ["开票", "invoice_trust"], ["实收", "receipt_trust"]]
+          .filter(([, key]) => data.metrics.trust_summary[key]).map(([label, key]) => `
+            <span class="badge ${data.metrics.trust_summary[key] === "财资部确认" ? "badge-ok" : "badge-status"}">
+              ${label} · ${esc(data.metrics.trust_summary[key])}
+            </span>`).join("")}
+      </div>
       ${gaps.length ? `
         <div class="banner banner-yellow" style="margin-bottom:12px;">
           <div>
@@ -135,19 +141,24 @@ export async function openAnomalyDrawer(projectId) {
 
       <!-- 次级区域：轻量跟进备忘 -->
       <details id="drawer-rect-details" class="sub-panel" style="margin-top:14px;">
-        <summary style="cursor:pointer; font-weight:600; font-size:12.5px; color:var(--text-secondary);">次级：管理备忘与存量整改记录（${data.rectification_items.length}）</summary>
+        <summary style="cursor:pointer; font-weight:600; font-size:12.5px; color:var(--text-secondary);">风险跟踪复核记录（附件 18 · ${data.rectification_items.length}）</summary>
         <div style="margin-top:10px;">
-          ${data.rectification_items.length === 0 ? `<p class="muted">暂无备忘记录。</p>` :
+          ${data.rectification_items.length === 0 ? `<p class="muted">暂无风险跟踪记录。</p>` :
             data.rectification_items.map((r) => `<div style="padding:8px 10px; border:1px solid var(--border); border-radius:6px; background:#fff; margin-bottom:8px; font-size:12.5px;">
               <div style="display:flex; justify-content:space-between; gap:8px;">
                 <strong>${esc(r.title)}</strong>
                 <span class="badge ${r.approval_status === "已闭环" ? "badge-ok" : "badge-status"}">${esc(r.approval_status)}</span>
               </div>
+              ${r.approval_status === "已闭环" ? `<div class="muted">${esc(r.measure_status)} · ${esc(r.control_result || "未填写控制结果")}</div>` : ""}
               <div class="muted" style="margin-top:3px;">${esc(r.rectification_plan || "")} · 责任人：${esc(r.owner || p.project_manager)} · 期限：${esc(r.due_date || "-")}</div>
               <div style="display:flex; gap:6px; margin-top:6px; align-items:center; flex-wrap:wrap;">
                 ${r.approval_status !== "已闭环" ? `
                   <input type="number" min="0" max="100" step="10" value="${r.progress_pct}" data-rect-pct="${r.id}" style="width:68px; padding:3px 6px; border:1px solid var(--border-strong); border-radius:5px;" />
-                  <button class="btn btn-secondary btn-sm" data-rect-save="${r.id}">更新进度</button>
+                  <select data-rect-measure="${r.id}" aria-label="措施完成情况">
+                    ${state.meta.risk_measure_statuses.map((value) => `<option value="${esc(value)}" ${value === r.measure_status ? "selected" : ""}>${esc(value)}</option>`).join("")}
+                  </select>
+                  <input data-rect-result="${r.id}" value="${esc(r.control_result)}" placeholder="风险控制结果">
+                  <button class="btn btn-secondary btn-sm" data-rect-save="${r.id}">保存复核</button>
                   <button class="btn btn-secondary btn-sm" data-rect-close="${r.id}">标记已处理</button>
                 ` : ""}
                 <button class="btn btn-danger btn-sm" data-rect-void="${r.id}" data-rect-title="${esc(r.title)}">作废</button>
@@ -162,7 +173,7 @@ export async function openAnomalyDrawer(projectId) {
               <div class="form-field" style="grid-column:1 / -1;"><label>备忘标题 *</label><input name="title" required placeholder="例如：周会核实外协超支与中期款进展" /></div>
               <div class="form-field" style="grid-column:1 / -1;"><label>备忘说明 *</label><textarea name="rectification_plan" rows="2" required></textarea></div>
             </div>
-            <button class="btn btn-secondary btn-sm" type="submit" style="margin-top:8px;">保存备忘</button>
+            <button class="btn btn-secondary btn-sm" type="submit" style="margin-top:8px;">登记跟踪记录</button>
           </form>
         </div>
       </details>
@@ -212,7 +223,7 @@ export async function openAnomalyDrawer(projectId) {
               if (formRect.querySelector("[name='rectification_plan']")) formRect.querySelector("[name='rectification_plan']").value = sug.rectification_plan;
               formRect.scrollIntoView({ behavior: "smooth", block: "center" });
             }
-            toast("已将 AI 核查建议回填至下方备忘表单，核对后点击「保存备忘」即可落库");
+            toast("已将 AI 核查建议回填至下方备忘表单，核对后点击「登记跟踪记录」即可落库");
           });
         }
       } catch (err) {
@@ -231,9 +242,14 @@ export async function openAnomalyDrawer(projectId) {
         try {
           await api(`/api/changes/${rid}/handle`, {
             method: "POST",
-            body: JSON.stringify({ approval_status: pct >= 100 ? "已闭环" : "整改中", progress_pct: pct, operator: getOperator(), reason: `更新跟进进度为 ${pct}%` }),
+            body: JSON.stringify({
+              approval_status: pct >= 100 ? "已闭环" : "整改中", progress_pct: pct,
+              measure_status: body.querySelector(`[data-rect-measure="${rid}"]`).value,
+              control_result: body.querySelector(`[data-rect-result="${rid}"]`).value,
+              operator: getOperator(), reason: "更新附件 18 风险跟踪复核",
+            }),
           });
-          toast("进度已更新");
+          toast("复核记录已保存");
           openAnomalyDrawer(projectId);
           onAfterMutate();
         } catch (err) { toast(err.message, "err"); }
@@ -246,7 +262,12 @@ export async function openAnomalyDrawer(projectId) {
         try {
           await api(`/api/changes/${rid}/handle`, {
             method: "POST",
-            body: JSON.stringify({ approval_status: "已闭环", progress_pct: 100, operator: getOperator(), reason: "标记备忘已处理" }),
+            body: JSON.stringify({
+              approval_status: "已闭环", progress_pct: 100,
+              measure_status: body.querySelector(`[data-rect-measure="${rid}"]`).value,
+              control_result: body.querySelector(`[data-rect-result="${rid}"]`).value,
+              operator: getOperator(), reason: "完成附件 18 风险复核",
+            }),
           });
           toast("已标记处理");
           openAnomalyDrawer(projectId);

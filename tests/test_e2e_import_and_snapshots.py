@@ -45,7 +45,7 @@ def _build_period1_xlsx() -> bytes:
         "回款计划与实收": [
             ["项目编号", "回款节点", "计划回款日期", "计划回款金额", "实际回款金额", "实际回款日期"],
             ["XM-E2E-001", "首付款(30%)", "2026-01-15", 1500000, 1500000, "2026-01-20"],
-            ["XM-E2E-001", "中期款(40%)", "2026-03-15", 2000000, 0, ""],  # 截至6/30逾期3个自然月15天 -> 橙灯重点督办
+            ["XM-E2E-001", "中期款(40%)", "2026-03-15", 2000000, 0, ""],  # 截至6/30逾期3个自然月15天 -> 黄灯重点督办
             ["XM-E2E-001", "终验尾款(30%)", "2026-09-30", 1500000, 0, ""],
         ],
     })
@@ -62,7 +62,7 @@ class TestE2EImportAndCounterexamples(unittest.TestCase):
     def tearDown(self) -> None:
         self._td.cleanup()
 
-    def _import_xlsx(self, filename: str, content: bytes, as_of: str, scope: str = "cumulative", note: str = "") -> dict:
+    def _import_xlsx(self, filename: str, content: bytes, as_of: str, scope: str = "cumulative", note: str = "", **options) -> dict:
         parsed = self.imports.parse_workbook(filename, content, operator="测试项目经理")
         return self.imports.confirm_import(
             parsed["draft_token"],
@@ -71,6 +71,7 @@ class TestE2EImportAndCounterexamples(unittest.TestCase):
             amount_scope=scope,
             operator="测试项目经理",
             note=note,
+            **options,
         )
 
     def test_scenarios_abc_and_dashboard_detail_consistency(self) -> None:
@@ -145,16 +146,28 @@ class TestE2EImportAndCounterexamples(unittest.TestCase):
                 ["XM-E2E-001", "其他直接费(差旅/招待/交通)", 200000, 150000],
             ],
         })
-        res2 = self._import_xlsx("p2_raise_budget.xlsx", p2_bytes, as_of="2026-07-15")
+        parsed = self.imports.parse_workbook("p2_raise_budget.xlsx", p2_bytes)
+        self.assertEqual(parsed["baseline_drift_warnings"][0]["change_level"], "重大变更")
+        self.imports.confirm_import(parsed["draft_token"], data_as_of="2026-07-15")
+        blocked = self.queries.get_project_detail(pid)
+        self.assertEqual(blocked["current_baseline"]["version"], 1)
+        self.assertEqual(blocked["metrics"]["target_cost"], 4_000_000.0)
+        self.assertIn("baseline:unapproved_drift", {finding["finding_key"] for finding in blocked["findings"]})
+        self.assertTrue(blocked["latest_change"]["baseline_adjustment_flags"])
+        res2 = self._import_xlsx("p2_raise_budget.xlsx", p2_bytes, as_of="2026-07-15",
+                                 baseline_change_approved=True, baseline_change_basis="BG-001")
         comp = res2["projects"][0]["comparison"]
         self.assertTrue(comp["budget_only_raised"])
         cost_rc = next(r for r in comp["risk_changes"] if r["finding_key"] == "cost:actual_overrun")
-        self.assertEqual(cost_rc["status"], "基线调整所致变化（非经营改善）")
+        self.assertEqual(cost_rc["status"], "合法基线变更所致变化（非经营改善）")
         # 确认原始基线 v1 仍为 400万，且相对原始基线偏差仍为 +7.5%
         detail = self.queries.get_project_detail(pid, as_of=date(2026, 7, 15))
         self.assertEqual(detail["metrics"]["original_target_cost"], 4_000_000.0)
         self.assertEqual(detail["metrics"]["target_cost"], 5_000_000.0)
         self.assertEqual(detail["metrics"]["vs_original_cost_overrun_pct"], 7.5)
+        self.assertFalse(detail["metrics"]["unapproved_drift"])
+        self.assertEqual(detail["current_baseline"]["linked_change_id"], detail["changes_and_risks"][0]["id"])
+        self.assertEqual(detail["changes_and_risks"][0]["description"], "BG-001")
 
     def test_counterexample_2_schedule_only_extended(self) -> None:
         """反例 2：仅延长计划工期，实际进度未变 -> 绝不能判定为进度改善。"""
@@ -171,11 +184,16 @@ class TestE2EImportAndCounterexamples(unittest.TestCase):
                 ["XM-SCH-01", "工期反例测试", 3000000, 2400000, 200, 160, "2026-07-15"],  # 仅放宽计划工期到 200 天！
             ],
         })
-        res2 = self._import_xlsx("sch_p2.xlsx", p2, as_of="2026-07-15")
+        blocked = self._import_xlsx("sch_p2.xlsx", p2, as_of="2026-07-15")
+        detail = self.queries.get_project_detail(blocked["projects"][0]["project_id"])
+        self.assertEqual(detail["metrics"]["schedule"]["planned_duration_days"], 100)
+        self.assertEqual(detail["metrics"]["unapproved_drift"]["changes"][0]["proposed"], 200)
+        res2 = self._import_xlsx("sch_p2.xlsx", p2, as_of="2026-07-15",
+                                 baseline_change_approved=True, baseline_change_basis="BG-002")
         comp = res2["projects"][0]["comparison"]
         self.assertTrue(comp["schedule_only_extended"])
         sch_rc = next(r for r in comp["risk_changes"] if r["finding_key"] == "schedule:delay")
-        self.assertEqual(sch_rc["status"], "基线调整所致变化（非经营改善）")
+        self.assertEqual(sch_rc["status"], "合法基线变更所致变化（非经营改善）")
         self.assertEqual(comp["overall_trend"], "仅基线调整（经营未实质改善）")
 
     def test_counterexample_3_and_4_partial_receipt_and_no_future_contamination(self) -> None:

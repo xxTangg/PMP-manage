@@ -1,17 +1,17 @@
 /** 前端入口引导：路由切换与视图调度 */
 
-import { state, VIEW_META } from "./state.js?v=2.3.0";
-import { api, refreshProjectsCache, toast } from "./api.js?v=2.3.0";
-import { initAnomalyDrawer } from "./anomaly_drawer.js?v=2.3.0";
-import { initAIAssistant } from "./assistant.js?v=2.3.0";
-import { setupAIBriefingModal, setupNewProjectModal } from "./modals.js?v=2.3.0";
-import { renderDashboard } from "./views/dashboard.js?v=2.3.0";
-import { renderImportsView } from "./views/imports.js?v=2.3.0";
-import { renderProjectsList } from "./views/projects.js?v=2.3.0";
-import { renderProjectDetail } from "./views/detail.js?v=2.3.0";
-import { renderTimesheetView } from "./views/timesheet.js?v=2.3.0";
-import { renderSettlementView } from "./views/settlement.js?v=2.3.0";
-import { renderGovernanceView } from "./views/governance.js?v=2.3.0";
+import { state, VIEW_META } from "./state.js?v=2.5.0";
+import { api, refreshProjectsCache, toast } from "./api.js?v=2.5.0";
+import { initAnomalyDrawer } from "./anomaly_drawer.js?v=2.5.0";
+import { initAIAssistant } from "./assistant.js?v=2.5.0";
+import { setupAIBriefingModal, setupNewProjectModal } from "./modals.js?v=2.5.0";
+import { renderDashboard } from "./views/dashboard.js?v=2.5.0";
+import { renderImportsView } from "./views/imports.js?v=2.5.0";
+import { renderProjectsList } from "./views/projects.js?v=2.5.0";
+import { renderProjectDetail } from "./views/detail.js?v=2.5.0";
+import { renderTimesheetView } from "./views/timesheet.js?v=2.5.0";
+import { renderSettlementView } from "./views/settlement.js?v=2.5.0";
+import { renderGovernanceView } from "./views/governance.js?v=2.5.0";
 
 export function switchView(viewName, projectId) {
   state.currentView = viewName;

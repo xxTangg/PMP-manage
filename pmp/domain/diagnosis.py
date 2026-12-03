@@ -75,6 +75,12 @@ def collect_data_gaps(
             "impact_dimensions": ["进度风险"],
         })
 
+    if any(node.get("attachment_15") and node.get("amount") is None for node in (baseline.payment_plan if baseline else [])):
+        gaps.append({
+            "gap_key": "attachment_15_missing_planned_receivable", "severity": "高",
+            "field": "计划回款金额", "message": "附件 15 缺少计划回款金额，请补齐计划应收金额以启用逾期账龄计算。",
+            "impact_dimensions": ["回款风险"],
+        })
     if receivable_eval.get("assessment_status") == "data_missing":
         gaps.append({
             "gap_key": "missing_payment_plan",
@@ -115,6 +121,50 @@ def collect_data_gaps(
                 "impact_dimensions": ["全维度"],
             })
 
+    for kind, coverage in cost_eval.get("ledger_coverage", {}).items():
+        count = coverage["superseded_flow_count"]
+        if count:
+            gaps.append({
+                "gap_key": f"covered_ledger_flows:{kind}", "severity": "低", "field": kind,
+                "message": f"已以截止 {coverage['cutoff']} 的累计台账为准，自动忽略此前 {count} 条流水防重复计入。",
+                "impact_dimensions": [kind], "informational": True,
+            })
+    for label, key in (("成本", "cost_trust"), ("收入", "revenue_trust")):
+        if key in cost_eval.get("reported_only_dimensions", []):
+            gaps.append({
+                "gap_key": f"reported_{key}", "severity": "低", "field": label,
+                "message": f"当前{label}为项目填报口径，尚未经财资部月度核算确认。",
+                "impact_dimensions": [label], "informational": True,
+            })
+    labor = cost_eval.get("labor_crosscheck") or {}
+    if labor.get("has_allocations") and not labor.get("has_cost_ledger"):
+        allocated = sum(row["allocated_amount"] for row in labor["staff_amounts"])
+        gaps.append({
+            "gap_key": "labor:missing_cost_ledger", "severity": "中", "field": "人工成本核查",
+            "message": f"已收到附件 9 人工分摊 {_fmt_wan(allocated)}，请补传附件 13 全成本台账。",
+            "impact_dimensions": ["人工成本核查"],
+        })
+    if labor.get("overhead_overlap_amount"):
+        gaps.append({
+            "gap_key": "labor:overhead_double_count", "severity": "低", "field": "人工与公摊口径",
+            "message": (
+                f"台账同时记录自有员工成本与公摊成本 {_fmt_wan(labor['overhead_overlap_amount'])}。"
+                "请按第 30 条核对内部人天单价包含的公共成本与公摊范围。"
+            ),
+            "impact_dimensions": ["成本结构归因"], "informational": True,
+        })
+    if baseline and (tasks := baseline.source_meta.get("unaligned_tasks")):
+        gaps.append({
+            "gap_key": "progress:unaligned_tasks", "severity": "低", "field": "进度任务归属",
+            "message": f"存在 {len(tasks)} 条未对齐基线里程碑的进度任务，可在数据依据查看原表行。",
+            "impact_dimensions": ["进度风险"],
+        })
+    if missing := cost_eval.get("missing_custom_fields"):
+        gaps.append({
+            "gap_key": "missing_custom_fields", "severity": "低", "field": "自定义管理字段",
+            "message": f"当前阶段「{project.status}」待补充：{'、'.join(missing)}。",
+            "missing_fields": missing, "impact_dimensions": ["数据完整性"], "informational": True,
+        })
     return gaps
 
 
@@ -223,7 +273,8 @@ def build_structured_findings(
             "impact_metric_value": float(cost_eval["estimated_margin_rate"]),
             "calculation_basis": (
                 f"预计毛利率 = (合同额 {_fmt_wan(cost_eval['contract_amount'])} - {basis_name} {_fmt_wan(basis_cost)}) "
-                f"/ 合同额 {_fmt_wan(cost_eval['contract_amount'])} = {cost_eval['estimated_margin_rate']:.2f}%（底线：3%，行业控制线：{cost_eval['target_margin_rate']:.1f}%）。"
+                f"/ 合同额 {_fmt_wan(cost_eval['contract_amount'])} = {cost_eval['estimated_margin_rate']:.2f}%（三级橙灯阈值：3%，行业控制线：{cost_eval['target_margin_rate']:.1f}%）。"
+                f"{cost_eval.get('margin_calculation_basis', '按含税合同额与全成本测算')}。"
             ),
             "policy_clause": "《销售项目管理办法》第5条、第44条",
             "verify_actions": [
@@ -235,7 +286,10 @@ def build_structured_findings(
 
     # 2. 进度风险（优先关键里程碑延期，再结合总工期消耗）
     sch_lvl = schedule_eval.get("alert_level", "未评估")
-    if sch_lvl in ("黄", "橙", "红"):
+    if sch_lvl in ("黄", "橙", "红") or any(
+        m.get("is_final_acceptance") and m.get("delay_calendar_months", 0) >= 1
+        for m in schedule_eval.get("milestones", [])
+    ):
         delayed_ms = [m for m in schedule_eval.get("milestones", []) if m.get("is_delayed")]
         ms_desc = "、".join(f"「{m['name']}」(延期{m['delay_days']}天)" for m in delayed_ms[:3])
         dur_adj_note = ""
@@ -262,8 +316,11 @@ def build_structured_findings(
             "impact_amount": 0.0,
             "impact_metric_value": float(max(schedule_eval["max_milestone_delay_days"], max(0, schedule_eval["delay_days"]))),
             "calculation_basis": (
-                f"里程碑延期 = 截止日({cost_eval['as_of_date']}) - 计划完成日（阈值：≥30天黄/≥60天橙/≥90天红）；"
+                ("；".join(dict.fromkeys(m.get("calculation_basis", "") for m in delayed_ms)) + "。 " if delayed_ms else "")
+                + "终验满 1/2/3/6 个自然月对应蓝/黄/橙/红。"
+                + (
                 f"总工期滞后率 = ({schedule_eval['actual_elapsed_days']} - {schedule_eval['planned_duration_days']}) / {schedule_eval['planned_duration_days']} = {schedule_eval['delay_ratio_pct']:+.2f}%（阈值：25%/50%/75%）。"
+                if schedule_eval.get("delay_ratio_reliable") else "缺少可评估的总工期计划。")
             ),
             "policy_clause": "《销售项目管理办法》第17条、第44条",
             "verify_actions": [
@@ -275,7 +332,7 @@ def build_structured_findings(
 
     # 3. 回款逾期风险（自然月精确计算 + 节点精准匹配）
     rec_lvl = receivable_eval.get("alert_level", "未评估")
-    if rec_lvl in ("黄", "橙", "红"):
+    if receivable_eval.get("total_overdue_amount", 0) > 0:
         overdue_nodes = [n for n in receivable_eval.get("items", []) if n.get("overdue_calendar_months", 0) >= 1 and n.get("unpaid_amount", 0) > 0]
         rec_refs = _collect_ledger_sources(ledgers, ("回款到账",)) or [default_src]
         node_desc = "、".join(
@@ -300,7 +357,7 @@ def build_structured_findings(
             "impact_metric_value": float(receivable_eval["total_overdue_amount"]),
             "calculation_basis": (
                 f"按自然月计算各未结清节点逾期时长（仅计入截止日 {receivable_eval['as_of_date']} 及以前到账的回款，"
-                f"匹配方式：{receivable_eval['allocation_mode']}）；督办分档：≥1月黄/≥3月橙/≥6月红(项目管理部)/≥9月红(公司层面)。"
+                f"匹配方式：{receivable_eval['allocation_mode']}）；督办分档：满1月蓝/满3月黄/满6月橙/满9月红。"
             ),
             "policy_clause": "《销售项目管理办法》第49条、第44条",
             "verify_actions": [
@@ -312,7 +369,7 @@ def build_structured_findings(
 
     # 4. 分包借款超 90 天红线
     loan = cost_eval.get("subcontract_loan") or {}
-    if loan.get("alert_level") in ("黄", "橙", "红"):
+    if loan.get("max_loan_days", 0) >= 60 and loan.get("outstanding_loan_amount", 0) > 0:
         loan_refs = _collect_ledger_sources(ledgers, ("分包借款", "借款冲抵")) or [default_src]
         findings.append({
             "finding_key": "loan:subcontract_90d",
@@ -356,6 +413,166 @@ def build_structured_findings(
             "source_refs": [default_src],
         })
 
+    def add_finding(key, risk, level, title, fact, impact, basis, clause, actions,
+                    amount=0.0, value=0.0, sources=None, nature="已发生事实"):
+        findings.append({
+            "finding_key": key, "risk_type": risk, "risk_nature": nature,
+            "alert_level": level, "supervision_level": "项目管理部核查",
+            "title": title, "fact": fact, "impact": impact, "calculation_basis": basis,
+            "policy_clause": clause, "verify_actions": actions, "source_refs": sources or [bl_src],
+            "impact_amount": amount, "impact_metric_value": value,
+        })
+
+    period = cost_eval.get("period_plan") or {}
+    period_checks = (
+        ("截至本期累计", period.get("period_plan_variance_pct"), period.get("cum_planned_cost_to_date"),
+         cost_eval["actual_cost"], period.get("cumulative_alert_level")),
+        ("本期", period.get("current_period_variance_pct"), period.get("period_planned_cost"),
+         period.get("period_actual_cost"), period.get("current_alert_level")),
+    )
+    breaches = [check for check in period_checks if check[4] in ("橙", "红")]
+    if breaches:
+        label, ratio, plan, actual, level = max(breaches, key=lambda check: check[1])
+        difference = round(actual - plan, 2)
+        add_finding(
+            "cost:period_plan_overrun", "成本风险", level, f"{label}成本超同期计划 {ratio:.2f}%",
+            f"{label}计划成本 {_fmt_wan(plan)}，实际成本 {_fmt_wan(actual)}。",
+            f"同期成本超支 {_fmt_wan(difference)}，请核查支出是否超出当期交付节奏。",
+            "以同期计划为分母，按（实际成本 − 同期计划成本）/ 同期计划成本计算。",
+            "《销售项目管理办法》第37条，附件8、13",
+            ["核对分月成本计划、附件 13 本期实际及付款或入账提前事项。"],
+            difference, ratio, list(dict.fromkeys([bl_src, *_collect_ledger_sources(ledgers, ("实际成本",))])),
+        )
+
+    bid = cost_eval.get("bid_budget", 0)
+    target = cost_eval["target_cost"]
+    if bid > 0 and round(target - bid * 1.05, 2) > 0:
+        add_finding(
+            "cost:bid_to_target_drift", "成本风险", "黄", "立项目标成本超投标预算",
+            f"投标预算 {_fmt_wan(bid)}，立项目标成本 {_fmt_wan(target)}。",
+            f"两者相差 {_fmt_wan(target - bid)}，盈利空间可能收窄。",
+            "立项目标成本高于投标预算 5% 时提示核查。", "《销售项目管理办法》第36条",
+            ["核对投标概算、立项范围及成本编制假设。"], target - bid, round((target / bid - 1) * 100, 2),
+        )
+
+    funnel = cost_eval.get("commercial_funnel") or {}
+    if funnel:
+        submitted, approved, deducted = (funnel[key] for key in (
+            "submitted_settlement_amount", "approved_settlement_amount", "deducted_settlement_amount",
+        ))
+        rate = funnel["deduction_rate_pct"]
+        settlement_refs = funnel["settlement_sources"]
+        if rate is not None and rate >= 10:
+            add_finding(
+                "settlement:high_deduction", "结算风险", "红" if rate >= 20 else "橙", f"过程结算审减 {rate:.2f}%",
+                f"累计申报 {_fmt_wan(submitted)}，审定 {_fmt_wan(approved)}，审减 {_fmt_wan(deducted)}。",
+                f"需核对审减对可确认收入和项目利润的影响，涉及 {_fmt_wan(deducted)}。",
+                "审减率 = 累计审减金额 / 累计申报金额。满 10% 橙，满 20% 红。",
+                "《销售项目管理办法》第36条，附件16",
+                ["逐项核对结算申报、甲方审定单和扣减理由。"], deducted, rate, settlement_refs,
+            )
+        issues, checks = [], []
+        if funnel["settlement_count"] and funnel["recognized_revenue"] > approved * 1.05:
+            issues.append(f"已确收 {_fmt_wan(funnel['recognized_revenue'])}，超过审定结算金额的 105%")
+            checks.append("核查确收是否超前于甲方结算确认。")
+        invoiced = funnel["invoiced_amount"]
+        if approved - invoiced > 100000 or (funnel["contract_amount"] > 0 and approved - invoiced > funnel["contract_amount"] * .10):
+            issues.append(f"审定未开票差额 {_fmt_wan(approved - invoiced)}")
+            checks.append("核查已审定结算尚未开票的原因和预计开票日期。")
+        for node in receivable_eval.get("items", []):
+            if node.get("overdue_days", 0) <= 0 or node["unpaid_amount"] <= 0 or node["invoiced_amount"] is None:
+                continue
+            if node["invoiced_amount"] < node["planned_amount"]:
+                label = "未开票逾期" if node["invoiced_amount"] <= 0 else "未足额开票逾期"
+                issues.append(f"「{node['name']}」{label}，未收 {_fmt_wan(node['unpaid_amount'])}")
+                if "核查对应节点验收手续与开票进度。" not in checks:
+                    checks.append("核查对应节点验收手续与开票进度。")
+            else:
+                issues.append(f"「{node['name']}」已开票逾期，未收 {_fmt_wan(node['unpaid_amount'])}")
+                if "核查客户付款审批与付款计划。" not in checks:
+                    checks.append("核查客户付款审批与付款计划。")
+        if issues:
+            add_finding(
+                "commercial:funnel_gap", "商业漏斗", "黄", "结算、确收、开票与回款衔接核查",
+                "；".join(issues) + "。", "核对合同节点的结算、开票和付款条件及预计到账时间。",
+                "比较确收与审定金额、审定未开票差额，并按逾期节点检查已开票金额。",
+                "《销售项目管理办法》第36条、第49条，附件14–16", checks,
+                sources=list(dict.fromkeys([bl_src, *settlement_refs, *_collect_ledger_sources(ledgers, ("收入确认", "开票记录", "回款到账"))])),
+                nature="已确认金额与待核查事项",
+            )
+
+    drift = cost_eval.get("unapproved_drift") or {}
+    if drift:
+        changes = "、".join(change["label"] for change in drift["changes"])
+        add_finding(
+            "baseline:unapproved_drift", "基线变更", "橙", "检测到未经审批的基线调整",
+            f"本次导入拟调整{changes}，系统保留已批准基线 v{drift['baseline_version']}。",
+            "经营考核继续使用已批准的预算、工期和里程碑计划。",
+            "将本次导入计划与当前已批准基线比较，并以原始基线 v1 判定建议变更等级。",
+            "《销售项目管理办法》第11条、第14条，附件10",
+            ["核对差异并履行附件 10 变更审批后，再确认基线升版。"],
+            sources=[drift.get("source_ref") or bl_src],
+        )
+    if cost_eval.get("abnormal_close_cost_risk"):
+        add_finding(
+            "cost:abnormal_close", "成本风险", "红", "异常关闭项目存在未回收成本",
+            f"项目已终止或获批异常关闭，累计发生成本 {_fmt_wan(cost_eval['actual_cost'])}，实收为零。",
+            "已发生成本面临回收风险。", "异常关闭且累计实际成本大于零、实收小于或等于零。",
+            "《销售项目管理办法》第10条、第44条", ["核对已发生成本及剩余追偿、结算安排。"],
+            amount=cost_eval["actual_cost"],
+        )
+
+    labor = cost_eval.get("labor_crosscheck") or {}
+    mismatches = [row for row in labor.get("staff_amounts", []) if row["alert_level"]]
+    if mismatches:
+        gap_amount = sum(abs(row["difference_amount"]) for row in mismatches)
+        details = "，".join(
+            f"{row['staff_type']}分摊 {_fmt_wan(row['allocated_amount'])}、成本台账 {_fmt_wan(row['cost_ledger_amount'])}"
+            for row in mismatches
+        )
+        add_finding(
+            "labor:allocation_mismatch", "人工成本核查",
+            max((row["alert_level"] for row in mismatches), key=ALERT_SEVERITY.get),
+            "人工分摊与成本台账金额不一致", details + "。",
+            f"分科目差额绝对值合计 {_fmt_wan(gap_amount)}。",
+            "按用工类型区分附件 9 与附件 13。差额大于 5,000 元与台账金额 5% 的较大值判黄，超过 15% 判橙。",
+            "《销售项目管理办法》第30、32、36条，附件9、13",
+            ["逐项核对分摊签批、入账月份和人工成本科目。"], gap_amount, gap_amount, labor["source_refs"],
+        )
+    if labor.get("unconfirmed_months"):
+        add_finding(
+            "labor:unconfirmed_dual_sign", "人工成本核查", "黄", "人工分摊超期未双签",
+            f"{'、'.join(labor['unconfirmed_months'])} 的分摊 {_fmt_wan(labor['unconfirmed_amount'])} 超过报送日，尚无双签或财资部确认。",
+            "分摊金额需在月度成本核算前复核。", "以分摊月次月 12 日为截止日期。",
+            "《销售项目管理办法》第31、32条，附件9",
+            ["核对项目管理部及企管或经营管理部签审记录。"],
+            labor["unconfirmed_amount"], labor["unconfirmed_amount"], labor["source_refs"],
+        )
+    if level := labor.get("overburn_alert_level"):
+        avg = labor["average_progress_pct"]
+        progress = f"，平均进度 {avg:g}%" if avg is not None else ""
+        add_finding(
+            "labor:person_day_overburn", "人工成本核查", level, "投入人天超出交付计划或进度",
+            f"累计投入 {labor['used_person_days']:g} 人天，计划 {labor['planned_person_days']:g} 人天"
+            f"，消耗率 {labor['burn_rate_pct']:g}%{progress}。",
+            "剩余交付工作可能面临人工投入不足。",
+            "同一月份优先使用附件 12 工时人天，缺失时采用附件 9。消耗率超过 100% 或领先进度至少 25 个百分点为黄，超过 120% 为橙。",
+            "《销售项目管理办法》第28、29条，附件6、9、12",
+            ["核对延期任务和剩余工时，复核人员投入计划。"], value=labor["burn_rate_pct"], sources=labor["source_refs"],
+        )
+    if loan.get("priority_offset_violated"):
+        add_finding(
+            "loan:unoffset_after_receipt", "资金风险", loan["alert_level"], "回款后未优先冲抵分包借款",
+            f"{loan['oldest_unpaid_loan_date']} 借款后收到客户回款 {_fmt_wan(loan['receipts_after_loan'])}，"
+            f"尚有 {_fmt_wan(loan['outstanding_loan_amount'])} 分包借款未冲抵。",
+            f"可用于冲抵的未冲抵回款为 {_fmt_wan(loan['unoffset_receipt_after_loan'])}。",
+            "按实际到账日期汇总最早未清借款日之后的回款，并扣除同期借款冲抵。",
+            "《销售项目管理办法》第27条",
+            ["核对回款与冲抵凭证，落实优先清偿分包借款。"],
+            loan["unoffset_receipt_after_loan"], loan["unoffset_receipt_after_loan"],
+            _collect_ledger_sources(ledgers, ("分包借款", "借款冲抵", "回款到账")),
+        )
+
     findings.sort(key=lambda x: (-ALERT_SEVERITY.get(x["alert_level"], 0), -float(x.get("impact_amount", 0.0))))
     return findings
 
@@ -370,10 +587,10 @@ def build_cross_risk_correlations(
     keys = {f["finding_key"] for f in findings}
     correlations: List[Dict[str, Any]] = []
 
-    has_cost = bool(keys & {"cost:actual_overrun", "cost:eac_forecast", "cost:margin_risk"})
+    has_cost = bool(keys & {"cost:actual_overrun", "cost:eac_forecast", "cost:margin_risk", "cost:period_plan_overrun"})
     has_schedule = "schedule:delay" in keys
     has_overdue = "receivable:overdue" in keys
-    has_loan = "loan:subcontract_90d" in keys
+    has_loan = bool(keys & {"loan:subcontract_90d", "loan:unoffset_after_receipt"})
 
     if has_schedule and has_overdue:
         correlations.append({
@@ -440,8 +657,8 @@ def compare_snapshots(prev_snap: Dict[str, Any], curr_snap: Dict[str, Any]) -> D
     if prev_scope != curr_scope:
         warnings.append(f"金额统计口径发生变化（上期「{prev_scope}」 vs 本期「{curr_scope}」），请核对金额差异是否受口径影响。")
 
-    prev_gap_keys = {g.get("gap_key") for g in (prev_snap.get("data_gaps") or [])}
-    curr_gap_keys = {g.get("gap_key") for g in (curr_snap.get("data_gaps") or [])}
+    prev_gap_keys = {g.get("gap_key") for g in (prev_snap.get("data_gaps") or []) if not g.get("informational")}
+    curr_gap_keys = {g.get("gap_key") for g in (curr_snap.get("data_gaps") or []) if not g.get("informational")}
     if prev_gap_keys != curr_gap_keys:
         added_gaps = curr_gap_keys - prev_gap_keys
         resolved_gaps = prev_gap_keys - curr_gap_keys
@@ -490,7 +707,10 @@ def compare_snapshots(prev_snap: Dict[str, Any], curr_snap: Dict[str, Any]) -> D
 
     # 基线调整与业务实质识别（反例防御核心）
     baseline_flags: List[str] = []
-    budget_only_raised = delta_target > 0.01 and delta_actual >= -0.01 and (delta_eac is None or delta_eac >= -0.01)
+    if curr_m.get("unapproved_drift"):
+        baseline_flags.append("存在未经审批的计划调整（已拦截未生效，仍按原基线考核）。")
+    approved_version_changed = int(curr_snap.get("current_baseline_version", 1)) > int(prev_snap.get("current_baseline_version", 1))
+    budget_only_raised = approved_version_changed and delta_target > 0.01 and delta_actual >= -0.01 and (delta_eac is None or delta_eac >= -0.01)
     if budget_only_raised:
         baseline_flags.append(
             f"预算基线上调 {_fmt_wan(delta_target)}（从 {_fmt_wan(prev_target)} 调至 {_fmt_wan(curr_target)}），"
@@ -499,10 +719,29 @@ def compare_snapshots(prev_snap: Dict[str, Any], curr_snap: Dict[str, Any]) -> D
     elif abs(delta_target) > 0.01:
         baseline_flags.append(f"目标成本基线变动 {_fmt_wan(delta_target)}（{_fmt_wan(prev_target)} → {_fmt_wan(curr_target)}）。")
 
-    schedule_only_extended = delta_planned_days > 0 and delta_ms_done <= 0 and curr_ms_delay >= prev_ms_delay and delta_elapsed_days >= 0
+    prev_milestones = {node["name"]: node for node in prev_sch.get("milestones", [])}
+    comparable_milestones = [
+        (prev_milestones[node["name"]], node) for node in curr_sch.get("milestones", []) if node["name"] in prev_milestones
+    ]
+    milestones_extended = any(
+        (latest.get("planned_end") or "") > (previous.get("planned_end") or "") > ""
+        for previous, latest in comparable_milestones
+    )
+    progress_advanced = delta_ms_done > 0 or any(
+        (latest.get("progress_pct") or 0) > (previous.get("progress_pct") or 0)
+        for previous, latest in comparable_milestones
+    )
+    schedule_only_extended = (
+        approved_version_changed and (delta_planned_days > 0 or milestones_extended)
+        and not progress_advanced and delta_elapsed_days >= 0
+    )
+    schedule_change = (
+        f"计划工期延长 +{delta_planned_days} 天（{prev_planned_days}天 → {curr_planned_days}天）"
+        if delta_planned_days > 0 else "里程碑计划完成日推后"
+    )
     if schedule_only_extended:
         baseline_flags.append(
-            f"计划工期延长 +{delta_planned_days} 天（{prev_planned_days}天 → {curr_planned_days}天），"
+            f"{schedule_change}，"
             f"但实际进度与里程碑完成情况未见推进；滞后比例下降系计划放宽所致，并非实际进度改善。"
         )
     elif delta_planned_days != 0:
@@ -578,11 +817,14 @@ def compare_snapshots(prev_snap: Dict[str, Any], curr_snap: Dict[str, Any]) -> D
         elif pf is not None and cf is None:
             # 区分真实解除 vs 仅因提高预算/延长工期而消失
             if k in ("cost:actual_overrun", "cost:eac_forecast") and budget_only_raised:
-                status_lbl = "基线调整所致变化（非经营改善）"
+                status_lbl = "合法基线变更所致变化（非经营改善）"
                 expl = f"预警消失系目标成本上调 {_fmt_wan(delta_target)} 所致，实际成本并未下降，不判定为经营改善。"
             elif k == "schedule:delay" and schedule_only_extended:
-                status_lbl = "基线调整所致变化（非经营改善）"
-                expl = f"预警消失系计划工期延长 +{delta_planned_days} 天所致，实际进度未推进，不判定为经营改善。"
+                status_lbl = "合法基线变更所致变化（非经营改善）"
+                expl = f"预警消失系{schedule_change}所致，未观察到实际进度推进。"
+            elif k == "baseline:unapproved_drift" and approved_version_changed:
+                status_lbl = "合法基线变更所致变化（非经营改善）"
+                expl = "本期已记录合法基线升版并清除未批差异。"
             else:
                 status_lbl = "已解除"
                 expl = f"上期为 {pf['alert_level']}灯，本期已低于预警阈值。"
@@ -602,15 +844,17 @@ def compare_snapshots(prev_snap: Dict[str, Any], curr_snap: Dict[str, Any]) -> D
             c_val = float(cf.get("impact_metric_value", 0.0) or 0.0)
 
             if k == "receivable:overdue":
-                if curr_overdue > prev_overdue + 0.01 or c_sev > p_sev:
+                if curr_overdue > prev_overdue + 0.01:
                     st, ex = "恶化", f"逾期金额由 {_fmt_wan(prev_overdue)} 增至 {_fmt_wan(curr_overdue)}。"
                 elif curr_overdue < prev_overdue - 0.01 and curr_overdue > 0.01:
                     st, ex = "部分改善", f"本期回款增加 {_fmt_wan(delta_recv)}，逾期金额由 {_fmt_wan(prev_overdue)} 降至 {_fmt_wan(curr_overdue)}，但尚未足额收回。"
+                elif c_sev > p_sev:
+                    st, ex = "恶化", f"逾期账龄升至 {cf['alert_level']}灯。"
                 else:
                     st, ex = "持续", f"逾期金额维持在 {_fmt_wan(curr_overdue)}，风险持续存在。"
             elif k in ("cost:actual_overrun", "cost:eac_forecast"):
                 if budget_only_raised and (c_sev < p_sev or c_val < p_val):
-                    st = "基线调整所致变化（非经营改善）"
+                    st = "合法基线变更所致变化（非经营改善）"
                     ex = f"相对当前基线的偏差率下降系目标成本上调 {_fmt_wan(delta_target)} 所致，实际成本变化 {_fmt_wan(delta_actual)}，不认定为经营改善。"
                 elif c_sev > p_sev or (c_val > p_val + 0.1):
                     st = "恶化"
@@ -623,8 +867,8 @@ def compare_snapshots(prev_snap: Dict[str, Any], curr_snap: Dict[str, Any]) -> D
                     ex = f"成本风险持续处于 {cf['alert_level']}灯（{c_val:+.1f}%）。"
             elif k == "schedule:delay":
                 if schedule_only_extended and (c_sev < p_sev or c_val < p_val):
-                    st = "基线调整所致变化（非经营改善）"
-                    ex = f"系计划工期延长 +{delta_planned_days} 天所致，实际进度未改善。"
+                    st = "合法基线变更所致变化（非经营改善）"
+                    ex = f"预警缓解系{schedule_change}所致，未观察到实际进度推进。"
                 elif c_sev > p_sev or c_val > p_val:
                     st = "恶化"
                     ex = f"进度延期由 {p_val:.0f} 天扩大至 {c_val:.0f} 天。"
@@ -658,7 +902,7 @@ def compare_snapshots(prev_snap: Dict[str, Any], curr_snap: Dict[str, Any]) -> D
         overall_trend = "规则口径变化（不可直接对比）"
     elif "恶化" in statuses or "新增" in statuses:
         overall_trend = "风险恶化/新增"
-    elif "基线调整所致变化（非经营改善）" in statuses and not (statuses & {"改善", "部分改善", "已解除"}):
+    elif "合法基线变更所致变化（非经营改善）" in statuses and not (statuses & {"改善", "部分改善", "已解除"}):
         overall_trend = "仅基线调整（经营未实质改善）"
     elif "部分改善" in statuses:
         overall_trend = "部分改善（风险未清零）"

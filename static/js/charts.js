@@ -1,7 +1,7 @@
 /** 5 张核心离线 ECharts 图表封装（恢复原版鲜明配色 · 保留防裁切、防重叠与缺 ETC 灰态区分） */
 
-import { ALERT_COLORS } from "./state.js?v=2.3.0";
-import { esc, fmtMoney, shortName, toWan } from "./api.js?v=2.3.0";
+import { ALERT_COLORS } from "./state.js?v=2.5.0";
+import { esc, fmtMoney, shortName, toWan } from "./api.js?v=2.5.0";
 
 const chartInstances = {};
 

@@ -1,9 +1,9 @@
 /** 单项目体检：按三个经营问题视角组织（经营概况 / 变化复核 / 数据依据） */
 
-import { state, todayStr } from "../state.js?v=2.3.0";
-import { alertBadge, api, confirmAction, esc, fmtFullMoney, fmtMoney, getOperator, refreshProjectsCache, toast } from "../api.js?v=2.3.0";
-import { openAnomalyDrawer } from "../anomaly_drawer.js?v=2.3.0";
-import { renderSingleProjectCharts } from "../charts.js?v=2.3.0";
+import { state, todayStr } from "../state.js?v=2.5.0";
+import { alertBadge, api, confirmAction, esc, fmtFullMoney, fmtMoney, getOperator, refreshProjectsCache, toast } from "../api.js?v=2.5.0";
+import { openAnomalyDrawer } from "../anomaly_drawer.js?v=2.5.0";
+import { renderSingleProjectCharts } from "../charts.js?v=2.5.0";
 
 export async function renderProjectDetail(switchView) {
   if (!state.projectsCache.length) await refreshProjectsCache();
@@ -68,22 +68,22 @@ export async function renderProjectDetail(switchView) {
       const cfHtml = reqFields.map((f) => {
         const cur = existingCf[f.field_key] ?? "";
         if (f.field_type === "select") {
-          return `<div class="form-field"><label>${esc(f.label)} <span class="text-red">*</span></label>
-            <select data-init-cf="${esc(f.field_key)}" required>
+          return `<div class="form-field"><label>${esc(f.label)}</label>
+            <select data-init-cf="${esc(f.field_key)}">
               <option value="">请选择</option>
               ${(f.options || []).map((o) => `<option value="${esc(o)}" ${String(cur) === String(o) ? "selected" : ""}>${esc(o)}</option>`).join("")}
             </select></div>`;
         }
         const inpType = f.field_type === "number" ? "number" : f.field_type === "date" ? "date" : "text";
-        return `<div class="form-field"><label>${esc(f.label)} <span class="text-red">*</span></label>
-          <input type="${inpType}" data-init-cf="${esc(f.field_key)}" value="${esc(cur)}" required /></div>`;
+        return `<div class="form-field"><label>${esc(f.label)}</label>
+          <input type="${inpType}" data-init-cf="${esc(f.field_key)}" value="${esc(cur)}" /></div>`;
       }).join("");
       return `
       <div class="card" style="border-color:var(--primary);">
         <div class="card-header">
           <div>
             <h3>商机转正式立项（第 7/8/9 条）</h3>
-            <div class="muted">补齐正式项目编号、阶段必填管理字段与首版目标成本基线后即可转为「已立项执行」，解锁工时、成本台账与决算闭环</div>
+            <div class="muted">请填写正式项目编号并确认首版基线。适用的管理字段可在体检时补充。</div>
           </div>
         </div>
         <form id="form-initiate-project" class="form-grid">
@@ -126,7 +126,7 @@ export async function renderProjectDetail(switchView) {
       const ok = await confirmAction({
         title: "确认进入验收阶段",
         message: `即将把项目「${p.name}」从「${p.status}」推进至「验收中」。`,
-        details: ["进入验收后，下一步可前往「决算复盘」执行第 50 条决算封口", "系统将校验当前阶段必填管理字段是否完整"],
+        details: ["进入验收后，可前往「决算复盘」执行第 50 条决算封口"],
         confirmText: "确认进入验收",
       });
       if (!ok) return;
@@ -140,12 +140,6 @@ export async function renderProjectDetail(switchView) {
         renderProjectDetail(switchView);
       } catch (err) {
         toast(err.message, "err");
-        if (String(err.message || "").includes("缺少必填管理字段")) {
-          state.detailTab = "evidence";
-          await renderProjectDetail(switchView);
-          const card = document.getElementById("card-custom-fields-edit");
-          if (card) { card.open = true; card.scrollIntoView({ behavior: "smooth", block: "center" }); }
-        }
       }
     });
   }
@@ -214,7 +208,7 @@ export async function renderProjectDetail(switchView) {
         if (hasCf) {
           await api(`/api/projects/${p.id}/profile`, {
             method: "PUT",
-            body: JSON.stringify({ custom_fields: updatedCf, operator: getOperator(), reason: "补齐正式立项阶段必填管理字段" }),
+            body: JSON.stringify({ custom_fields: updatedCf, operator: getOperator(), reason: "补充立项管理字段" }),
           });
         }
         if (!bl) {
@@ -398,26 +392,45 @@ function renderOverviewPerspective(container, detail, forecast, reload, switchVi
   };
 
   container.innerHTML = `
+    <div class="card">
+      <div class="card-header"><h3>四算联动与商业漏斗</h3>
+        <span class="muted">含税合同额 ${m.has_contract ? fmtMoney(m.contract_amount) : "待补齐"}</span>
+      </div>
+      <div class="kpi-grid">
+        ${[
+          ["投标预算", m.bid_budget || null],
+          [`目标成本 v${detail.current_baseline?.version || "—"}`, m.has_budget ? m.target_cost : null,
+            detail.current_baseline?.version > 1 ? `v1 ${fmtMoney(m.original_target_cost)}` : ""],
+          ["累计同期计划", m.period_plan.cum_planned_cost_to_date,
+            m.period_plan.period_plan_variance_pct == null ? "" : `同期偏差 ${m.period_plan.period_plan_variance_pct}%`],
+          ["实际成本", m.actual_cost, m.eac_reliable ? `EAC ${fmtMoney(m.eac_cost)}` : "EAC 未评估"],
+          ["累计申报结算", m.commercial_funnel.submitted_settlement_amount],
+          ["累计审定结算", m.commercial_funnel.approved_settlement_amount,
+            m.commercial_funnel.deduction_rate_pct == null ? "" : `审减 ${fmtMoney(m.commercial_funnel.deducted_settlement_amount)} · ${m.commercial_funnel.deduction_rate_pct}%`],
+          ["累计确收", m.commercial_funnel.recognized_revenue],
+          ["累计开票", m.commercial_funnel.invoiced_amount],
+          ["到期计划应收", m.receivable.assessment_status === "evaluated" ? m.commercial_funnel.planned_receivable_to_date : null,
+            m.receivable.assessment_status === "evaluated" ? `逾期 ${fmtMoney(m.commercial_funnel.total_overdue_amount)}` : ""],
+          ["累计实收", m.commercial_funnel.received_amount, `净现金流 ${fmtMoney(m.net_cash_flow)}`],
+        ].map(([label, amount, note]) => `
+          <div class="kpi-card"><div class="kpi-label">${esc(label)}</div>
+            <strong>${amount == null ? "待补齐" : fmtMoney(amount)}</strong>
+            ${note ? `<div class="kpi-sub">${esc(note)}</div>` : ""}
+          </div>`).join("")}
+      </div>
+      <div class="meta-strip" style="margin-top:10px;">
+        ${[["成本", "cost_trust"], ["确收", "revenue_trust"], ["开票", "invoice_trust"], ["实收", "receipt_trust"]]
+          .filter(([, key]) => m.trust_summary[key]).map(([label, key]) => `
+            <span class="badge ${m.trust_summary[key] === "财资部确认" ? "badge-ok" : "badge-status"}">${label} · ${esc(m.trust_summary[key])}</span>`).join("")}
+        <span class="muted">${esc(m.margin_calculation_basis)}</span>
+      </div>
+    </div>
+
     <div class="kpi-grid">
-      <div class="kpi-card">
-        <div class="kpi-label">合同金额 / 确认收入</div>
-        <div class="kpi-value">${fmtMoney(m.contract_amount)}</div>
-        <div class="kpi-sub">已确认收入 ${fmtMoney(m.recognized_revenue)}</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">实际成本 / 完工预测</div>
-        <div class="kpi-value ${m.actual_cost_alert_level === "红" ? "text-red" : m.actual_cost_alert_level === "橙" ? "text-orange" : ""}">${fmtMoney(m.actual_cost)}</div>
-        <div class="kpi-sub">目标 ${fmtMoney(m.target_cost)} · ${m.eac_reliable ? `EAC ${fmtMoney(m.eac_cost)}` : "缺ETC未预测"}</div>
-      </div>
       <div class="kpi-card">
         <div class="kpi-label">预计毛利率</div>
         <div class="kpi-value ${m.margin_alert ? "text-red" : ""}">${m.estimated_margin_reliable ? `${m.estimated_margin_rate}%` : "未评估"}</div>
         <div class="kpi-sub">控制线 ${m.target_margin_rate}% · ${esc(m.margin_status)}</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">逾期回款 / 净现金流</div>
-        <div class="kpi-value ${m.receivable.total_overdue_amount > 0 ? "text-red" : ""}">${fmtMoney(m.receivable.total_overdue_amount)}</div>
-        <div class="kpi-sub">已回款 ${fmtMoney(m.received_amount)} · 净现金流 ${fmtMoney(m.net_cash_flow)}</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">进度与里程碑</div>
@@ -729,13 +742,59 @@ function renderChangesPerspective(container, detail, reload) {
 }
 
 /** 视角 3：数据依据（数据和判断从哪里来？里程碑、预算、回款、流水及次级修正入口） */
+function renderProgressTaskTable(tasks) {
+  return `<div class="table-wrap"><table>
+    <thead><tr><th>任务 / 责任人</th><th>计划开始 / 完成</th><th>实际开始 / 完成</th><th>执行状态</th><th>Excel 来源</th></tr></thead>
+    <tbody>${tasks.map((task) => `<tr>
+      <td><strong>${esc(task.task_name)}</strong><div class="muted">${esc(task.owner || task.stage || "—")}</div></td>
+      <td>${esc(task.planned_start || "—")} / ${esc(task.planned_end || "—")}</td>
+      <td>${esc(task.actual_start || "—")} / ${esc(task.actual_end || "—")}</td>
+      <td>${esc(task.status || "—")} ${task.progress_pct == null ? "" : `${task.progress_pct}%`}</td>
+      <td class="muted">${esc(task.source_ref)}</td>
+    </tr>`).join("")}</tbody>
+  </table></div>`;
+}
+
+
 function renderEvidencePerspective(container, detail, bl, reload, switchView) {
   const p = detail.project;
   const m = detail.metrics;
-  const msList = (m.schedule && m.schedule.milestones) || [];
+  const msList = m.schedule.milestones;
+  const unaligned = bl?.source_meta?.unaligned_tasks || [];
+  const labor = m.labor_crosscheck;
+  const laborRows = detail.labor_allocations;
+  const riskRecords = detail.changes_and_risks.filter((record) => record.record_type === "风险预警");
   const costCats = (state.meta.standard_cost_items || []).map((x) => x.name);
 
+  const monthlyPlan = m.period_plan.calendar_periods;
+  const monthlyActual = m.period_plan.period_cost_reports;
+  const months = [...new Set([...Object.keys(monthlyPlan), ...Object.keys(monthlyActual)])].sort();
+
   container.innerHTML = `
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-header"><h3>分期成本计划与当期实际</h3></div>
+        ${months.length ? `<div class="table-wrap"><table>
+          <thead><tr><th>期间</th><th>分期计划</th><th>填报本期计划</th><th>本期实际</th></tr></thead>
+          <tbody>${months.map((month) => `<tr>
+            <td>${esc(month)}</td>
+            <td>${monthlyPlan[month] ? fmtMoney(monthlyPlan[month].total) : "—"}</td>
+            <td>${monthlyActual[month]?.planned == null ? "—" : fmtMoney(monthlyActual[month].planned)}</td>
+            <td>${monthlyActual[month]?.actual == null ? "—" : fmtMoney(monthlyActual[month].actual)}</td>
+          </tr>`).join("")}</tbody></table></div>` : `<p class="muted">缺少可评估的分期计划或本期成本台账。</p>`}
+      </div>
+      <div class="card">
+        <div class="card-header"><h3>过程结算明细</h3></div>
+        ${detail.process_settlements.length ? `<div class="table-wrap"><table>
+          <thead><tr><th>阶段</th><th>期间 / 日期</th><th>申报</th><th>审定</th><th>审减</th><th>可信等级</th></tr></thead>
+          <tbody>${detail.process_settlements.map((row) => `<tr>
+            <td title="${esc(row.source_ref)}"><strong>${esc(row.stage_name)}</strong>${row.remark ? `<div class="muted">${esc(row.remark)}</div>` : ""}</td>
+            <td>${esc(row.settlement_period || row.settlement_date)}</td><td>${fmtMoney(row.submitted_amount)}</td>
+            <td>${fmtMoney(row.approved_amount)}</td><td>${fmtMoney(row.deducted_amount)}</td>
+            <td>${esc(row.data_source_trust)}</td>
+          </tr>`).join("")}</tbody></table></div>` : `<p class="muted">暂无过程结算记录。</p>`}
+      </div>
+    </div>
     <div class="grid-2">
       <div class="card">
         <div class="card-header">
@@ -748,15 +807,24 @@ function renderEvidencePerspective(container, detail, bl, reload, switchView) {
             <tbody>
               ${msList.length === 0 ? `<tr><td colspan="5" class="muted">暂无里程碑数据</td></tr>` :
                 msList.map((ms) => `<tr>
-                  <td><strong>${esc(ms.name)}</strong></td>
+                  <td><strong>${esc(ms.name)}</strong>
+                    ${ms.progress_pct == null ? "" : `<div class="muted">进度 ${ms.progress_pct}%</div>`}
+                  </td>
                   <td>${esc(ms.planned_end || "—")}</td>
                   <td>${esc(ms.actual_end || "—")}</td>
                   <td><span class="badge ${ms.status === "已完成" ? "badge-ok" : ms.is_delayed ? "badge-红" : "badge-status"}">${esc(ms.status)}</span></td>
                   <td class="${ms.delay_days >= 30 ? "text-red" : ""}">${ms.delay_days > 0 ? `+${ms.delay_days}天` : "按期"}</td>
-                </tr>`).join("")}
+                </tr>${ms.tasks?.length ? `<tr>
+                  <td colspan="5"><details><summary>展开 ${esc(ms.name)}的 ${ms.tasks.length} 条任务</summary>
+                    ${renderProgressTaskTable(ms.tasks)}</details></td>
+                </tr>` : ""}`).join("")}
             </tbody>
           </table>
         </div>
+        ${unaligned.length ? `<details style="margin-top:12px;">
+          <summary>未归属阶段的任务（${unaligned.length}）</summary>
+          ${renderProgressTaskTable(unaligned)}
+        </details>` : ""}
       </div>
 
       <div class="card">
@@ -766,20 +834,65 @@ function renderEvidencePerspective(container, detail, bl, reload, switchView) {
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>回款节点</th><th>计划日期</th><th>计划金额</th><th>已核销</th><th>逾期</th></tr></thead>
+            <thead><tr><th>回款节点</th><th>计划日期</th><th>计划金额</th><th>已开票</th><th>已核销</th><th>逾期</th></tr></thead>
             <tbody>
-              ${(m.receivable.items || []).length === 0 ? `<tr><td colspan="5" class="muted">暂无回款计划</td></tr>` :
+              ${(m.receivable.items || []).length === 0 ? `<tr><td colspan="6" class="muted">暂无回款计划</td></tr>` :
                 m.receivable.items.map((it) => `<tr>
                   <td>${esc(it.name)}</td>
                   <td>${esc(it.planned_date || "—")}</td>
-                  <td>${fmtMoney(it.planned_amount)}</td>
+                  <td>${it.planned_amount == null ? "待补齐" : fmtMoney(it.planned_amount)}</td>
+                  <td>${it.invoiced_amount == null ? "—" : fmtMoney(it.invoiced_amount)}</td>
                   <td>${fmtMoney(it.received_covered)}</td>
-                  <td class="${it.overdue_calendar_months >= 1 ? "text-red" : ""}">${it.overdue_days > 0 ? `${it.overdue_calendar_months}月${it.overdue_remainder_days}天` : "正常"}</td>
+                  <td class="${it.overdue_calendar_months >= 1 ? "text-red" : ""}">${it.planned_amount == null ? "未评估" : it.overdue_days > 0 ? `${it.overdue_calendar_months}月${it.overdue_remainder_days}天` : "正常"}</td>
                 </tr>`).join("")}
             </tbody>
           </table>
         </div>
       </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header"><h3>人工成本与工时交叉核查</h3></div>
+      ${laborRows.length ? `
+        <div class="meta-strip">
+          <span>累计投入 <strong>${labor.used_person_days}</strong> 人天</span>
+          <span>计划 <strong>${labor.planned_person_days || "—"}</strong> 人天</span>
+          ${labor.burn_rate_pct == null ? "" : `<span>人天消耗率 <strong>${labor.burn_rate_pct}%</strong></span>`}
+          ${labor.unconfirmed_months.length ? `<span class="text-orange">待复核双签 ${esc(labor.unconfirmed_months.join("、"))}</span>` : ""}
+        </div>
+        ${labor.has_allocations ? `<div class="table-wrap"><table>
+          <thead><tr><th>用工类型</th><th>附件 9 分摊额</th><th>附件 13 人工成本</th><th>差额</th></tr></thead>
+          <tbody>${labor.staff_amounts.map((row) => `<tr><td>${esc(row.staff_type)}</td><td>${fmtMoney(row.allocated_amount)}</td>
+            <td>${labor.has_cost_ledger ? fmtMoney(row.cost_ledger_amount) : "待补传"}</td>
+            <td>${labor.has_cost_ledger ? fmtMoney(row.difference_amount) : "—"}</td></tr>`).join("")}</tbody>
+        </table></div>` : ""}
+        <details style="margin-top:10px;"><summary>附件 9/12 明细（${laborRows.length} 条）</summary>
+          <div class="table-wrap"><table>
+            <thead><tr><th>分摊年月</th><th>人员 / 岗位</th><th>用工类型</th><th>工时 / 人天</th><th>分摊金额</th><th>双签</th><th>来源</th></tr></thead>
+            <tbody>${laborRows.map((row) => `<tr>
+              <td>${esc(row.allocation_month)}</td><td>${esc(row.employee_name)} · ${esc(row.role_name || "—")}</td>
+              <td>${esc(row.staff_type)}</td><td>${row.hours} h / ${row.person_days.toFixed(2)} 人天</td>
+              <td>${row.source_attachment === 9 ? fmtMoney(row.allocated_amount) : "—"}</td>
+              <td>${row.source_attachment === 9 ? row.dual_signed ? "已双签" : "未双签" : "—"}</td>
+              <td class="muted">${esc(row.source_ref)}</td>
+            </tr>`).join("")}</tbody>
+          </table></div>
+        </details>` : `<p class="muted">暂无附件 9 或附件 12 数据。</p>`}
+    </div>
+
+    <div class="card">
+      <div class="card-header"><h3>风险跟踪复核记录（附件 18）</h3></div>
+      ${riskRecords.length ? `<div class="table-wrap"><table>
+        <thead><tr><th>风险与措施</th><th>复核期限</th><th>措施完成情况</th><th>风险控制结果</th><th>操作</th></tr></thead>
+        <tbody>${riskRecords.map((record) => `<tr data-risk-review="${record.id}">
+          <td><strong>${esc(record.title)}</strong><div class="muted">${esc(record.rectification_plan || record.category)}</div></td>
+          <td>${esc(record.due_date || "—")}</td>
+          <td><select data-measure-status aria-label="${esc(record.title)} 措施完成情况">${state.meta.risk_measure_statuses
+            .map((value) => `<option value="${esc(value)}" ${value === record.measure_status ? "selected" : ""}>${esc(value)}</option>`).join("")}</select></td>
+          <td><input data-control-result aria-label="${esc(record.title)} 风险控制结果" value="${esc(record.control_result)}" placeholder="填写复核结论"></td>
+          <td><button type="button" class="btn btn-secondary btn-sm" data-save-risk-review>保存复核</button></td>
+        </tr>`).join("")}</tbody>
+      </table></div>` : `<p class="muted">暂无复核记录，可在异常抽屉登记。</p>`}
     </div>
 
     <div class="card">
@@ -813,12 +926,12 @@ function renderEvidencePerspective(container, detail, bl, reload, switchView) {
         return true;
       });
       const curCf = p.custom_fields || {};
-      const missingReq = applicableFields.filter((f) => f.required_stage !== "选填" && (curCf[f.field_key] == null || String(curCf[f.field_key]).trim() === ""));
+      const missingReq = m.missing_custom_fields;
       const isSealed = p.status === "已关闭" || p.status === "已终止";
       return `
         <details id="card-custom-fields-edit" class="card" ${missingReq.length ? "open" : ""} style="${missingReq.length ? "border-color:#d97706;" : ""}">
           <summary style="cursor:pointer; font-weight:600;">
-            项目主档与管理字段编辑（${applicableFields.length} 项专项字段${missingReq.length ? ` · <span class=\"text-red\">缺 ${missingReq.length} 项必填：${esc(missingReq.map((x) => x.label).join("、"))}</span>` : " · 已完整"}）
+            项目主档与管理字段编辑（${applicableFields.length} 项专项字段${missingReq.length ? ` · <span class=\"text-red\">待补充 ${missingReq.length} 项：${esc(missingReq.join("、"))}</span>` : " · 已完整"}）
           </summary>
           <form id="form-profile-fields" style="margin-top:12px;">
             <div class="sub-panel" style="margin-top:0; margin-bottom:12px;">
@@ -846,8 +959,7 @@ function renderEvidencePerspective(container, detail, bl, reload, switchView) {
               <div class="form-grid">
                 ${applicableFields.map((f) => {
                   const val = curCf[f.field_key] ?? "";
-                  const isReq = f.required_stage !== "选填";
-                  const lbl = `${esc(f.label)}${isReq ? ' <span class="text-red">*</span>' : ""} <span class="muted">(${esc(f.required_stage)})</span>`;
+                  const lbl = `${esc(f.label)} <span class="muted">(${esc(f.required_stage)}${f.required_stage === "选填" ? "" : "起提醒"})</span>`;
                   if (f.field_type === "select") {
                     return `<div class="form-field"><label>${lbl}</label>
                       <select data-edit-cf="${esc(f.field_key)}" ${isSealed ? "disabled" : ""}>
@@ -873,29 +985,21 @@ function renderEvidencePerspective(container, detail, bl, reload, switchView) {
       return `
         <div class="card">
           <div class="card-header">
-            <h3>变更申请与审批（第 12/44 条）</h3>
-            <span class="muted">共 ${changeList.length} 条变更 · 获批后自动生成新版基线</span>
+            <h3>已批变更登记（附件 10）</h3>
+            <span class="muted">共 ${changeList.length} 条变更 · 登记预算或工期调整后生成新版基线</span>
           </div>
           <div class="table-wrap" style="margin-bottom:${canCreateChange ? "12px" : "0"};">
             <table>
-              <thead><tr><th>标题 / 类别</th><th>变更分级</th><th>预算 / 工期影响</th><th>审批状态</th><th>时间</th><th style="width:170px;">操作</th></tr></thead>
+              <thead><tr><th>标题 / 类别</th><th>变更分级</th><th>预算 / 工期影响</th><th>审批状态</th><th>时间</th><th>登记人</th></tr></thead>
               <tbody>
-                ${changeList.length === 0 ? `<tr><td colspan="6" class="muted">暂无正式变更申请记录</td></tr>` :
+                ${changeList.length === 0 ? `<tr><td colspan="6" class="muted">暂无变更记录</td></tr>` :
                   changeList.map((c) => `<tr>
                     <td><strong>${esc(c.title)}</strong><div class="muted">${esc(c.category || "综合")} · ${esc(c.description || "—")}</div></td>
                     <td><span class="badge ${c.change_level === "重大变更" ? "badge-红" : c.change_level === "重要变更" ? "badge-橙" : "badge-status"}">${esc(c.change_level || "一般变更")}</span></td>
                     <td>预算 ${c.impact_budget_delta >= 0 ? "+" : ""}${fmtMoney(c.impact_budget_delta)} / 工期 ${c.impact_days_delta >= 0 ? "+" : ""}${c.impact_days_delta}天</td>
                     <td><span class="badge ${c.approval_status === "已批准" ? "badge-ok" : c.approval_status === "已驳回" ? "badge-红" : "badge-黄"}">${esc(c.approval_status)}</span></td>
                     <td class="muted" style="font-size:12px;">${esc(c.created_at)}</td>
-                    <td>
-                      ${c.approval_status === "待审批" ? `
-                        <div style="display:flex; gap:4px; flex-wrap:wrap;">
-                          <button type="button" class="btn btn-success btn-sm" data-chg-approve="${c.id}" data-chg-title="${esc(c.title)}">批准</button>
-                          <button type="button" class="btn btn-secondary btn-sm" data-chg-reject="${c.id}">驳回</button>
-                          <button type="button" class="btn btn-danger btn-sm" data-chg-void="${c.id}" data-chg-title="${esc(c.title)}">作废</button>
-                        </div>
-                      ` : `<span class="muted">${esc(c.approver || "—")}</span>`}
-                    </td>
+                    <td class="muted">${esc(c.operator || "—")}</td>
                   </tr>`).join("")}
               </tbody>
             </table>
@@ -911,10 +1015,16 @@ function renderEvidencePerspective(container, detail, bl, reload, switchView) {
                   <option value="综合">综合</option>
                 </select>
               </div>
+              <div class="form-field"><label>影响成本科目</label>
+                <select name="impact_cost_category"><option value="">按现有预算占比调整</option>
+                  ${costCats.map((name) => `<option value="${esc(name)}">${esc(name)}</option>`).join("")}
+                </select>
+              </div>
               <div class="form-field"><label>预算变动额（元，正增负减）</label><input name="impact_budget_delta" type="number" step="1000" value="0" /></div>
               <div class="form-field"><label>工期变动（天，正延负缩）</label><input name="impact_days_delta" type="number" value="0" /></div>
-              <div class="form-field"><label>变更说明</label><input name="description" placeholder="变更原因及客户确认依据" /></div>
-              <div class="form-field" style="justify-content:flex-end;"><button class="btn btn-primary btn-sm" type="submit">+ 发起变更申请</button></div>
+              <div class="form-field"><label>审批依据 *</label><input name="approval_basis" required placeholder="已批准的审批单或协议编号" /></div>
+              <div class="form-field"><label>变更说明</label><input name="description" placeholder="变更原因" /></div>
+              <div class="form-field" style="justify-content:flex-end;"><button class="btn btn-primary btn-sm" type="submit">登记已批变更</button></div>
             </form>
           ` : ""}
         </div>
@@ -1009,6 +1119,25 @@ function renderEvidencePerspective(container, detail, bl, reload, switchView) {
     });
   }
 
+  container.querySelectorAll("[data-save-risk-review]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const row = button.closest("[data-risk-review]");
+      try {
+        await api(`/api/changes/${row.dataset.riskReview}/handle`, {
+          method: "POST",
+          body: JSON.stringify({
+            measure_status: row.querySelector("[data-measure-status]").value,
+            control_result: row.querySelector("[data-control-result]").value,
+            operator: getOperator(),
+            reason: "更新附件 18 风险跟踪复核",
+          }),
+        });
+        toast("复核记录已保存");
+        reload();
+      } catch (err) { toast(err.message, "err"); }
+    });
+  });
+
   const formNewChange = document.getElementById("form-new-change");
   if (formNewChange) {
     formNewChange.addEventListener("submit", async (e) => {
@@ -1022,75 +1151,19 @@ function renderEvidencePerspective(container, detail, bl, reload, switchView) {
             title: fd.get("title"),
             category: fd.get("category"),
             impact_budget_delta: Number(fd.get("impact_budget_delta") || 0),
+            approval_basis: fd.get("approval_basis"),
+            impact_cost_category: fd.get("impact_cost_category"),
             impact_days_delta: Number(fd.get("impact_days_delta") || 0),
             description: fd.get("description") || "",
             operator: getOperator(),
           }),
         });
-        toast("变更申请已发起（系统已按幅度自动判定变更分级）");
+        toast("已登记批准的变更");
         await refreshProjectsCache();
         reload();
       } catch (err) { toast(err.message, "err"); }
     });
   }
-
-  container.querySelectorAll("[data-chg-approve]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const cid = btn.dataset.chgApprove;
-      const title = btn.dataset.chgTitle || `#${cid}`;
-      const ok = await confirmAction({
-        title: "确认批准变更申请",
-        message: `即将批准变更单「${title}」。`,
-        details: ["若包含预算或工期调整，系统将自动生成新版生效基线（保留原始 v1 基线对照）"],
-        confirmText: "确认批准并刷新基线",
-      });
-      if (!ok) return;
-      try {
-        await api(`/api/changes/${cid}/handle`, {
-          method: "POST",
-          body: JSON.stringify({ approval_status: "已批准", approver: getOperator(), reason: "审批通过变更申请" }),
-        });
-        toast("变更申请已批准，基线版本已同步更新");
-        await refreshProjectsCache();
-        reload();
-      } catch (err) { toast(err.message, "err"); }
-    });
-  });
-
-  container.querySelectorAll("[data-chg-reject]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const cid = btn.dataset.chgReject;
-      try {
-        await api(`/api/changes/${cid}/handle`, {
-          method: "POST",
-          body: JSON.stringify({ approval_status: "已驳回", approver: getOperator(), reason: "审批驳回变更申请" }),
-        });
-        toast("变更申请已驳回");
-        reload();
-      } catch (err) { toast(err.message, "err"); }
-    });
-  });
-
-  container.querySelectorAll("[data-chg-void]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const cid = btn.dataset.chgVoid;
-      const title = btn.dataset.chgTitle || `#${cid}`;
-      const ok = await confirmAction({
-        title: "确认作废变更申请",
-        message: `即将留痕作废待审批变更「${title}」。`,
-        details: ["作废记录将写入审计日志"],
-        confirmText: "确认作废",
-        danger: true,
-      });
-      if (!ok) return;
-      try {
-        const q = new URLSearchParams({ operator: getOperator(), reason: `作废误提变更：${title}` });
-        await api(`/api/changes/${cid}/void?${q.toString()}`, { method: "POST" });
-        toast("变更申请已作废");
-        reload();
-      } catch (err) { toast(err.message, "err"); }
-    });
-  });
 
   container.querySelectorAll("[data-void-ledger]").forEach((btn) => {
     btn.addEventListener("click", async () => {

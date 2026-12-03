@@ -1,8 +1,8 @@
 /** 视图：项目台账列表（精简 7 列 · 显性标识数据缺失与较上期变化 · 支持直达异常抽屉或单项目体检） */
 
-import { state } from "../state.js?v=2.3.0";
-import { alertBadge, api, esc, fmtMoney } from "../api.js?v=2.3.0";
-import { openAnomalyDrawer } from "../anomaly_drawer.js?v=2.3.0";
+import { state } from "../state.js?v=2.5.0";
+import { alertBadge, api, esc, fmtMoney } from "../api.js?v=2.5.0";
+import { openAnomalyDrawer } from "../anomaly_drawer.js?v=2.5.0";
 
 let projectsPage = 1;
 const PROJECTS_PAGE_SIZE = 15;
@@ -34,7 +34,7 @@ export async function renderProjectsList(switchView) {
         <select id="flt-business">${optHtml(state.meta.business_types, state.filters.business_type, "业务类型")}</select>
         <select id="flt-scale">${optHtml(state.meta.scale_levels, state.filters.scale_level, "规模分级")}</select>
         <select id="flt-status">${optHtml(state.meta.project_statuses, state.filters.status, "项目状态")}</select>
-        <select id="flt-branch">${optHtml(state.meta.branches, state.filters.branch, "分支机构")}</select>
+        <select id="flt-branch">${optHtml([...new Set([...state.meta.branches, state.filters.branch].filter(Boolean))], state.filters.branch, "分支机构")}</select>
         <button class="btn btn-ghost btn-sm" id="btn-reset-filters">重置</button>
         <div style="margin-left:auto; display:flex; gap:6px;">
           <button class="btn btn-secondary btn-sm" id="btn-export-projects-csv">导出台账 CSV</button>

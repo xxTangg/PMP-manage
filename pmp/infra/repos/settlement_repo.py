@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections import defaultdict
 from typing import Any, Dict, Optional
 
 from pmp.domain.config import DEFAULT_ARCHIVE_CHECKLIST
-from pmp.domain.models import SettlementAndCloseout
+from pmp.domain.models import ProcessSettlement, SettlementAndCloseout
 from pmp.infra.database import now_iso
 from pmp.infra.repos.audit_repo import AuditRepo
 
@@ -126,3 +127,50 @@ class SettlementRepo:
             operator, reason, before, updated.to_dict(),
         )
         return updated
+
+
+class ProcessSettlementRepo:
+    @staticmethod
+    def _list(conn: sqlite3.Connection, project_id: Optional[int] = None) -> list[ProcessSettlement]:
+        sql = """SELECT s.id, s.project_id, s.stage_name, s.settlement_period, s.submitted_amount,
+                        s.approved_amount, s.deducted_amount, s.settlement_date, s.remark,
+                        s.import_batch_id, s.data_source_trust, s.source_ref, s.created_at,
+                        COALESCE(b.data_as_of, s.settlement_date) AS data_as_of
+                 FROM process_settlements s LEFT JOIN import_batches b ON s.import_batch_id = b.id
+                 WHERE s.is_voided = 0"""
+        params = ()
+        if project_id is not None:
+            sql += " AND s.project_id = ?"
+            params = (project_id,)
+        rows = conn.execute(sql + " ORDER BY s.settlement_date, s.id", params)
+        return [ProcessSettlement(**dict(row)) for row in rows]
+
+    @classmethod
+    def list_by_project(cls, conn: sqlite3.Connection, project_id: int) -> list[ProcessSettlement]:
+        return cls._list(conn, project_id)
+
+    @classmethod
+    def group_all_by_project(cls, conn: sqlite3.Connection) -> dict[int, list[ProcessSettlement]]:
+        grouped = defaultdict(list)
+        for item in cls._list(conn):
+            grouped[item.project_id].append(item)
+        return dict(grouped)
+
+    @staticmethod
+    def create(conn: sqlite3.Connection, item: ProcessSettlement) -> ProcessSettlement:
+        item.created_at = now_iso()
+        cur = conn.execute(
+            """INSERT INTO process_settlements (
+                   project_id, stage_name, settlement_period, submitted_amount, approved_amount,
+                   deducted_amount, settlement_date, remark, import_batch_id, data_source_trust, source_ref, created_at
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (item.project_id, item.stage_name, item.settlement_period, item.submitted_amount, item.approved_amount,
+             item.deducted_amount, item.settlement_date, item.remark, item.import_batch_id, item.data_source_trust,
+             item.source_ref, item.created_at),
+        )
+        item.id = cur.lastrowid
+        return item
+
+    @staticmethod
+    def void(conn: sqlite3.Connection, settlement_id: int) -> None:
+        conn.execute("UPDATE process_settlements SET is_voided = 1 WHERE id = ?", (settlement_id,))

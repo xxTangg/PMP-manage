@@ -30,6 +30,7 @@ class AIToolRegistry:
         dash = self.queries.get_dashboard()
         return {
             "kpi": dash["kpi"],
+            "by_branch": dash["by_branch"],
             "high_risk_projects": dash["high_risk_projects"],
             "overdue_projects": dash["overdue_projects"],
             "overdue_aging_buckets": dash["charts"]["overdue_aging_buckets"],

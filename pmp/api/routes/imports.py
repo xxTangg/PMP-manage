@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import base64
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
@@ -21,15 +21,23 @@ class ExcelParseRequest(BaseModel):
 
 class SheetConfigInput(BaseModel):
     sheet_name: str
-    role: str = "ignore"
+    role: Literal["project_summary", "budget_cost", "cost_plan", "milestones", "revenue_ledger",
+                  "process_settlement", "payment_plan", "labor_allocation", "ledger", "ignore"] = "ignore"
+    amount_unit: Optional[Literal["元", "万元"]] = None
     mapping: Dict[str, str] = Field(default_factory=dict)
 
 
 class ExcelConfirmRequest(BaseModel):
     draft_token: str
     data_as_of: str
-    amount_unit: str = "元"
-    amount_scope: str = "cumulative"
+    amount_unit: Literal["元", "万元"] = "元"
+    amount_scope: Literal["cumulative", "period", "transaction"] = "cumulative"
+    data_source_trust: Literal["填报数据", "项目管理部复核", "财资部确认"] = "填报数据"
+    baseline_change_approved: bool = False
+    baseline_change_basis: str = ""
+    labor_dual_signed: bool = False
+    task_assignments: Dict[str, str] = Field(default_factory=dict)
+    business_type_overrides: Dict[str, str] = Field(default_factory=dict)
     sheet_configs: Optional[List[SheetConfigInput]] = None
     edited_sheets: Optional[Dict[str, List[List[Any]]]] = None
     operator: str = "项目经理"
@@ -107,7 +115,7 @@ def parse_excel(request: Request, body: ExcelParseRequest):
 def confirm_excel_import(request: Request, body: ExcelConfirmRequest):
     cfgs = (
         [
-            {"sheet_name": c.sheet_name, "role": c.role, "mapping": c.mapping}
+            c.model_dump()
             for c in body.sheet_configs
         ]
         if body.sheet_configs is not None
@@ -122,4 +130,10 @@ def confirm_excel_import(request: Request, body: ExcelConfirmRequest):
         edited_sheets=body.edited_sheets,
         operator=body.operator,
         note=body.note,
+        data_source_trust=body.data_source_trust,
+        baseline_change_approved=body.baseline_change_approved,
+        baseline_change_basis=body.baseline_change_basis,
+        labor_dual_signed=body.labor_dual_signed,
+        task_assignments=body.task_assignments,
+        business_type_overrides=body.business_type_overrides,
     )

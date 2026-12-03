@@ -1,7 +1,7 @@
 /** 视图 6：制度口径与管理字段配置（双层字段治理中心） */
 
-import { state } from "../state.js?v=2.3.0";
-import { api, esc, toast } from "../api.js?v=2.3.0";
+import { state } from "../state.js?v=2.5.0";
+import { api, esc, toast } from "../api.js?v=2.5.0";
 
 export async function renderGovernanceView() {
   state.meta = await api("/api/meta");
@@ -14,32 +14,27 @@ export async function renderGovernanceView() {
     <div class="grid-2">
       <div class="card">
         <div class="card-header">
-          <h3>已内置的制度硬规则口径（${esc(gov.policy_name)}）</h3>
+          <h3>已内置的制度硬规则口径（v${esc(gov.rule_version)}，${esc(gov.policy_name)}）</h3>
         </div>
         <div class="table-wrap">
           <table>
             <thead><tr><th>管控维度</th><th>制度条款</th><th>确定性规则阈值</th></tr></thead>
             <tbody>
               ${(() => {
-                const rows = [];
-                if (gov.scale_thresholds_yuan) {
-                  rows.push(["规模自动划档", "第3条(三)", `重大 ≥${(gov.scale_thresholds_yuan["重大"] || 10000000) / 10000}万 · 中型 ${(gov.scale_thresholds_yuan["中型"] || 3000000) / 10000}~${(gov.scale_thresholds_yuan["重大"] || 10000000) / 10000}万 · 小型 ${(gov.scale_thresholds_yuan["小型"] || 300000) / 10000}~${(gov.scale_thresholds_yuan["中型"] || 3000000) / 10000}万 · 零星 <${(gov.scale_thresholds_yuan["小型"] || 300000) / 10000}万`]);
-                }
-                rows.push(["立项与涉密卡点", "第7/8/9/61条", "未立项/无项目编号拦截执行与成本；涉密项目须保密办定密审核通过方可进入执行"]);
-                if (gov.change_major_thresholds_pct) {
-                  rows.push(["变更自动分级", "第12/44条", `预算或工期调整 >${gov.change_major_thresholds_pct.important_pct}% 自动升为「重要变更」，>${gov.change_major_thresholds_pct.major_pct}% 自动升为「重大变更」`]);
-                }
-                if (gov.schedule_delay_pct_thresholds) {
-                  rows.push(["进度四色预警", "第17/44条", `滞后比例 <${gov.schedule_delay_pct_thresholds["黄"]}%蓝 / ${gov.schedule_delay_pct_thresholds["黄"]}~${gov.schedule_delay_pct_thresholds["橙"]}%黄 / ${gov.schedule_delay_pct_thresholds["橙"]}~${gov.schedule_delay_pct_thresholds["红"]}%橙 / ≥${gov.schedule_delay_pct_thresholds["红"]}%红（或超终验 1/2/3/6个月）`]);
-                }
-                if (gov.cost_overrun_pct_thresholds) {
-                  rows.push(["成本与毛利预警", "第37/44条", `超目标/EAC ${gov.cost_overrun_pct_thresholds["橙"]}%橙、${gov.cost_overrun_pct_thresholds["红"]}%红；单项超单项预算黄；毛利率 <${gov.margin_red_pct ?? 3}%红、<0%四级亏损`]);
-                }
-                if (gov.receivable_overdue_months) {
-                  rows.push(["回款逾期与分包借款", "第27/49条", `回款逾期 ${gov.receivable_overdue_months.join("/")}个月四档督办；分包加急借款超 ${gov.subcontract_loan_overdue_days ?? 90} 天未冲抵触发红灯`]);
-                }
-                rows.push(["质量与满意度", "第44条/附件19", "客户满意度 <80分三级橙灯、80~85分二级黄灯、85~90分一级蓝灯"]);
-                rows.push(["决算封口与关闭", "第10/50/51条", "决算中/已关闭拦截变更与采购成本；关闭须验收+决算+回款+归档全齐（异常关闭须专项审批）"]);
+                const change = gov.change_thresholds_pct;
+                const schedule = gov.schedule_delay_thresholds_pct;
+                const terminal = gov.terminal_milestone_thresholds_months;
+                const cost = gov.cost_overrun_thresholds_pct;
+                const rows = [
+                  ["规模自动划档", "第3条(三)", Object.entries(gov.scale_thresholds_wan).map(([label, range]) => `${label} ${range}`).join(" · ")],
+                  ["立项与涉密卡点", "第7/8/9/61条", "项目立项并取得项目编号后方可执行。涉密项目须通过保密办定密审核。"],
+                  ["变更自动分级", "第12/44条", `相对原始基线 v1 累计超 ${change.important}% 为重要变更（蓝），超 ${change.major}% 为重大变更（黄），超 30% 橙、超 50% 红。变更后毛利率低于控制线 10 个百分点及以上为红。`],
+                  ["进度四色预警", "第17/44条", `工期延期率低于 ${schedule.yellow}% 蓝，达到 ${schedule.yellow}% 黄、${schedule.orange}% 橙、${schedule.red}% 红。终验满 ${["蓝", "黄", "橙", "红"].map((level) => terminal[level]).join("/")} 个自然月分别对应蓝/黄/橙/红。缺阶段起始日时按 30/60/90 天辅助提醒。`],
+                  ["成本与毛利预警", "第37/44条", `单项或总成本超预算黄，总成本超过 ${cost.orange}% 橙，超过 ${cost.red}% 或超合同额红。同期计划单独考核。毛利率为 0% 至低于 ${cost.margin_floor}% 时为橙，亏损为红。介于 3% 与控制线之间时，已获低毛利审批为黄，其余为橙。异常关闭且已有成本、实收为零时为红。`],
+                  ["回款逾期与分包借款", "第27/44/49条", `回款逾期满 ${gov.receivable_overdue_tiers_months.map(({ months, alert }) => `${months}月${alert}`).join(" / ")}。分包借款超 ${gov.subcontract_loan_max_days} 天未冲抵为红。`],
+                  ["质量与满意度", "第44条/附件19", "客户满意度低于 80 分橙，80 至低于 85 分黄，85 至低于 90 分蓝。"],
+                  ["决算封口与关闭", "第10/50/51条", "决算中或已关闭项目拦截变更与采购成本。常规关闭须完成验收、决算、回款及归档，异常关闭须专项审批。"],
+                ];
                 return rows.map(([dim, clause, desc]) => `<tr><td><strong>${esc(dim)}</strong></td><td>${esc(clause)}</td><td>${esc(desc)}</td></tr>`).join("");
               })()}
             </tbody>
@@ -61,15 +56,13 @@ export async function renderGovernanceView() {
       </div>
     </div>
 
-    <div class="card">
-      <div class="card-header">
-        <h3>可配置管理字段定义（元数据驱动 · 按业务类型/规模分级与阶段生效）</h3>
-        <span class="muted">新增字段后，新建项目弹窗与项目详情页自动渲染并执行阶段必填校验</span>
-      </div>
+    <details class="card">
+      <summary>可配置管理字段定义</summary>
+      <p class="muted">项目体检按业务类型、规模和阶段提示待补充字段。</p>
       <div class="table-wrap" style="margin-bottom:16px;">
         <table>
           <thead>
-            <tr><th>字段标识</th><th>字段名称</th><th>类型</th><th>适用业务类型</th><th>适用规模</th><th>必填卡点阶段</th><th>状态</th><th>操作</th></tr>
+            <tr><th>字段标识</th><th>字段名称</th><th>类型</th><th>适用业务类型</th><th>适用规模</th><th>开始提醒阶段</th><th>状态</th><th>操作</th></tr>
           </thead>
           <tbody>
             ${fields.map((f) => `<tr>
@@ -115,12 +108,13 @@ export async function renderGovernanceView() {
               ${state.meta.scale_levels.map((sc) => `<option value="${esc(sc)}">${esc(sc)}</option>`).join("")}
             </select>
           </div>
-          <div class="form-field"><label>必填卡点阶段</label>
+          <div class="form-field"><label>开始提醒阶段</label>
             <select name="required_stage">
               <option value="选填">选填</option>
-              <option value="商机筹备">商机筹备必填</option>
-              <option value="已立项执行">已立项执行必填</option>
-              <option value="决算中">决算中必填</option>
+              <option value="商机筹备">商机筹备</option>
+              <option value="已立项执行">已立项执行</option>
+              <option value="验收中">验收中</option>
+              <option value="决算中">决算中</option>
             </select>
           </div>
           <div class="form-field" style="justify-content:flex-end;">
@@ -128,7 +122,7 @@ export async function renderGovernanceView() {
           </div>
         </div>
       </form>
-    </div>
+    </details>
   `;
 
   el.querySelectorAll("[data-toggle-field]").forEach((btn) => {

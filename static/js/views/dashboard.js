@@ -1,16 +1,16 @@
 /** 首页：经营总览（四层信息架构：经营概况 -> 重点关注项目 -> 经营变化 -> 专题分析图表） */
 
-import { state } from "../state.js?v=2.3.0";
-import { alertBadge, api, esc, fmtMoney } from "../api.js?v=2.3.0";
+import { state } from "../state.js?v=2.5.0";
+import { alertBadge, api, esc, fmtMoney } from "../api.js?v=2.5.0";
 
 let showAllFocus = false;
-import { openAnomalyDrawer } from "../anomaly_drawer.js?v=2.3.0";
+import { openAnomalyDrawer } from "../anomaly_drawer.js?v=2.5.0";
 import {
   renderDashboardForecastCharts,
   renderMonthlyTrendChart,
   renderOverdueAgingChart,
   renderRiskMatrixChart,
-} from "../charts.js?v=2.3.0";
+} from "../charts.js?v=2.5.0";
 
 const SEV_WEIGHT = { "红": 3, "橙": 2, "黄": 1, "未评估": 0.5, "蓝": 0 };
 
@@ -126,7 +126,7 @@ export async function renderDashboard(switchView) {
     <div class="meta-strip">
       <span>统计范围：<strong>全部在管项目 ${k.total_projects} 个</strong>（已评估 ${k.evaluated_projects} 个${k.unassessed_count ? `，待补数据 ${k.unassessed_count} 个` : ""}）</span>
       <span>数据截止：<strong>${esc(k.as_of_date)}</strong></span>
-      <span>规则口径：<strong>v${esc(k.rule_version || "2.3.0")}</strong></span>
+      <span>规则口径：<strong>v${esc(k.rule_version)}</strong></span>
       ${k.data_gap_project_count ? `<span>存在数据缺失：<strong>${k.data_gap_project_count} 个项目</strong>（未直接认定违规）</span>` : ""}
     </div>
 
@@ -152,7 +152,7 @@ export async function renderDashboard(switchView) {
       <div class="kpi-card">
         <div class="kpi-label">重点风险项目</div>
         <div class="kpi-value ${k.red_count > 0 ? "text-red" : k.orange_count > 0 ? "text-orange" : ""}">${k.red_count} 红 / ${k.orange_count} 橙</div>
-        <div class="kpi-sub">黄灯 ${k.yellow_count} · 正常 ${k.blue_count}${k.unassessed_count ? ` · 未评估 ${k.unassessed_count}` : ""}</div>
+        <div class="kpi-sub">黄灯 ${k.yellow_count} · 蓝灯 ${k.blue_count}${k.unassessed_count ? ` · 未评估 ${k.unassessed_count}` : ""}</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">累计实际成本 / 完工预测</div>
@@ -241,6 +241,32 @@ export async function renderDashboard(switchView) {
         ` : ""}
       </div>`;
     })()}
+
+    <div class="card">
+      <div class="card-header"><h3>分支机构经营与毛利对标</h3><span class="muted">附件 1 部门利润率考核</span></div>
+      ${data.by_branch.length ? `<div class="table-wrap"><table>
+        <thead><tr><th>分支机构</th><th>项目数 · 红 / 橙</th><th>合同总额</th><th>实际 / EAC 成本</th>
+          <th>加权预计毛利率 / 控制线</th><th>回款率 / 逾期额</th><th>净现金流</th></tr></thead>
+        <tbody>${data.by_branch.map((branch) => `
+          <tr data-branch-drilldown="${esc(branch.branch)}" style="cursor:pointer;">
+            <td><button class="btn btn-ghost btn-sm" type="button">${esc(branch.branch)}</button></td>
+            <td>${branch.count} 项 · ${branch.red_count} / ${branch.orange_count}
+              <div class="muted">执行中及验收决算 ${branch.active_count} 项</div>
+            </td>
+            <td>${fmtMoney(branch.contract_amount)}</td>
+            <td>${fmtMoney(branch.actual_cost)} / ${branch.eac_missing_count === branch.count ? "—" : fmtMoney(branch.eac_cost)}
+              ${branch.cost_overrun_amount > 0 ? `<div class="muted">超支敞口 ${fmtMoney(branch.cost_overrun_amount)}</div>` : ""}
+            </td>
+            <td><strong class="${branch.weighted_margin_rate_pct != null && branch.weighted_margin_rate_pct < branch.weighted_target_margin_rate_pct ? "text-orange" : ""}">
+              ${branch.weighted_margin_rate_pct == null ? "待评估" : `${branch.weighted_margin_rate_pct}%`}</strong>
+              / ${branch.weighted_target_margin_rate_pct == null ? "—" : `${branch.weighted_target_margin_rate_pct}%`}
+              ${branch.margin_coverage_count < branch.count ? `<div class="muted">基于 ${branch.margin_coverage_count}/${branch.count} 个完整项目测算</div>` : ""}
+            </td>
+            <td>${branch.collection_rate_pct == null ? "—" : `${branch.collection_rate_pct}%`} / ${fmtMoney(branch.overdue_amount)}</td>
+            <td>${fmtMoney(branch.net_cash_flow)}</td>
+          </tr>`).join("")}</tbody>
+      </table></div>` : `<p class="muted">暂无分支机构经营数据。</p>`}
+    </div>
 
     <!-- 确定性趋势初筛：未来 30~60 天潜在滑坡预警（零大模型批量延迟，支持一键下钻触发 DeepSeek 推演） -->
     ${(() => {
@@ -349,6 +375,7 @@ export async function renderDashboard(switchView) {
         <div>
           <div style="font-weight:600; font-size:13px; margin-bottom:6px;">月度收入、成本与现金流趋势</div>
           <div id="chart-monthly-trend" class="chart-box"></div>
+          ${charts.monthly_trend_note ? `<div class="muted">${esc(charts.monthly_trend_note)}</div>` : ""}
         </div>
       `;
       renderDashboardForecastCharts("chart-cost-forecast", "chart-profit-forecast", charts.cost_profit_forecast, openAnomalyDrawer);
@@ -357,6 +384,13 @@ export async function renderDashboard(switchView) {
   };
 
   renderChartPanel();
+
+  el.querySelectorAll("[data-branch-drilldown]").forEach((row) => {
+    row.addEventListener("click", () => {
+      state.filters.branch = row.dataset.branchDrilldown;
+      switchView("projects");
+    });
+  });
 
   const toggleFocusBtn = document.getElementById("btn-toggle-focus-all");
   if (toggleFocusBtn) {

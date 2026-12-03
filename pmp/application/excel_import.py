@@ -3,239 +3,68 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
+import sqlite3
 import uuid
+from dataclasses import replace
 from datetime import date, datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 from pmp.application.analytics_query import AnalyticsQuery
-from pmp.domain.config import (
-    BUSINESS_TYPES,
-    COST_CATEGORY_MAP,
-    DEFAULT_MARGIN_BY_BUSINESS_TYPE,
-    DEFAULT_TARGET_MARGIN_RATE,
-    STANDARD_COST_ITEM_NAMES,
+from pmp.application.excel_import_data import (
+    MISSING_PAYMENT_AMOUNT, ProjectImport, baseline_drift, collect_projects, consolidate_progress_tasks, proposed_baseline,
 )
-from pmp.domain.models import BaselinePlan, CostAndCashLedger, ImportBatch, Project
-from pmp.domain.rules import _parse_date, determine_scale_level
+from pmp.application.excel_tables import ROLE_SYNONYMS, _period_key, _stat_date, detect_scope, extract_sheet, match_headers
+from pmp.domain.config import (
+    BUSINESS_TYPES, DATA_SOURCE_TRUST_LEVELS, DEFAULT_MARGIN_BY_BUSINESS_TYPE, RULE_ENGINE_VERSION, normalize_business_type,
+)
+from pmp.domain.diagnosis import compare_snapshots
+from pmp.domain.models import ChangeAndRiskRecord, CostAndCashLedger, ImportBatch, ProcessSettlement, Project
+from pmp.domain.rules import _parse_date, determine_scale_level, merge_milestone_progress, validate_not_sealed
 from pmp.infra.database import Database
-from pmp.infra.repos import BaselineRepo, ImportRepo, LedgerRepo, ProjectRepo
+from pmp.infra.repos import BaselineRepo, ChangeRiskRepo, ImportRepo, LedgerRepo, ProjectRepo, SnapshotRepo
+from pmp.infra.repos.labor_repo import LaborRepo
+from pmp.infra.repos.settlement_repo import ProcessSettlementRepo
 from pmp.infra.xlsx_reader import read_xlsx_bytes, write_xlsx_bytes
 
 
-# ---- 标准字段同义词词典（零 AI 依赖即可识别常见企业 Excel 表头差异）----
-
-SUMMARY_HEADER_SYNONYMS: Dict[str, List[str]] = {
-    "project_code": ["项目编号", "立项编号", "编号", "项目代码", "project_code"],
-    "name": ["项目名称", "项目名", "名称", "project_name"],
-    "customer_name": ["甲方单位", "客户名称", "客户", "甲方"],
-    "business_type": ["业务类型", "项目类型", "业务分类"],
-    "branch": ["所属分支机构", "分支机构", "分公司", "实施部门", "部门"],
-    "project_manager": ["项目经理", "负责人", "PM"],
-    "contract_amount": ["合同金额", "合同额", "合同总价", "合同总金额", "签约金额", "合同金额(元)", "合同金额(万)", "合同额(万元)"],
-    "target_margin_rate": ["目标毛利率", "毛利控制线", "目标毛利率(%)", "行业毛利控制线"],
-    "target_cost": ["目标成本", "目标总成本", "预算成本", "预算总额", "总预算", "目标成本(元)", "目标成本(万)"],
-    "actual_cost": ["累计实际成本", "实际成本", "累计成本", "已发生成本", "实际支出成本"],
-    "etc_cost": ["剩余完工成本", "预计剩余成本", "ETC", "剩余预算", "尚需成本"],
-    "recognized_revenue": ["累计确认收入", "确认收入", "已确认收入", "收入确认"],
-    "received_amount": ["累计回款", "已回款", "回款金额", "实收金额", "累计实收"],
-    "cash_outflow": ["累计现金支出", "现金支出", "实际付款", "累计付款"],
-    "planned_duration_days": ["计划工期", "计划工期(天)", "计划天数", "合同工期"],
-    "actual_elapsed_days": ["实际已耗工期", "已耗工期", "实际工期", "已执行天数", "当前工期(天)"],
-    "status": ["项目状态", "当前状态", "阶段", "状态"],
-    "data_as_of": ["统计日期", "数据截止日", "截止日期", "统计截止日", "报告日期"],
-    "satisfaction_score": ["客户满意度", "满意度得分", "满意度"],
-}
-
-BUDGET_HEADER_SYNONYMS: Dict[str, List[str]] = {
-    "project_code": ["项目编号", "编号"],
-    "project_name": ["项目名称", "项目"],
-    "category": ["成本科目", "费用科目", "科目名称", "预算科目", "科目", "费用类别"],
-    "budget_amount": ["目标预算", "预算金额", "目标成本", "计划预算", "预算(元)", "预算(万)", "预算"],
-    "actual_amount": ["实际成本", "累计实际", "已发生成本", "实际支出", "实际(元)", "实际(万)", "实际"],
-}
-
-LEDGER_HEADER_SYNONYMS: Dict[str, List[str]] = {
-    "project_code": ["项目编号", "编号"],
-    "project_name": ["项目名称", "项目"],
-    "entry_type": ["台账类型", "流水类型", "类型", "收支类型", "业务类型"],
-    "category": ["成本科目", "费用科目", "科目", "细类", "类别"],
-    "amount": ["金额", "发生额", "金额(元)", "金额(万)", "金额(万元)", "本期金额", "累计金额"],
-    "occurred_date": ["发生日期", "日期", "入账日期", "到账日期", "统计日期"],
-    "payment_milestone": ["对应回款节点", "回款节点", "里程碑节点", "期次"],
-    "description": ["摘要", "说明", "备注", "凭证依据", "描述"],
-}
-
-MILESTONE_HEADER_SYNONYMS: Dict[str, List[str]] = {
-    "project_code": ["项目编号", "编号"],
-    "project_name": ["项目名称", "项目"],
-    "name": ["里程碑名称", "里程碑", "阶段名称", "关键节点", "节点名称"],
-    "planned_end": ["计划完成日期", "计划完成时间", "计划日期", "计划截止日", "planned_end"],
-    "actual_end": ["实际完成日期", "实际完成时间", "实际日期", "actual_end"],
-    "planned_days": ["计划天数", "计划工期"],
-    "status": ["完成状态", "状态", "进展状态"],
-    "is_key": ["是否关键里程碑", "关键里程碑", "是否关键"],
-}
-
-PAYMENT_HEADER_SYNONYMS: Dict[str, List[str]] = {
-    "project_code": ["项目编号", "编号"],
-    "project_name": ["项目名称", "项目"],
-    "name": ["回款节点", "节点名称", "款项名称", "期次", "回款阶段"],
-    "planned_date": ["计划回款日期", "应收日期", "计划日期", "约定付款日", "planned_date"],
-    "amount": ["计划回款金额", "应收金额", "计划金额", "节点金额", "金额"],
-    "received_amount": ["实际回款金额", "已回款金额", "实收金额", "已收金额", "回款金额"],
-    "received_date": ["实际回款日期", "到账日期", "实收日期", "回款日期"],
-}
-
-SHEET_ROLE_KEYWORDS: List[Tuple[str, List[str]]] = [
-    ("milestones", ["里程碑", "进度计划", "节点计划", "进度"]),
-    ("payment_plan", ["回款计划", "回款", "收款", "应收"]),
-    ("budget_cost", ["成本预算", "预算明细", "科目预算", "预算与实际", "成本明细", "成本"]),
-    ("ledger", ["收支台账", "流水", "资金收支", "收支明细", "财务台账"]),
-    ("project_summary", ["项目总表", "项目台账", "经营总览", "基本信息", "项目概况", "总表", "汇总"]),
-]
-
-VALID_LEDGER_TYPES = {"实际成本", "收入确认", "开票记录", "回款到账", "现金支出", "分包借款", "借款冲抵"}
+def _project_key(data: ProjectImport) -> str:
+    return f"code:{data.code}" if data.code else f"name:{data.name}"
 
 
-def _norm_header(h: Any) -> str:
-    s = str(h or "").strip()
-    s = re.sub(r"\s+", "", s)
-    return s
+def _project_profile(data: ProjectImport, existing: Optional[Project], business_override: str | None = None) -> dict:
+    fields = (
+        "customer_name", "business_type", "project_manager", "branch", "status", "satisfaction_score",
+        "target_margin_rate", "contract_amount", "contract_amount_excl_tax", "bid_budget",
+        "contract_signed_date", "start_date", "end_date",
+    )
+    profile = {key: data.summary[key] for key in fields if key in data.summary}
+    raw_business = profile.get("business_type")
+    if business_override or raw_business:
+        business = business_override or normalize_business_type(raw_business)[0]
+        profile["business_type"] = business
+        if existing and business != existing.business_type:
+            profile.setdefault("target_margin_rate", DEFAULT_MARGIN_BY_BUSINESS_TYPE[business])
+    if "contract_amount" in profile:
+        profile["scale_level"] = determine_scale_level(profile["contract_amount"])
+    if existing and existing.project_code == "" and data.code:
+        profile["project_code"] = data.code
+    return profile
 
 
-def _parse_number(val: Any, unit_multiplier: float = 1.0) -> Optional[float]:
-    if val is None:
-        return None
-    if isinstance(val, (int, float)):
-        return round(float(val) * unit_multiplier, 2)
-    s = str(val).strip()
-    if not s or s in ("-", "--", "N/A", "无", "空"):
-        return None
-    # 检测单元格自带“万”单位
-    local_mult = unit_multiplier
-    if "万" in s and unit_multiplier == 1.0:
-        local_mult = 10000.0
-    s_clean = re.sub(r"[¥￥,，元万元%\s]", "", s)
-    try:
-        return round(float(s_clean) * local_mult, 2)
-    except ValueError:
-        return None
-
-
-def _parse_raw_float(val: Any) -> Optional[float]:
-    if val is None:
-        return None
-    if isinstance(val, (int, float)):
-        return float(val)
-    s = re.sub(r"[%,，\s天元万]", "", str(val).strip())
-    if not s or s in ("-", "--", "N/A"):
-        return None
-    try:
-        return float(s)
-    except ValueError:
-        return None
-
-
-def _detect_unit_from_headers(headers: List[str]) -> str:
-    joined = " ".join(headers)
-    if "万元" in joined or "(万)" in joined or "（万）" in joined:
-        return "万元"
-    return "元"
-
-
-def _detect_scope_from_headers(headers: List[str], sheet_name: str) -> str:
-    joined = sheet_name + " " + " ".join(headers)
-    if any(k in joined for k in ("流水", "明细", "发生日期", "凭证")):
-        return "transaction"
-    if any(k in joined for k in ("本期", "本月", "当期")):
-        return "period"
-    return "cumulative"
-
-
-def _match_headers(headers: List[str], synonyms: Dict[str, List[str]]) -> Dict[str, str]:
-    """返回 {canonical_field: original_header_name}。"""
-    mapping: Dict[str, str] = {}
-    norm_headers = [(_norm_header(h), h) for h in headers]
-    for canon, syns in synonyms.items():
-        norm_syns = [_norm_header(x) for x in syns]
-        # 1. 精确匹配优先
-        matched = None
-        for nh, orig in norm_headers:
-            if nh in norm_syns:
-                matched = orig
-                break
-        # 2. 包含匹配兜底
-        if not matched:
-            for nh, orig in norm_headers:
-                if nh and any(ns in nh or nh in ns for ns in norm_syns if len(ns) >= 2):
-                    if orig not in mapping.values():
-                        matched = orig
-                        break
-        if matched:
-            mapping[canon] = matched
-    return mapping
-
-
-def _classify_sheet_role(sheet_name: str, headers: List[str]) -> str:
-    # 1. 按表头特征优先打分
-    scores = {
-        "project_summary": len(_match_headers(headers, SUMMARY_HEADER_SYNONYMS)),
-        "budget_cost": len(_match_headers(headers, BUDGET_HEADER_SYNONYMS)),
-        "ledger": len(_match_headers(headers, LEDGER_HEADER_SYNONYMS)),
-        "milestones": len(_match_headers(headers, MILESTONE_HEADER_SYNONYMS)),
-        "payment_plan": len(_match_headers(headers, PAYMENT_HEADER_SYNONYMS)),
+def _project_from_import(data: ProjectImport, profile: dict, operator: str) -> Project:
+    business = profile.get("business_type", "系统集成类项目")
+    defaults = {
+        "business_type": business, "contract_amount": 0.0, "scale_level": "零星",
+        "target_margin_rate": DEFAULT_MARGIN_BY_BUSINESS_TYPE[business],
+        "project_manager": operator, "branch": "总部直属", "status": "已立项执行",
     }
-    # 2. 按 Sheet 名称关键词加权
-    for role, kws in SHEET_ROLE_KEYWORDS:
-        if any(k in sheet_name for k in kws):
-            scores[role] = scores.get(role, 0) + 3
-
-    best_role = max(scores.items(), key=lambda kv: kv[1])[0]
-    if scores[best_role] == 0:
-        return "ignore"
-    return best_role
-
-
-def _synonyms_for_role(role: str) -> Dict[str, List[str]]:
-    return {
-        "project_summary": SUMMARY_HEADER_SYNONYMS,
-        "budget_cost": BUDGET_HEADER_SYNONYMS,
-        "ledger": LEDGER_HEADER_SYNONYMS,
-        "milestones": MILESTONE_HEADER_SYNONYMS,
-        "payment_plan": PAYMENT_HEADER_SYNONYMS,
-    }.get(role, {})
-
-
-def _header_fingerprint(sheets_meta: Dict[str, List[str]]) -> str:
-    raw = "|".join(f"{k}:{','.join(v)}" for k, v in sorted(sheets_meta.items()))
-    return "header_hash:" + hashlib.md5(raw.encode("utf-8")).hexdigest()[:16]
-
-
-def _extract_table(rows: List[List[Any]]) -> Tuple[int, List[str], List[Tuple[int, Dict[str, Any]]]]:
-    """自动跳过空行或合并标题行，识别首个有效表头行并返回 (header_row_1based, headers, [(row_num, row_dict), ...])。"""
-    header_idx = -1
-    headers: List[str] = []
-    for idx, row in enumerate(rows[:10]):
-        non_empty = [str(c).strip() for c in row if c is not None and str(c).strip() != ""]
-        if len(non_empty) >= 2:
-            header_idx = idx
-            headers = [str(c).strip() if c is not None else f"列{i+1}" for i, c in enumerate(row)]
-            break
-    if header_idx < 0:
-        return 0, [], []
-
-    records: List[Tuple[int, Dict[str, Any]]] = []
-    for r_idx in range(header_idx + 1, len(rows)):
-        row = rows[r_idx]
-        if all(c is None or str(c).strip() == "" for c in row):
-            continue
-        rec: Dict[str, Any] = {}
-        for c_i, h in enumerate(headers):
-            rec[h] = row[c_i] if c_i < len(row) else None
-        records.append((r_idx + 1, rec))
-    return header_idx + 1, headers, records
+    return Project(
+        id=None, project_code=data.code, name=data.name, source="集团外项目",
+        decision_type="非战略性项目", **{**defaults, **profile},
+    )
 
 
 class ExcelImportService:
@@ -446,184 +275,121 @@ class ExcelImportService:
         if not filename.lower().endswith(".xlsx"):
             raise ValueError("目前仅支持标准 .xlsx 格式的 Excel 文件。")
 
-        file_hash = hashlib.sha256(content_bytes).hexdigest()[:16]
-        safe_name = re.sub(r"[^\w.\-\u4e00-\u9fff]+", "_", filename)
-        stored_name = f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{file_hash}_{safe_name}"
-        stored_path = os.path.join(self.upload_dir, stored_name)
-        with open(stored_path, "wb") as f:
-            f.write(content_bytes)
-
         raw_sheets = read_xlsx_bytes(content_bytes)
         if not raw_sheets:
             raise ValueError("Excel 文件中未读取到任何工作表内容。")
+        tables = [extract_sheet(name, rows) for name, rows in raw_sheets.items()]
+        fingerprint = "|".join(f"{table['sheet_name']}:{','.join(table['headers'])}" for table in tables)
+        profile_key = "header_hash:" + hashlib.sha256(
+            f"{RULE_ENGINE_VERSION}:{fingerprint}".encode("utf-8"),
+        ).hexdigest()[:16]
+        units = {table["amount_unit"] for table in tables if table["amount_unit"]}
+        unit = next(iter(units)) if len(units) == 1 else "元"
+        dates = {table["sheet_meta"].get("data_as_of", "") for table in tables if table["role"] != "ignore"}
+        for table in tables:
+            if table["role"] == "project_summary" and (date_header := table["mapping"].get("data_as_of")):
+                dates.update(_stat_date(row.get(date_header)) for _, row in table["records"])
+            if table["role"] == "labor_allocation" and not table["sheet_meta"].get("data_as_of"):
+                for key in ("allocation_month", "fill_date"):
+                    if header := table["mapping"].get(key):
+                        dates.update(_stat_date(row.get(header)) for _, row in table["records"])
+        cutoff = max(dates, default="") or date.today().isoformat()
+        flow_table = next((table for table in tables if table["role"] == "ledger"), None)
+        scope = detect_scope(flow_table["headers"], flow_table["sheet_name"]) if flow_table else "cumulative"
 
-        sheets_headers_map: Dict[str, List[str]] = {}
-        sheets_info: List[Dict[str, Any]] = []
-        detected_as_of = ""
-        detected_unit = "元"
-        detected_scope = "cumulative"
-        candidate_codes: List[Tuple[str, str]] = []
-
-        for sname, rows in raw_sheets.items():
-            h_row, headers, records = _extract_table(rows)
-            sheets_headers_map[sname] = headers
-            if not headers:
-                sheets_info.append({
-                    "sheet_name": sname,
-                    "role": "ignore",
-                    "header_row": 0,
-                    "headers": [],
-                    "mapping": {},
-                    "unmapped_headers": [],
-                    "row_count": 0,
-                    "sample_rows": [],
-                })
-                continue
-
-            role = _classify_sheet_role(sname, headers)
-            mapping = _match_headers(headers, _synonyms_for_role(role))
-            if _detect_unit_from_headers(headers) == "万元":
-                detected_unit = "万元"
-            if role == "ledger":
-                detected_scope = _detect_scope_from_headers(headers, sname)
-
-            # 提取候选项目身份与统计日期
-            if role == "project_summary":
-                code_h = mapping.get("project_code")
-                name_h = mapping.get("name")
-                asof_h = mapping.get("data_as_of")
-                for _, rec in records:
-                    c = str(rec.get(code_h) or "").strip() if code_h else ""
-                    n = str(rec.get(name_h) or "").strip() if name_h else ""
-                    if c or n:
-                        candidate_codes.append((c, n))
-                    if asof_h and not detected_as_of:
-                        dt = _parse_date(str(rec.get(asof_h) or ""))
-                        if dt:
-                            detected_as_of = dt.isoformat()
-
-            unmapped = [h for h in headers if h not in mapping.values()]
-            grid_truncated = len(records) > self.MAX_EDITABLE_GRID_ROWS
-            editable_recs = records[: self.MAX_EDITABLE_GRID_ROWS]
-            grid_rows: List[List[Any]] = [list(headers)]
-            for _, rec in editable_recs:
-                grid_rows.append(["" if rec.get(h) is None else rec.get(h) for h in headers])
-            sheets_info.append({
-                "sheet_name": sname,
-                "role": role,
-                "header_row": h_row,
-                "headers": headers,
-                "mapping": mapping,
-                "unmapped_headers": unmapped,
-                "row_count": len(records),
-                "sample_rows": [rec for _, rec in records[:5]],
-                "grid_rows": grid_rows,
-                "grid_truncated": grid_truncated,
-            })
-
-        # 匹配已有项目并尝试复用历史映射配置
-        matched_projects: List[Dict[str, Any]] = []
-        reused_profile: Optional[Dict[str, Any]] = None
-        h_fp = _header_fingerprint(sheets_headers_map)
-        effective_as_of = detected_as_of or date.today().isoformat()
-        duplicate_snapshot_warnings: List[str] = []
-
+        matched, warnings, drift_warnings = [], [], []
+        progress_previews, business_previews = [], []
         with self.db.read_session() as conn:
-            for code, name in candidate_codes:
-                existing = ProjectRepo.find_by_code_or_name(conn, code, name)
-                if existing:
-                    existing_dates = [
-                        row["snapshot_date"]
-                        for row in conn.execute(
-                            "SELECT DISTINCT snapshot_date FROM project_snapshots WHERE project_id = ?",
-                            (existing.id,),
-                        ).fetchall()
-                    ]
-                    if effective_as_of in existing_dates:
-                        duplicate_snapshot_warnings.append(
-                            f"项目「{existing.name}」已存在 {effective_as_of} 的体检快照，若不修改截止日期将新增同日对比快照。"
-                        )
-                    matched_projects.append({
-                        "project_id": existing.id,
-                        "project_code": existing.project_code,
-                        "name": existing.name,
-                        "action": "update_existing",
-                        "prev_data_as_of": existing.data_as_of,
-                        "existing_snapshot_dates": existing_dates,
+            saved = ImportRepo.get_mapping_profile(conn, profile_key)
+            if saved:
+                for table in tables:
+                    profile = saved.sheet_mappings.get(table["sheet_name"], {})
+                    if profile:
+                        table["role"] = profile["role"]
+                        table["mapping"] = {key: value for key, value in profile["mapping"].items() if value in table["headers"]}
+                        if not table["amount_unit"]:
+                            table["amount_unit"] = profile.get("amount_unit") or ""
+                if not units:
+                    unit = saved.amount_unit
+            projects = collect_projects(tables, filename, cutoff, unit, scope)
+            for data in projects:
+                existing = ProjectRepo.find_by_code_or_name(conn, data.code, data.name)
+                snapshots = SnapshotRepo.list_by_project(conn, existing.id) if existing else []
+                snapshot_dates = sorted({snap.snapshot_date for snap in snapshots}, reverse=True)
+                matched.append({
+                    "project_id": existing.id if existing else None,
+                    "project_code": existing.project_code if existing else data.code,
+                    "name": existing.name if existing else data.name,
+                    "action": "update_existing" if existing else "create_new",
+                    "prev_data_as_of": existing.data_as_of if existing else "",
+                    "existing_snapshot_dates": snapshot_dates,
+                })
+                if cutoff in snapshot_dates:
+                    warnings.append(f"项目「{existing.name}」已有 {cutoff} 的体检快照，本次将新增同日快照。")
+                current = BaselineRepo.get_current(conn, existing.id) if existing else None
+                candidate = proposed_baseline(data, current, existing.id if existing else 0, {})
+                profile = _project_profile(data, existing)
+                if raw := data.summary.get("business_type"):
+                    canonical, _, message = normalize_business_type(raw)
+                    if message:
+                        warnings.append(f"项目「{data.name}」{message}")
+                    business_previews.append({
+                        "key": _project_key(data), "project_name": data.name, "raw": raw,
+                        "business_type": canonical, "message": message, "unrecognized": canonical != raw and "无法识别" in message,
                     })
-                    if reused_profile is None:
-                        prof = ImportRepo.get_mapping_profile(conn, f"project:{existing.id}")
-                        if prof:
-                            reused_profile = prof.to_dict()
-                else:
-                    matched_projects.append({
-                        "project_id": None,
-                        "project_code": code,
-                        "name": name,
-                        "action": "create_new",
-                        "prev_data_as_of": "",
-                        "existing_snapshot_dates": [],
-                    })
-            if reused_profile is None:
-                prof = ImportRepo.get_mapping_profile(conn, h_fp)
-                if prof:
-                    reused_profile = prof.to_dict()
+                if current:
+                    original = BaselineRepo.get_original(conn, existing.id)
+                    drift = baseline_drift(replace(existing, **profile), current, original, candidate)
+                    if drift:
+                        drift_warnings.append(drift)
+                _, previews = consolidate_progress_tasks(candidate, data.progress_tasks, date.fromisoformat(cutoff))
+                progress_previews.extend({**row, "project_name": data.name} for row in previews)
+                if any(node.get("attachment_15") and node.get("amount") is None for node in candidate.payment_plan):
+                    warnings.append(f"项目「{data.name}」{MISSING_PAYMENT_AMOUNT}")
 
-        # 若命中历史映射配置，自动覆盖对应 Sheet 的字段映射
-        if reused_profile:
-            saved_sheets = reused_profile.get("sheet_mappings") or {}
-            detected_unit = reused_profile.get("amount_unit") or detected_unit
-            detected_scope = reused_profile.get("amount_scope") or detected_scope
-            for sinfo in sheets_info:
-                sname = sinfo["sheet_name"]
-                if sname in saved_sheets:
-                    saved = saved_sheets[sname]
-                    if saved.get("role"):
-                        sinfo["role"] = saved["role"]
-                    if isinstance(saved.get("mapping"), dict):
-                        valid_map = {k: v for k, v in saved["mapping"].items() if v in sinfo["headers"]}
-                        sinfo["mapping"].update(valid_map)
-                        sinfo["unmapped_headers"] = [h for h in sinfo["headers"] if h not in sinfo["mapping"].values()]
+        roles = {table["role"] for table in tables}
+        if "milestones" not in roles:
+            warnings.append("未识别到「关键里程碑」工作表。")
+        if "payment_plan" not in roles:
+            warnings.append("未识别到「回款计划」工作表。")
 
-        # 识别可能缺失的关键经营字段（提前告知用户）
-        missing_warnings: List[str] = list(duplicate_snapshot_warnings)
-        roles_present = {s["role"] for s in sheets_info}
-        summary_sheet = next((s for s in sheets_info if s["role"] == "project_summary"), None)
-        if summary_sheet:
-            m = summary_sheet["mapping"]
-            if "contract_amount" not in m:
-                missing_warnings.append("未识别到「合同金额」列，毛利率与回款率将暂不判定。")
-            if "etc_cost" not in m:
-                missing_warnings.append("未识别到「剩余完工成本(ETC)」列，系统将仅评估已发生成本，不编造 EAC 预测。")
-            if "target_cost" not in m and "budget_cost" not in roles_present:
-                missing_warnings.append("未识别到「目标成本/预算明细」，将无法评估预算超支比例。")
-        if "milestones" not in roles_present:
-            missing_warnings.append("未识别到「关键里程碑」工作表，进度体检将仅依赖总工期（如有）。")
-        if "payment_plan" not in roles_present:
-            missing_warnings.append("未识别到「回款计划」工作表，将无法计算逾期账龄与督办级别。")
-
-        draft_token = uuid.uuid4().hex[:16]
-        self._drafts[draft_token] = {
-            "filename": filename,
-            "stored_path": stored_path,
-            "file_hash": file_hash,
-            "header_fingerprint": h_fp,
-            "raw_sheets": raw_sheets,
-            "operator": operator,
+        token = uuid.uuid4().hex[:16]
+        file_hash = hashlib.sha256(content_bytes).hexdigest()[:16]
+        safe_name = re.sub(r"[^\w.\-]+", "_", filename)
+        path = os.path.join(self.upload_dir, f"{token}_{safe_name}")
+        with open(path, "wb") as file:
+            file.write(content_bytes)
+        self._drafts[token] = {
+            "filename": filename, "stored_path": path, "file_hash": file_hash,
+            "header_fingerprint": profile_key, "raw_sheets": raw_sheets, "tables": tables,
+            "data_as_of": cutoff,
         }
 
+        sheets = []
+        for table in tables:
+            records = table["records"]
+            headers = table["headers"]
+            sheets.append({
+                **{key: value for key, value in table.items() if key != "records"},
+                "amount_unit": table["amount_unit"] or unit,
+                "period_columns": [key for key in match_headers(headers, "cost_plan") if _period_key(key)],
+                "unmapped_headers": [header for header in headers if header not in table["mapping"].values()],
+                "row_count": len(records), "sample_rows": [row for _, row in records[:5]],
+                "grid_rows": [headers, *[[row.get(header, "") for header in headers]
+                                         for _, row in records[:self.MAX_EDITABLE_GRID_ROWS]]] if headers else [],
+                "grid_truncated": len(records) > self.MAX_EDITABLE_GRID_ROWS,
+            })
         return {
-            "draft_token": draft_token,
-            "filename": filename,
-            "file_hash": file_hash,
-            "data_as_of": detected_as_of or date.today().isoformat(),
-            "amount_unit": detected_unit,
-            "amount_scope": detected_scope,
-            "reused_mapping_profile": bool(reused_profile),
-            "sheets": sheets_info,
-            "matched_projects": matched_projects,
-            "missing_warnings": missing_warnings,
-            "security_notice": "请确认文件已脱敏，严禁上传盖章扫描件或涉密原件；本解析过程默认完全在本地确定性执行，未向外部模型发送原始业务数据。",
+            "draft_token": token, "filename": filename, "file_hash": file_hash, "data_as_of": cutoff,
+            "amount_unit": unit, "amount_scope": scope, "reused_mapping_profile": bool(saved),
+            "sheets": sheets, "matched_projects": matched, "missing_warnings": warnings,
+            "baseline_drift_warnings": drift_warnings,
+            "progress_task_previews": progress_previews,
+            "business_type_previews": business_previews,
+            "business_type_options": BUSINESS_TYPES,
+            "default_margin_by_business_type": DEFAULT_MARGIN_BY_BUSINESS_TYPE,
+            "data_source_trust_options": DATA_SOURCE_TRUST_LEVELS,
+            "security_notice": "请上传脱敏的业务台账。文件在本地解析，原始数据不会发送给外部模型。",
         }
 
     def confirm_import(
@@ -637,499 +403,203 @@ class ExcelImportService:
         edited_sheets: Optional[Dict[str, List[List[Any]]]] = None,
         operator: str = "项目经理",
         note: str = "",
+        data_source_trust: str = "填报数据",
+        baseline_change_approved: bool = False,
+        baseline_change_basis: str = "",
+        labor_dual_signed: bool = False,
+        task_assignments: Optional[dict[str, str]] = None,
+        business_type_overrides: Optional[dict[str, str]] = None,
     ) -> Dict[str, Any]:
-        """Step 2：按用户确认后的映射与口径落库，自动防重、保留原始基线并生成新一期经营快照。"""
-        draft = self._drafts.get(draft_token)
+        ref_date = _parse_date(data_as_of)
+        if ref_date is None:
+            raise ValueError(f"统计截止日期格式无效：{data_as_of}（需为 YYYY-MM-DD）")
+        if amount_unit not in ("元", "万元") or amount_scope not in ("cumulative", "period", "transaction"):
+            raise ValueError("金额单位或统计口径无效。")
+        if data_source_trust not in DATA_SOURCE_TRUST_LEVELS:
+            raise ValueError("数据可信等级无效。")
+        if any(value not in BUSINESS_TYPES for value in (business_type_overrides or {}).values()):
+            raise ValueError("请选择制度规定的标准业务类型。")
+        basis = baseline_change_basis.strip()
+        if baseline_change_approved and not basis:
+            raise ValueError("请填写附件 10 变更审批依据。")
+
+        draft = self._drafts.pop(draft_token, None)
         if not draft:
             raise KeyError("导入草稿已失效或不存在，请重新上传 Excel 文件。")
+        cutoff = ref_date.isoformat()
+        try:
+            tables, raw_sheets, archive_path, file_hash = self._confirmed_tables(draft, sheet_configs, edited_sheets)
+            projects = collect_projects(
+                tables, draft["filename"], cutoff, amount_unit, amount_scope,
+                replaced_cutoff=draft["data_as_of"],
+            )
+            if not projects:
+                raise ValueError("未能从 Excel 解析有效项目数据，请检查角色与字段映射。")
 
-        as_of_dt = _parse_date(data_as_of)
-        if as_of_dt is None:
-            raise ValueError(f"统计截止日期格式无效：{data_as_of}（需为 YYYY-MM-DD）")
-        as_of_str = as_of_dt.isoformat()
-        unit_mult = 10000.0 if amount_unit == "万元" else 1.0
-        scope = amount_scope if amount_scope in ("cumulative", "period", "transaction") else "cumulative"
-
-        raw_sheets: Dict[str, List[List[Any]]] = dict(draft["raw_sheets"])
-        filename: str = draft["filename"]
-        stored_path: str = draft["stored_path"]
-        file_hash: str = draft["file_hash"]
-
-        # 若用户在确认页内置表格中进行了原地修改/增删行，合并并重新归档 .xlsx 保证留痕一致
-        if edited_sheets:
-            cleaned_edits = self._clean_grid_sheets(edited_sheets)
-            for sname, erows in cleaned_edits.items():
-                raw_sheets[sname] = erows
-            updated_bytes = write_xlsx_bytes(raw_sheets)
-            file_hash = hashlib.sha256(updated_bytes).hexdigest()[:16]
-            with open(stored_path, "wb") as f:
-                f.write(updated_bytes)
-            draft["file_hash"] = file_hash
-
-        # 组织每个 Sheet 的最终角色与字段映射
-        cfg_by_sheet: Dict[str, Dict[str, Any]] = {}
-        if sheet_configs:
-            for sc in sheet_configs:
-                cfg_by_sheet[str(sc["sheet_name"])] = {
-                    "role": str(sc.get("role") or "ignore"),
-                    "mapping": dict(sc.get("mapping") or {}),
-                }
-        else:
-            for sname, rows in raw_sheets.items():
-                _, headers, _ = _extract_table(rows)
-                role = _classify_sheet_role(sname, headers) if headers else "ignore"
-                cfg_by_sheet[sname] = {
-                    "role": role,
-                    "mapping": _match_headers(headers, _synonyms_for_role(role)) if headers else {},
-                }
-
-        # 提取结构化数据（按 project_key 分组）
-        projects_data: Dict[str, Dict[str, Any]] = {}
-
-        def _ensure_bucket(code: str, name: str) -> str:
-            key = code.strip() or name.strip() or "DEFAULT_PROJECT"
-            if key not in projects_data:
-                projects_data[key] = {
-                    "code": code.strip(),
-                    "name": name.strip() or code.strip() or os.path.splitext(filename)[0],
-                    "summary": {},
-                    "budget_items": {},
-                    "actual_cost_items": [],
-                    "ledgers": [],
-                    "milestones": [],
-                    "payment_plan": [],
-                    "source_refs": [],
-                }
-            else:
-                if code.strip() and not projects_data[key]["code"]:
-                    projects_data[key]["code"] = code.strip()
-                if name.strip() and not projects_data[key]["name"]:
-                    projects_data[key]["name"] = name.strip()
-            return key
-
-        # 先处理 project_summary 确立主项目清单
-        for sname, rows in raw_sheets.items():
-            cfg = cfg_by_sheet.get(sname) or {}
-            if cfg.get("role") != "project_summary":
-                continue
-            _, _, records = _extract_table(rows)
-            m = cfg.get("mapping") or {}
-            for r_num, rec in records:
-                code = str(rec.get(m.get("project_code", "")) or "").strip()
-                name = str(rec.get(m.get("name", "")) or "").strip()
-                if not code and not name:
-                    continue
-                pk = _ensure_bucket(code, name)
-                src_ref = f"{filename} / {sname}!Row {r_num}"
-                projects_data[pk]["source_refs"].append(src_ref)
-                sdata = projects_data[pk]["summary"]
-                sdata["_source_ref"] = src_ref
-                for str_field in ("customer_name", "business_type", "branch", "project_manager", "status"):
-                    h = m.get(str_field)
-                    if h and rec.get(h) is not None and str(rec.get(h)).strip() != "":
-                        sdata[str_field] = str(rec.get(h)).strip()
-                for money_field in ("contract_amount", "target_cost", "actual_cost", "etc_cost", "recognized_revenue", "received_amount", "cash_outflow"):
-                    h = m.get(money_field)
-                    if h:
-                        val = _parse_number(rec.get(h), unit_mult)
-                        if val is not None:
-                            sdata[money_field] = val
-                for raw_field in ("target_margin_rate", "planned_duration_days", "actual_elapsed_days", "satisfaction_score"):
-                    h = m.get(raw_field)
-                    if h:
-                        val = _parse_raw_float(rec.get(h))
-                        if val is not None:
-                            sdata[raw_field] = val
-
-        default_key = next(iter(projects_data.keys()), None)
-
-        # 再处理 budget_cost / ledger / milestones / payment_plan
-        for sname, rows in raw_sheets.items():
-            cfg = cfg_by_sheet.get(sname) or {}
-            role = cfg.get("role")
-            if role in (None, "ignore", "project_summary"):
-                continue
-            _, _, records = _extract_table(rows)
-            m = cfg.get("mapping") or {}
-
-            for r_num, rec in records:
-                code = str(rec.get(m.get("project_code", "")) or "").strip()
-                pname = str(rec.get(m.get("project_name", "")) or "").strip()
-                pk = (code or pname) if (code or pname) else (default_key or _ensure_bucket("", ""))
-                if pk not in projects_data:
-                    pk = _ensure_bucket(code, pname)
-                bucket = projects_data[pk]
-                src_ref = f"{filename} / {sname}!Row {r_num}"
-
-                if role == "budget_cost":
-                    cat_raw = str(rec.get(m.get("category", "")) or "").strip()
-                    if not cat_raw or cat_raw in ("合计", "总计", "小计"):
-                        continue
-                    b_val = _parse_number(rec.get(m.get("budget_amount", "")), unit_mult) if m.get("budget_amount") else None
-                    a_val = _parse_number(rec.get(m.get("actual_amount", "")), unit_mult) if m.get("actual_amount") else None
-                    canon_cat = COST_CATEGORY_MAP.get(cat_raw, cat_raw)
-                    if b_val is not None and canon_cat in STANDARD_COST_ITEM_NAMES:
-                        bucket["budget_items"][canon_cat] = round(bucket["budget_items"].get(canon_cat, 0.0) + b_val, 2)
-                    if a_val is not None and a_val > 0:
-                        bucket["actual_cost_items"].append({
-                            "category": cat_raw,
-                            "amount": a_val,
-                            "occurred_date": as_of_str,
-                            "source_ref": src_ref,
-                        })
-
-                elif role == "ledger":
-                    etype = str(rec.get(m.get("entry_type", "")) or "实际成本").strip()
-                    if etype not in VALID_LEDGER_TYPES:
-                        etype = "实际成本"
-                    amt = _parse_number(rec.get(m.get("amount", "")), unit_mult)
-                    if amt is None or amt <= 0:
-                        continue
-                    cat = str(rec.get(m.get("category", "")) or "其他").strip()
-                    dt_raw = str(rec.get(m.get("occurred_date", "")) or "")
-                    dt_parsed = _parse_date(dt_raw)
-                    occ_date = dt_parsed.isoformat() if dt_parsed else as_of_str
-                    ms_ref = str(rec.get(m.get("payment_milestone", "")) or "").strip()
-                    desc = str(rec.get(m.get("description", "")) or "").strip()
-                    bucket["ledgers"].append({
-                        "entry_type": etype,
-                        "category": cat,
-                        "amount": amt,
-                        "occurred_date": occ_date,
-                        "payment_milestone": ms_ref,
-                        "description": desc,
-                        "source_ref": src_ref,
-                    })
-
-                elif role == "milestones":
-                    ms_name = str(rec.get(m.get("name", "")) or "").strip()
-                    if not ms_name:
-                        continue
-                    p_end_dt = _parse_date(str(rec.get(m.get("planned_end", "")) or ""))
-                    a_end_dt = _parse_date(str(rec.get(m.get("actual_end", "")) or ""))
-                    p_days = _parse_raw_float(rec.get(m.get("planned_days", ""))) if m.get("planned_days") else None
-                    st = str(rec.get(m.get("status", "")) or ("已完成" if a_end_dt else "进行中")).strip()
-                    is_key_raw = str(rec.get(m.get("is_key", "")) or "是").strip()
-                    is_key = is_key_raw not in ("否", "0", "false", "False", "N")
-                    bucket["milestones"].append({
-                        "name": ms_name,
-                        "planned_end": p_end_dt.isoformat() if p_end_dt else "",
-                        "actual_end": a_end_dt.isoformat() if a_end_dt else "",
-                        "planned_days": int(p_days) if p_days else 0,
-                        "status": st,
-                        "is_key": is_key,
-                        "source_ref": src_ref,
-                    })
-
-                elif role == "payment_plan":
-                    node_name = str(rec.get(m.get("name", "")) or "").strip()
-                    if not node_name or node_name in ("合计", "总计"):
-                        continue
-                    p_dt = _parse_date(str(rec.get(m.get("planned_date", "")) or ""))
-                    p_amt = _parse_number(rec.get(m.get("amount", "")), unit_mult) or 0.0
-                    r_amt = _parse_number(rec.get(m.get("received_amount", "")), unit_mult) if m.get("received_amount") else None
-                    r_dt = _parse_date(str(rec.get(m.get("received_date", "")) or "")) if m.get("received_date") else None
-                    bucket["payment_plan"].append({
-                        "name": node_name,
-                        "planned_date": p_dt.isoformat() if p_dt else "",
-                        "amount": p_amt,
-                        "source_ref": src_ref,
-                    })
-                    if r_amt is not None and r_amt > 0:
-                        bucket["ledgers"].append({
-                            "entry_type": "回款到账",
-                            "category": "合同回款",
-                            "amount": r_amt,
-                            "occurred_date": r_dt.isoformat() if r_dt else as_of_str,
-                            "payment_milestone": node_name,
-                            "description": f"回款计划表导入（{node_name}）",
-                            "source_ref": src_ref,
-                        })
-
-        if not projects_data:
-            raise ValueError("未能从 Excel 中解析出任何有效项目数据，请检查工作表角色与字段映射。")
-
-        imported_project_ids: List[int] = []
-        created_count = 0
-        updated_count = 0
-
-        with self.db.transaction() as conn:
-            # 1. 创建导入批次记录
-            batch = ImportRepo.create_batch(
-                conn,
-                ImportBatch(
-                    id=None,
-                    filename=filename,
-                    stored_path=draft["stored_path"],
-                    file_hash=draft["file_hash"],
-                    data_as_of=as_of_str,
-                    amount_unit=amount_unit,
-                    amount_scope=scope,
-                    sheet_names=list(raw_sheets.keys()),
-                    mapping_used=cfg_by_sheet,
-                    project_ids=[],
-                    summary={"note": note},
+            configs = {table["sheet_name"]: {key: table[key] for key in ("role", "mapping", "amount_unit")}
+                       for table in tables}
+            warnings, results = [], []
+            created_count = 0
+            with self.db.transaction() as conn:
+                batch = ImportRepo.create_batch(conn, ImportBatch(
+                    id=None, filename=draft["filename"], stored_path=archive_path, file_hash=file_hash,
+                    data_as_of=cutoff, amount_unit=amount_unit, amount_scope=amount_scope,
+                    data_source_trust=data_source_trust, sheet_names=list(raw_sheets), mapping_used=configs,
                     operator=operator,
-                ),
-            )
-            batch_id = int(batch.id)  # type: ignore[arg-type]
-
-            # 2. 逐项目落库（自动匹配防重 + 保留原始基线 v1 + 累计防重复累加）
-            for _, pdata in projects_data.items():
-                sdata = pdata["summary"]
-                existing = ProjectRepo.find_by_code_or_name(conn, pdata["code"], pdata["name"])
-                btype = sdata.get("business_type") if sdata.get("business_type") in BUSINESS_TYPES else "系统集成类项目"
-                contract_amt = float(sdata.get("contract_amount", existing.contract_amount if existing else 0.0) or 0.0)
-                def_margin = DEFAULT_MARGIN_BY_BUSINESS_TYPE.get(btype, DEFAULT_TARGET_MARGIN_RATE)
-                margin_rate = float(sdata.get("target_margin_rate", existing.target_margin_rate if existing else def_margin) or def_margin)
-
-                if existing is None:
-                    proj = ProjectRepo.create(
-                        conn,
-                        Project(
-                            id=None,
-                            project_code=pdata["code"],
-                            name=pdata["name"],
-                            source="集团外项目",
-                            decision_type="非战略性项目",
-                            scale_level=determine_scale_level(contract_amt),
-                            business_type=btype,
-                            contract_amount=contract_amt,
-                            target_margin_rate=margin_rate,
-                            project_manager=sdata.get("project_manager") or operator,
-                            branch=sdata.get("branch") or "总部直属",
-                            status=sdata.get("status") or "已立项执行",
-                            customer_name=sdata.get("customer_name") or "",
-                            satisfaction_score=sdata.get("satisfaction_score"),
-                            data_as_of=as_of_str,
-                            last_import_batch_id=batch_id,
-                        ),
-                        operator=operator,
-                        reason=f"Excel 导入建档：{filename}（截止 {as_of_str}）",
+                ))
+                for data in projects:
+                    project, created, messages = self._store_project(
+                        conn, data, batch, baseline_change_approved, basis, labor_dual_signed,
+                        task_assignments or {}, (business_type_overrides or {}).get(_project_key(data)),
                     )
-                    pid = int(proj.id)  # type: ignore[arg-type]
-                    created_count += 1
-                else:
-                    pid = int(existing.id)  # type: ignore[arg-type]
-                    updates: Dict[str, Any] = {
-                        "data_as_of": as_of_str,
-                        "last_import_batch_id": batch_id,
-                    }
-                    if "contract_amount" in sdata:
-                        updates["contract_amount"] = contract_amt
-                        updates["scale_level"] = determine_scale_level(contract_amt)
-                    for k in ("customer_name", "project_manager", "branch", "status", "satisfaction_score", "target_margin_rate"):
-                        if k in sdata and sdata[k] is not None:
-                            updates[k] = sdata[k]
-                    ProjectRepo.update(
-                        conn, pid, updates, operator=operator,
-                        reason=f"Excel 增量更新：{filename}（截止 {as_of_str}）",
+                    created_count += created
+                    warnings.extend(messages)
+                    snap = self.queries.create_project_snapshot(
+                        project.id, snapshot_date=cutoff, import_batch_id=batch.id, amount_scope=amount_scope,
+                        note=note or f"Excel 导入：{batch.filename}", operator=operator, connection=conn,
                     )
-                    updated_count += 1
-
-                imported_project_ids.append(pid)
-
-                # 基线处理：保留原始基线 v1；仅在预算或计划工期变动时新增版本，否则原地更新进度/ETC/里程碑/回款计划
-                cur_bl = BaselineRepo.get_current(conn, pid)
-                new_cost_items = dict(pdata["budget_items"]) if pdata["budget_items"] else (dict(cur_bl.cost_items) if cur_bl else {})
-                new_target_cost = (
-                    round(sum(new_cost_items.values()), 2)
-                    if new_cost_items
-                    else float(sdata.get("target_cost", cur_bl.total_target_cost if cur_bl else 0.0) or 0.0)
-                )
-                new_planned_days = int(sdata.get("planned_duration_days", cur_bl.planned_duration_days if cur_bl else 0) or 0)
-                new_elapsed_days = int(sdata.get("actual_elapsed_days", cur_bl.actual_elapsed_days if cur_bl else 0) or 0)
-                new_etc = sdata.get("etc_cost") if "etc_cost" in sdata else (cur_bl.etc_cost if cur_bl else None)
-                new_milestones = pdata["milestones"] if pdata["milestones"] else (cur_bl.milestones if cur_bl else [])
-                new_payment_plan = pdata["payment_plan"] if pdata["payment_plan"] else (cur_bl.payment_plan if cur_bl else [])
-
-                src_meta = {
-                    "import_batch_id": batch_id,
-                    "filename": filename,
-                    "data_as_of": as_of_str,
-                    "source_ref": sdata.get("_source_ref") or f"{filename}（截止 {as_of_str}）",
-                }
-
-                has_any_baseline_info = (
-                    new_target_cost > 0 or new_planned_days > 0 or new_elapsed_days > 0
-                    or new_etc is not None or bool(new_milestones) or bool(new_payment_plan)
-                )
-                if has_any_baseline_info:
-                    budget_changed = cur_bl is not None and abs(new_target_cost - cur_bl.total_target_cost) > 0.01
-                    duration_changed = cur_bl is not None and new_planned_days != cur_bl.planned_duration_days
-                    if cur_bl is None or budget_changed or duration_changed:
-                        reason_parts = [f"Excel 导入（{filename}，截止 {as_of_str}）"]
-                        if budget_changed and cur_bl:
-                            reason_parts.append(f"目标成本 {cur_bl.total_target_cost:,.0f}→{new_target_cost:,.0f}")
-                        if duration_changed and cur_bl:
-                            reason_parts.append(f"计划工期 {cur_bl.planned_duration_days}→{new_planned_days}天")
-                        BaselineRepo.create_version(
-                            conn,
-                            BaselinePlan(
-                                id=None,
-                                project_id=pid,
-                                version=0,
-                                is_current=True,
-                                labor_budget=0.0,
-                                subcontract_budget=0.0,
-                                procurement_budget=0.0,
-                                travel_special_budget=0.0,
-                                indirect_tax_budget=0.0,
-                                total_target_cost=new_target_cost,
-                                planned_duration_days=new_planned_days,
-                                actual_elapsed_days=new_elapsed_days,
-                                etc_cost=new_etc,
-                                cost_items=new_cost_items,
-                                milestones=new_milestones,
-                                payment_plan=new_payment_plan,
-                                change_reason="；".join(reason_parts),
-                                created_by=operator,
-                                source_meta=src_meta,
-                            ),
-                            operator=operator,
-                        )
-                    else:
-                        # 仅更新进度、ETC、里程碑与回款计划，不产生无意义的基线版本
-                        BaselineRepo.update_progress(
-                            conn,
-                            int(cur_bl.id),  # type: ignore[arg-type]
-                            new_elapsed_days,
-                            new_etc,
-                            new_milestones,
-                            operator=operator,
-                            reason=f"Excel 更新进度与里程碑（{filename}，截止 {as_of_str}）",
-                            source_meta=src_meta,
-                        )
-                        if pdata["payment_plan"]:
-                            import json as _json
-                            conn.execute(
-                                "UPDATE baseline_plans SET payment_plan_json = ? WHERE id = ?",
-                                (_json.dumps(new_payment_plan, ensure_ascii=False), cur_bl.id),
-                            )
-
-                # 台账入库（区分累计口径防重复累加 vs 明细流水去重）
-                to_insert: List[CostAndCashLedger] = []
-                # (a) 来自预算与实际明细表的累计成本项
-                for item in pdata["actual_cost_items"]:
-                    to_insert.append(CostAndCashLedger(
-                        id=None, project_id=pid, entry_type="实际成本", category=item["category"],
-                        amount=item["amount"], occurred_date=item["occurred_date"],
-                        description=f"Excel 累计实际成本（{filename}）", operator=operator,
-                        import_batch_id=batch_id, amount_scope="cumulative", source_ref=item["source_ref"],
-                    ))
-                # (b) 若无分项实际成本，但总表有累计实际成本
-                if not pdata["actual_cost_items"] and sdata.get("actual_cost", 0) > 0:
-                    to_insert.append(CostAndCashLedger(
-                        id=None, project_id=pid, entry_type="实际成本", category="总表汇总成本",
-                        amount=float(sdata["actual_cost"]), occurred_date=as_of_str,
-                        description=f"Excel 总表累计实际成本（{filename}）", operator=operator,
-                        import_batch_id=batch_id, amount_scope="cumulative", source_ref=sdata.get("_source_ref", ""),
-                    ))
-                # (c) 总表累计确认收入 / 现金支出 / 回款（若无回款明细表）
-                if sdata.get("recognized_revenue", 0) > 0:
-                    to_insert.append(CostAndCashLedger(
-                        id=None, project_id=pid, entry_type="收入确认", category="阶段结算",
-                        amount=float(sdata["recognized_revenue"]), occurred_date=as_of_str,
-                        description=f"Excel 总表累计确认收入（{filename}）", operator=operator,
-                        import_batch_id=batch_id, amount_scope="cumulative", source_ref=sdata.get("_source_ref", ""),
-                    ))
-                if sdata.get("cash_outflow", 0) > 0:
-                    to_insert.append(CostAndCashLedger(
-                        id=None, project_id=pid, entry_type="现金支出", category="累计现金支出",
-                        amount=float(sdata["cash_outflow"]), occurred_date=as_of_str,
-                        description=f"Excel 总表累计现金支出（{filename}）", operator=operator,
-                        import_batch_id=batch_id, amount_scope="cumulative", source_ref=sdata.get("_source_ref", ""),
-                    ))
-                has_receipt_ledgers = any(x["entry_type"] == "回款到账" for x in pdata["ledgers"])
-                if not has_receipt_ledgers and sdata.get("received_amount", 0) > 0:
-                    to_insert.append(CostAndCashLedger(
-                        id=None, project_id=pid, entry_type="回款到账", category="合同回款",
-                        amount=float(sdata["received_amount"]), occurred_date=as_of_str,
-                        description=f"Excel 总表累计回款（{filename}）", operator=operator,
-                        import_batch_id=batch_id, amount_scope="cumulative", source_ref=sdata.get("_source_ref", ""),
-                    ))
-                # (d) 明细流水或回款计划表中的实收记录
-                for litem in pdata["ledgers"]:
-                    l_scope = "cumulative" if (scope == "cumulative" and litem["entry_type"] != "回款到账") else scope
-                    # 回款计划表按节点导入的实收金额本质上也是截至该日期的累计已收金额，覆盖上期同口径避免重复累加
-                    if "回款计划表导入" in litem.get("description", ""):
-                        l_scope = "cumulative"
-                    to_insert.append(CostAndCashLedger(
-                        id=None, project_id=pid, entry_type=litem["entry_type"], category=litem["category"],
-                        amount=litem["amount"], occurred_date=litem["occurred_date"],
-                        payment_milestone=litem.get("payment_milestone", ""),
-                        description=litem.get("description", ""), operator=operator,
-                        import_batch_id=batch_id, amount_scope=l_scope, source_ref=litem.get("source_ref", ""),
-                    ))
-
-                # 清理同项目上期 cumulative 口径记录（避免重复累计！）
-                cum_types = list({x.entry_type for x in to_insert if x.amount_scope == "cumulative"})
-                if cum_types:
-                    LedgerRepo.delete_cumulative_for_project(conn, pid, cum_types)
-
-                # 对 transaction/period 流水做幂等去重
-                existing_ledgers = LedgerRepo.list_by_project(conn, pid)
-                existing_sigs = {
-                    (x.entry_type, x.category, round(x.amount, 2), x.occurred_date, x.payment_milestone, x.description)
-                    for x in existing_ledgers
-                }
-                for entry in to_insert:
-                    sig = (entry.entry_type, entry.category, round(entry.amount, 2), entry.occurred_date, entry.payment_milestone, entry.description)
-                    if entry.amount_scope != "cumulative" and sig in existing_sigs:
-                        continue
-                    LedgerRepo.create(conn, entry, operator=operator)
-                    existing_sigs.add(sig)
-
-                # 保存可复用字段映射配置（按项目 ID + 按表头指纹）
-                ImportRepo.upsert_mapping_profile(conn, f"project:{pid}", pid, cfg_by_sheet, amount_unit, scope)
-            ImportRepo.upsert_mapping_profile(conn, draft["header_fingerprint"], None, cfg_by_sheet, amount_unit, scope)
-
-            # 更新 batch 的 project_ids
-            import json as _json
-            conn.execute(
-                "UPDATE import_batches SET project_ids_json = ?, summary_json = ? WHERE id = ?",
-                (
-                    _json.dumps(imported_project_ids),
-                    _json.dumps({"created": created_count, "updated": updated_count, "note": note}, ensure_ascii=False),
-                    batch_id,
-                ),
-            )
-
-        # 3. 为每个导入/更新的项目自动固化一期经营体检快照，并计算与上期的跨期对比
-        results: List[Dict[str, Any]] = []
-        for pid in imported_project_ids:
-            snap = self.queries.create_project_snapshot(
-                pid,
-                snapshot_date=as_of_str,
-                import_batch_id=batch_id,
-                amount_scope=scope,
-                note=note or f"Excel 导入：{filename}",
-                operator=operator,
-            )
-            diff_bundle = self.queries.get_project_snapshots_and_diff(pid)
-            results.append({
-                "project_id": pid,
-                "project_code": diff_bundle["project_code"],
-                "project_name": diff_bundle["project_name"],
-                "snapshot_id": snap["id"],
-                "snapshot_date": snap["snapshot_date"],
-                "overall_alert_level": snap["metrics"]["overall_alert_level"],
-                "findings_count": len(snap["findings"]),
-                "data_gaps_count": len(snap["data_gaps"]),
-                "comparison": diff_bundle["comparison"],
-            })
-
-        # 清理一次性草稿
-        self._drafts.pop(draft_token, None)
+                    earlier = next((item for item in SnapshotRepo.list_by_project(conn, project.id, limit=-1)
+                                    if (item.snapshot_date, item.id) < (snap["snapshot_date"], snap["id"])), None)
+                    results.append({
+                        "project_id": project.id, "project_code": project.project_code, "project_name": project.name,
+                        "snapshot_id": snap["id"], "snapshot_date": snap["snapshot_date"],
+                        "overall_alert_level": snap["metrics"]["overall_alert_level"],
+                        "findings_count": len(snap["findings"]), "data_gaps_count": len(snap["data_gaps"]),
+                        "comparison": compare_snapshots(earlier.to_dict(), snap) if earlier else None,
+                    })
+                ImportRepo.upsert_mapping_profile(conn, draft["header_fingerprint"], None, configs, amount_unit, amount_scope)
+                updated_count = len(results) - created_count
+                conn.execute("UPDATE import_batches SET project_ids_json = ?, summary_json = ? WHERE id = ?", (
+                    json.dumps([item["project_id"] for item in results]),
+                    json.dumps({"created": created_count, "updated": updated_count, "note": note,
+                                "warnings": warnings}, ensure_ascii=False),
+                    batch.id,
+                ))
+        except Exception:
+            self._drafts[draft_token] = draft
+            raise
 
         return {
-            "import_batch_id": batch_id,
-            "filename": filename,
-            "data_as_of": as_of_str,
-            "created_count": created_count,
-            "updated_count": updated_count,
-            "projects": results,
+            "import_batch_id": batch.id, "filename": batch.filename, "data_as_of": cutoff,
+            "created_count": created_count, "updated_count": updated_count,
+            "data_source_trust": data_source_trust, "warnings": warnings, "projects": results,
         }
+
+    def _confirmed_tables(self, draft: dict, sheet_configs: Optional[list], edited_sheets: Optional[dict]) -> tuple:
+        raw_sheets = dict(draft["raw_sheets"])
+        archive_path, file_hash = draft["stored_path"], draft["file_hash"]
+        tables = {table["sheet_name"]: dict(table) for table in draft["tables"]}
+        if edited_sheets:
+            for name, rows in self._clean_grid_sheets(edited_sheets).items():
+                table = tables[name]
+                if not table["header_row"] or len(table["records"]) > self.MAX_EDITABLE_GRID_ROWS:
+                    raise ValueError(f"工作表「{name}」无法在线修改。")
+                prefix = raw_sheets[name][:table["header_row"] - 1]
+                raw_sheets[name] = prefix + rows
+                tables[name] = extract_sheet(name, raw_sheets[name])
+            content = write_xlsx_bytes(raw_sheets)
+            file_hash = hashlib.sha256(content).hexdigest()[:16]
+            archive_path = f"{os.path.splitext(archive_path)[0]}_edited.xlsx"
+            with open(archive_path, "wb") as file:
+                file.write(content)
+        for config in sheet_configs or []:
+            table = tables[config["sheet_name"]]
+            role = config["role"]
+            table["role"] = role
+            fields = ROLE_SYNONYMS.get(role, {})
+            table["mapping"] = {
+                key: value for key, value in config["mapping"].items()
+                if value in table["headers"] and (key in fields or (role == "cost_plan" and _period_key(key) == key))
+            }
+            if config.get("amount_unit"):
+                table["amount_unit"] = config["amount_unit"]
+        return list(tables.values()), raw_sheets, archive_path, file_hash
+
+    def _store_project(self, conn: sqlite3.Connection, data: ProjectImport, batch: ImportBatch,
+                       approved: bool, basis: str, labor_dual_signed: bool, task_assignments: dict[str, str],
+                       business_override: str | None) -> tuple[Project, bool, list[str]]:
+        existing = ProjectRepo.find_by_code_or_name(conn, data.code, data.name)
+        profile = _project_profile(data, existing, business_override)
+        operator, filename, cutoff = batch.operator, batch.filename, batch.data_as_of
+        if not existing or cutoff >= existing.data_as_of:
+            profile.update({"data_as_of": cutoff, "last_import_batch_id": batch.id})
+        source = {"import_batch_id": batch.id, "filename": filename, "data_as_of": cutoff,
+                  "source_ref": data.summary.get("_source_ref", f"{filename}（截止 {cutoff}）")}
+        label = f"Excel 导入：{filename}（截止 {cutoff}）"
+        current = BaselineRepo.get_current(conn, existing.id) if existing else None
+        candidate = proposed_baseline(data, current, existing.id if existing else 0, source)
+        drift = {}
+        if existing:
+            if current:
+                original = BaselineRepo.get_original(conn, existing.id)
+                drift = baseline_drift(replace(existing, **profile), current, original, candidate)
+                if drift and not approved:
+                    for key in ("start_date", "end_date"):
+                        if getattr(existing, key):
+                            profile.pop(key, None)
+                if drift and approved:
+                    validate_not_sealed(existing, "批准变更并刷新基线")
+            project = ProjectRepo.update(conn, existing.id, profile, operator, label)
+        else:
+            project = ProjectRepo.create(conn, _project_from_import(data, profile, operator), operator, label)
+
+        if current and drift and not approved:
+            candidate = replace(candidate, milestones=merge_milestone_progress(current.milestones, candidate.milestones))
+        candidate, previews = consolidate_progress_tasks(candidate, data.progress_tasks, date.fromisoformat(cutoff), task_assignments)
+
+        if current is None:
+            BaselineRepo.create_version(conn, replace(candidate, project_id=project.id, change_reason=label), operator)
+        elif drift and approved:
+            change = ChangeRiskRepo.create(conn, ChangeAndRiskRecord(
+                id=None, project_id=project.id, record_type="变更申请", change_level=drift["change_level"],
+                category="基线", title="附件 10 基线变更", description=basis,
+                impact_budget_delta=round(candidate.total_target_cost - current.total_target_cost, 2),
+                impact_days_delta=candidate.planned_duration_days - current.planned_duration_days,
+                alert_level=drift["risk_alert_level"], approval_status="已批准", approver=operator,
+            ), operator)
+            BaselineRepo.create_version(conn, replace(
+                candidate, linked_change_id=change.id, unapproved_drift={},
+                change_reason=f"{label}，审批依据 {basis}",
+            ), operator)
+        else:
+            BaselineRepo.update_progress(
+                conn, current.id, candidate.actual_elapsed_days, candidate.etc_cost,
+                candidate.milestones,
+                operator=operator, reason=label, source_meta=candidate.source_meta, payment_plan=candidate.payment_plan,
+                cost_plan_periods=None if drift else candidate.cost_plan_periods,
+                unapproved_drift={**drift, **source} if drift else None,
+            )
+
+        LaborRepo.replace_months(conn, project.id, batch.id, batch.data_source_trust, data.labor_rows, labor_dual_signed)
+        ledger_rows, warnings = data.collect_ledgers(cutoff, batch.amount_scope)
+        if unaligned := sum(not row["suggested_milestone"] for row in previews):
+            warnings.append(f"项目「{project.name}」有 {unaligned} 条进度任务待归属。")
+        if any(node.get("attachment_15") and node.get("amount") is None for node in candidate.payment_plan):
+            warnings.append(f"项目「{project.name}」{MISSING_PAYMENT_AMOUNT}")
+        if drift and not approved:
+            warnings.append(f"项目「{project.name}」保留已批准基线 v{current.version}，已标记待审批差异。")
+
+        def signature(row: CostAndCashLedger) -> tuple:
+            return row.entry_type, row.category, row.amount, row.occurred_date, row.payment_milestone, row.description, row.amount_scope
+
+        signatures = {signature(row): row for row in LedgerRepo.list_by_project(conn, project.id)
+                      if row.amount_scope != "cumulative"}
+        for row in ledger_rows:
+            entry = CostAndCashLedger(id=None, project_id=project.id, import_batch_id=batch.id,
+                                      data_source_trust=batch.data_source_trust, **row)
+            if entry.amount_scope != "cumulative" and (previous := signatures.get(signature(entry))):
+                if DATA_SOURCE_TRUST_LEVELS.index(entry.data_source_trust) > DATA_SOURCE_TRUST_LEVELS.index(previous.data_source_trust):
+                    conn.execute("UPDATE cost_and_cash_ledger SET data_source_trust = ? WHERE id = ?",
+                                 (entry.data_source_trust, previous.id))
+                continue
+            created_entry = LedgerRepo.create(conn, entry, operator)
+            signatures[signature(entry)] = created_entry
+        for row in data.settlements:
+            ProcessSettlementRepo.create(conn, ProcessSettlement(
+                id=None, project_id=project.id, import_batch_id=batch.id,
+                data_source_trust=batch.data_source_trust, **row,
+            ))
+        return project, existing is None, warnings
 
     def list_import_batches(self, limit: int = 30) -> List[Dict[str, Any]]:
         with self.db.read_session() as conn:

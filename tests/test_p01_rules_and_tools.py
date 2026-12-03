@@ -137,17 +137,17 @@ class TestP01RulesAndReliability(unittest.TestCase):
         cost_eval = evaluate_cost_and_margin(proj, bl, ledgers, as_of=date(2026, 6, 30))
         self.assertEqual(cost_eval["actual_cost_alert_level"], "蓝")
         self.assertEqual(cost_eval["eac_forecast_alert_level"], "红")
-        self.assertEqual(cost_eval["margin_alert_level"], "红")
+        self.assertEqual(cost_eval["margin_alert_level"], "橙")
 
     def test_key_milestone_delay_not_masked_by_total_duration(self) -> None:
-        """总工期未超，但关键里程碑已延期 70 天时，必须识别为进度橙灯。"""
+        """总工期未超，但最末里程碑已延期满 2 个月时，必须识别为进度黄灯。"""
         ms = [
             {"name": "核心模块联调", "planned_end": "2026-04-20", "status": "进行中", "is_key": True},
         ]
         sch = evaluate_schedule_alert(200, 110, milestones=ms, as_of=date(2026, 6, 30))
         self.assertEqual(sch["duration_alert_level"], "蓝")
-        self.assertEqual(sch["milestone_alert_level"], "橙")
-        self.assertEqual(sch["alert_level"], "橙")
+        self.assertEqual(sch["milestone_alert_level"], "黄")
+        self.assertEqual(sch["alert_level"], "黄")
         self.assertEqual(sch["max_milestone_delay_days"], 71)
 
     def test_calendar_months_and_node_matching_and_no_future_contamination(self) -> None:
@@ -175,7 +175,7 @@ class TestP01RulesAndReliability(unittest.TestCase):
         # 2026-03-31 时，首付款 100万 仍全额未收，且自然月为 2 个月（黄灯 1个月提示，而非 90天=3个月橙灯！）
         self.assertEqual(first_node["unpaid_amount"], 1_000_000.0)
         self.assertEqual(first_node["overdue_calendar_months"], 2)
-        self.assertEqual(first_node["alert_level"], "黄")
+        self.assertEqual(first_node["alert_level"], "蓝")
         self.assertEqual(first_node["supervision_level"], "1个月提示")
         # 验收款 200万 已精准核销 50万，余 150万未收（3月1日到3月31日仅30天，未满1个自然月）
         self.assertEqual(second_node["received_covered"], 500_000.0)

@@ -28,6 +28,8 @@ class ChangeRiskRepo:
             alert_level=row["alert_level"],
             approval_status=row["approval_status"],
             rectification_plan=row["rectification_plan"],
+            measure_status=row["measure_status"],
+            control_result=row["control_result"],
             owner=row["owner"] if "owner" in keys else "",
             due_date=row["due_date"] if "due_date" in keys else "",
             progress_pct=int(row["progress_pct"]) if "progress_pct" in keys else 0,
@@ -68,9 +70,9 @@ class ChangeRiskRepo:
             INSERT INTO change_and_risk_records (
                 project_id, record_type, change_level, category, title, description,
                 impact_budget_delta, impact_days_delta, alert_level, approval_status,
-                rectification_plan, owner, due_date, progress_pct,
+                rectification_plan, measure_status, control_result, owner, due_date, progress_pct,
                 operator, approver, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 rec.project_id,
@@ -84,6 +86,8 @@ class ChangeRiskRepo:
                 rec.alert_level,
                 rec.approval_status,
                 rec.rectification_plan,
+                rec.measure_status,
+                rec.control_result,
                 rec.owner.strip(),
                 rec.due_date.strip(),
                 max(0, min(100, int(rec.progress_pct))),
@@ -115,7 +119,7 @@ class ChangeRiskRepo:
         if not existing:
             raise KeyError(f"变更/风险记录 ID {record_id} 不存在")
         before = existing.to_dict()
-        allowed = {"approval_status", "approver", "rectification_plan", "alert_level", "owner", "due_date", "progress_pct"}
+        allowed = {"approval_status", "change_level", "approver", "rectification_plan", "measure_status", "control_result", "alert_level", "owner", "due_date", "progress_pct"}
         clauses, params = [], []
         for k, v in updates.items():
             if k in allowed:

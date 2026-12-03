@@ -45,6 +45,10 @@ def _excel_serial_to_iso(val: float) -> str:
         return str(val)
 
 
+def _is_percentage_format(code: str) -> bool:
+    return "%" in re.sub(r'"[^"]*"|\\.', "", code)
+
+
 def _read_via_openpyxl(data: bytes) -> Dict[str, List[List[Any]]]:
     import openpyxl  # type: ignore
 
@@ -53,13 +57,16 @@ def _read_via_openpyxl(data: bytes) -> Dict[str, List[List[Any]]]:
     for name in wb.sheetnames:
         ws = wb[name]
         rows: List[List[Any]] = []
-        for row in ws.iter_rows(values_only=True):
+        for row in ws.iter_rows():
             cleaned = []
-            for cell in row:
+            for item in row:
+                cell = item.value
                 if isinstance(cell, datetime):
                     cleaned.append(cell.date().isoformat())
                 elif isinstance(cell, date):
                     cleaned.append(cell.isoformat())
+                elif type(cell) in (int, float) and _is_percentage_format(item.number_format or ""):
+                    cleaned.append(f"{cell * 100:.12g}%")
                 else:
                     cleaned.append(cell)
             rows.append(cleaned)
@@ -71,13 +78,15 @@ def _read_via_openpyxl(data: bytes) -> Dict[str, List[List[Any]]]:
     return result
 
 
-def _parse_date_style_indices(zf: zipfile.ZipFile) -> set[int]:
+def _parse_numeric_style_indices(zf: zipfile.ZipFile) -> tuple[set[int], set[int]]:
     date_styles: set[int] = set()
+    percentage_styles: set[int] = set()
     if "xl/styles.xml" not in zf.namelist():
-        return date_styles
+        return date_styles, percentage_styles
     try:
         root = ET.fromstring(zf.read("xl/styles.xml"))
         custom_date_fmts: set[int] = set()
+        percent_formats = {9, 10}
         num_fmts = root.find(f"{{{NS_MAIN}}}numFmts")
         if num_fmts is not None:
             for nf in num_fmts.findall(f"{{{NS_MAIN}}}numFmt"):
@@ -85,15 +94,19 @@ def _parse_date_style_indices(zf: zipfile.ZipFile) -> set[int]:
                 code = (nf.attrib.get("formatCode") or "").lower()
                 if any(tok in code for tok in ("yy", "mm", "dd")) and "0.00" not in code:
                     custom_date_fmts.add(fid)
+                if _is_percentage_format(code):
+                    percent_formats.add(fid)
         cell_xfs = root.find(f"{{{NS_MAIN}}}cellXfs")
         if cell_xfs is not None:
             for idx, xf in enumerate(cell_xfs.findall(f"{{{NS_MAIN}}}xf")):
                 fid = int(xf.attrib.get("numFmtId", "0"))
                 if fid in DATE_NUM_FMT_IDS or fid in custom_date_fmts:
                     date_styles.add(idx)
+                if fid in percent_formats:
+                    percentage_styles.add(idx)
     except Exception:
         pass
-    return date_styles
+    return date_styles, percentage_styles
 
 
 def _read_via_stdlib(data: bytes) -> Dict[str, List[List[Any]]]:
@@ -111,7 +124,7 @@ def _read_via_stdlib(data: bytes) -> Dict[str, List[List[Any]]]:
                 shared_strings.append("".join(parts))
 
         # 2. Date style indices
-        date_styles = _parse_date_style_indices(zf)
+        date_styles, percentage_styles = _parse_numeric_style_indices(zf)
 
         # 3. Sheet list & targets
         rel_map: Dict[str, str] = {}
@@ -145,6 +158,8 @@ def _read_via_stdlib(data: bytes) -> Dict[str, List[List[Any]]]:
                 continue
 
             for row_el in sheet_data.findall(f"{{{NS_MAIN}}}row"):
+                row_index = int(row_el.attrib.get("r", len(rows) + 1))
+                rows.extend([] for _ in range(row_index - len(rows) - 1))
                 row_vals: Dict[int, Any] = {}
                 max_col = -1
                 for c_el in row_el.findall(f"{{{NS_MAIN}}}c"):
@@ -174,6 +189,8 @@ def _read_via_stdlib(data: bytes) -> Dict[str, List[List[Any]]]:
                             num = float(raw)
                             if style_idx in date_styles and 20000 <= num <= 70000:
                                 val = _excel_serial_to_iso(num)
+                            elif style_idx in percentage_styles:
+                                val = f"{num * 100:.12g}%"
                             elif num.is_integer():
                                 val = int(num)
                             else:

@@ -1,8 +1,8 @@
 /** 两阶段建档弹窗（商机立项 / 正式立项 + 自动规模划档 + 动态管理字段 + 里程碑与回款计划） & AI 经营简报弹窗 */
 
-import { addDaysStr, state } from "./state.js?v=2.3.0";
-import { api, esc, getOperator, refreshProjectsCache, toast } from "./api.js?v=2.3.0";
-import { renderMarkdown } from "./markdown.js?v=2.3.0";
+import { addDaysStr, state } from "./state.js?v=2.5.0";
+import { api, esc, getOperator, refreshProjectsCache, toast } from "./api.js?v=2.5.0";
+import { renderMarkdown } from "./markdown.js?v=2.5.0";
 
 function calcScaleLevel(amount) {
   const v = Number(amount || 0);
@@ -80,19 +80,17 @@ export function setupNewProjectModal(onProjectCreated) {
       box.innerHTML = `<div class="muted">当前业务类型与规模无额外专项管理字段。</div>`;
       return;
     }
-    const stageOrder = { "选填": 0, "商机筹备": 1, "已立项执行": 2, "决算中": 4 };
     box.innerHTML = `<div class="form-grid">${defs.map((f) => {
-      const isReq = (stageOrder[f.required_stage] || 0) > 0 && (stageOrder[stage] || 0) >= (stageOrder[f.required_stage] || 0);
-      const labelHtml = `${esc(f.label)}${isReq ? ' <span class="text-red">*</span>' : ""}`;
+      const labelHtml = `${esc(f.label)}${f.required_stage === "选填" ? "" : ` <span class="muted">${esc(f.required_stage)}起提醒</span>`}`;
       if (f.field_type === "select") {
         return `<div class="form-field"><label>${labelHtml}</label>
-          <select data-cf-key="${esc(f.field_key)}" ${isReq ? "required" : ""}>
+          <select data-cf-key="${esc(f.field_key)}">
             <option value="">请选择</option>
             ${f.options.map((o) => `<option value="${esc(o)}">${esc(o)}</option>`).join("")}
           </select></div>`;
       }
       const inpType = f.field_type === "number" ? "number" : f.field_type === "date" ? "date" : "text";
-      return `<div class="form-field"><label>${labelHtml}</label><input type="${inpType}" data-cf-key="${esc(f.field_key)}" ${isReq ? "required" : ""} /></div>`;
+      return `<div class="form-field"><label>${labelHtml}</label><input type="${inpType}" data-cf-key="${esc(f.field_key)}" /></div>`;
     }).join("")}</div>`;
   };
 

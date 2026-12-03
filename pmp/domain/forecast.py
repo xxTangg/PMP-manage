@@ -9,7 +9,6 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -18,7 +17,7 @@ from pmp.domain.config import (
     RECEIVABLE_OVERDUE_MONTH_TIERS,
     SCALE_LEVELS,
 )
-from pmp.domain.rules import _parse_date
+from pmp.domain.rules import _parse_date, monthly_ledger_series
 
 
 _OUTSOURCING_CATEGORIES = {"外协服务费", "劳务派遣成本", "外协分包", "分包/外协", "劳务外包"}
@@ -66,36 +65,6 @@ def _parse_iso_prefix(val: Optional[str]) -> Optional[date]:
     if not val:
         return None
     return _parse_date(str(val)[:10])
-
-
-def _extract_monthly_series(
-    ledgers: List[Dict[str, Any]],
-    as_of: date,
-) -> Dict[str, Dict[str, float]]:
-    """按自然月汇总截止日之前的实际成本、确认收入、回款与现金支出。"""
-    buckets: Dict[str, Dict[str, float]] = defaultdict(
-        lambda: {"actual_cost": 0.0, "recognized_revenue": 0.0, "received_amount": 0.0, "cash_outflow": 0.0}
-    )
-    for row in ledgers:
-        if row.get("is_voided"):
-            continue
-        dt = _parse_date(row.get("occurred_date"))
-        if dt is not None and dt > as_of:
-            continue
-        ym = str(row.get("occurred_date") or "")[:7]
-        if len(ym) != 7:
-            continue
-        amt = _safe_float(row.get("amount"))
-        et = row.get("entry_type", "")
-        if et == "实际成本":
-            buckets[ym]["actual_cost"] += amt
-        elif et == "收入确认":
-            buckets[ym]["recognized_revenue"] += amt
-        elif et == "回款到账":
-            buckets[ym]["received_amount"] += amt
-        elif et in ("现金支出", "分包借款"):
-            buckets[ym]["cash_outflow"] += amt
-    return dict(sorted(buckets.items()))
 
 
 def _dedup_snapshots_asc(snapshots: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -929,7 +898,7 @@ def build_project_trend_forecast(
 
     ref_date = as_of or _parse_date(metrics.get("as_of_date")) or date.today()
     ordered_snaps = _dedup_snapshots_asc(snapshots)
-    monthly_series = _extract_monthly_series(ledgers, ref_date)
+    monthly_series, _ = monthly_ledger_series(ledgers, ordered_snaps, ref_date)
 
     confidence = _evaluate_confidence(project, metrics, baseline, ordered_snaps, monthly_series, data_gaps)
 

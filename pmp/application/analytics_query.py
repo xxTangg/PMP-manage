@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import sqlite3
 from collections import defaultdict
+from contextlib import nullcontext
 from datetime import date
 from typing import Any, Dict, List, Optional
 
@@ -17,7 +19,9 @@ from pmp.domain.config import (
     PROFIT_VARIANCE_REASONS,
     PROJECT_SOURCES,
     PROJECT_STATUSES,
+    RECEIVABLE_OVERDUE_MONTH_TIERS,
     RULE_ENGINE_VERSION,
+    RISK_MEASURE_STATUSES,
     SCALE_LEVELS,
     STANDARD_COST_ITEMS,
 )
@@ -32,19 +36,27 @@ from pmp.domain.models import (
     BaselinePlan,
     ChangeAndRiskRecord,
     CostAndCashLedger,
+    FieldDefinition,
+    LaborAllocation,
     Project,
     ProjectSnapshot,
+    ProcessSettlement,
     SettlementAndCloseout,
 )
 from pmp.domain.rules import (
     _parse_date,
     compute_overall_alert,
+    effective_ledgers_for_type,
+    evaluate_commercial_funnel,
     evaluate_cost_and_margin,
+    evaluate_labor_crosscheck,
     evaluate_quality_alert,
     evaluate_receivable_overdue,
     evaluate_schedule_alert,
     filter_ledgers_as_of,
+    find_missing_custom_fields,
     get_rule_governance_spec,
+    monthly_ledger_series,
 )
 from pmp.infra.database import Database
 from pmp.infra.repos import (
@@ -59,6 +71,42 @@ from pmp.infra.repos import (
     SnapshotRepo,
     TimesheetRepo,
 )
+
+
+from pmp.infra.repos.labor_repo import LaborRepo
+from pmp.infra.repos.settlement_repo import ProcessSettlementRepo
+
+
+def _branch_performance(branch: str, projects: list[dict]) -> dict:
+    metrics = [row["metrics"] for row in projects]
+    covered = [row for row in metrics if row["has_contract"] and row["eac_reliable"]]
+    forecast = [row for row in metrics if row["eac_reliable"]]
+    contracts = sum(row["contract_amount"] for row in metrics)
+    covered_contracts = sum(row["contract_amount"] for row in covered)
+    covered_cost = sum(row["eac_cost"] for row in covered)
+    received = sum(row["received_amount"] for row in metrics)
+    red = sum(row["overall_alert_level"] == "红" for row in metrics)
+    orange = sum(row["overall_alert_level"] == "橙" for row in metrics)
+    return {
+        "branch": branch, "count": len(projects),
+        "active_count": sum(row["project"]["status"] in ("已立项执行", "验收中", "决算中") for row in projects),
+        "red_count": red, "orange_count": orange, "high_risk_count": red + orange,
+        "contract_amount": round(contracts, 2), "target_cost": round(sum(row["target_cost"] for row in metrics), 2),
+        "actual_cost": round(sum(row["actual_cost"] for row in metrics), 2),
+        "eac_cost": round(sum(row["eac_cost"] for row in forecast), 2),
+        "cost_overrun_amount": round(sum(
+            max(0.0, row["actual_cost"] - row["target_cost"], (row["eac_cost"] or 0.0) - row["target_cost"])
+            for row in metrics if row["has_budget"]
+        ), 2),
+        "weighted_margin_rate_pct": round((covered_contracts - covered_cost) / covered_contracts * 100, 2)
+            if covered_contracts else None,
+        "margin_coverage_count": len(covered), "eac_missing_count": len(metrics) - len(forecast),
+        "weighted_target_margin_rate_pct": round(sum(row["target_gross_profit"] for row in metrics) / contracts * 100, 2)
+            if contracts > 0 else None,
+        "overdue_amount": round(sum(row["receivable"]["total_overdue_amount"] for row in metrics), 2),
+        "received_amount": round(received, 2), "collection_rate_pct": round(received / contracts * 100, 2) if contracts > 0 else None,
+        "net_cash_flow": round(sum(row["net_cash_flow"] for row in metrics), 2),
+    }
 
 
 class AnalyticsQuery:
@@ -81,6 +129,7 @@ class AnalyticsQuery:
             "project_statuses": PROJECT_STATUSES,
             "branches": BRANCHES,
             "alert_levels": ["蓝", "黄", "橙", "红", "未评估"],
+            "risk_measure_statuses": RISK_MEASURE_STATUSES,
             "standard_cost_items": STANDARD_COST_ITEMS,
             "ledger_categories_by_type": LEDGER_CATEGORIES_BY_TYPE,
             "profit_variance_reasons": PROFIT_VARIANCE_REASONS,
@@ -110,6 +159,9 @@ class AnalyticsQuery:
         original_baseline: Optional[BaselinePlan] = None,
         source_summary: Optional[Dict[str, Any]] = None,
         latest_snapshots: Optional[List[ProjectSnapshot]] = None,
+        process_settlements: Optional[List[ProcessSettlement]] = None,
+        labor_rows: Optional[List[LaborAllocation]] = None,
+        field_defs: Optional[List[FieldDefinition]] = None,
     ) -> Dict[str, Any]:
         ref_date = AnalyticsQuery._resolve_as_of(project, as_of)
         orig_bl = original_baseline or baseline
@@ -126,25 +178,41 @@ class AnalyticsQuery:
             baseline,
             ledgers,
             as_of=ref_date,
-            original_baseline=orig_bl,
+            original_baseline=orig_bl, settlement=settlement,
         )
         receivable_eval = evaluate_receivable_overdue(baseline, ledgers, as_of=ref_date)
         quality_eval = evaluate_quality_alert(project.satisfaction_score)
+        cutoff = ref_date.isoformat()
+        by_stage = {}
+        for row in sorted(process_settlements or [], key=lambda item: (item.data_as_of, item.import_batch_id or 0, item.id)):
+            if row.settlement_date <= cutoff and row.data_as_of <= cutoff:
+                by_stage[(row.stage_name, row.settlement_period)] = row
+        settlements = list(by_stage.values())
+        cost_eval["commercial_funnel"] = evaluate_commercial_funnel(cost_eval, receivable_eval, settlements)
+        cost_eval["labor_crosscheck"] = evaluate_labor_crosscheck(baseline, ledgers, labor_rows or [], ref_date)
+        cost_eval["missing_custom_fields"] = find_missing_custom_fields(project, project.status, field_defs or [])
+        cost_eval["unapproved_drift"] = (
+            baseline.unapproved_drift if baseline and baseline.unapproved_drift.get("data_as_of", "") <= cutoff else {}
+        )
 
         open_risks = [
             r for r in changes_risks if r.record_type == "风险预警" and r.approval_status != "已闭环"
         ]
-        overall = compute_overall_alert(
-            schedule_eval, cost_eval, receivable_eval, quality_eval, [r.alert_level for r in open_risks]
-        )
-
         scoped_ledgers, _ = filter_ledgers_as_of(ledgers, ref_date)
+        scoped_ledgers = [
+            item for kind in dict.fromkeys(row.entry_type for row in scoped_ledgers)
+            for item in effective_ledgers_for_type(scoped_ledgers, kind)[0]
+        ]
         data_gaps = collect_data_gaps(
             project, baseline, cost_eval, schedule_eval, receivable_eval, as_of=ref_date
         )
         findings = build_structured_findings(
             project, baseline, orig_bl, scoped_ledgers, cost_eval, schedule_eval, receivable_eval, quality_eval,
             source_summary=source_summary,
+        )
+        overall = compute_overall_alert(
+            schedule_eval, cost_eval, receivable_eval, quality_eval,
+            [risk.alert_level for risk in open_risks] + [finding["alert_level"] for finding in findings],
         )
         correlations = build_cross_risk_correlations(findings, cost_eval, schedule_eval, receivable_eval)
 
@@ -169,6 +237,7 @@ class AnalyticsQuery:
                 ),
             },
             "findings": findings,
+            "process_settlements": [row.to_dict() for row in settlements],
             "data_gaps": data_gaps,
             "correlations": correlations,
             "source_summary": source_summary or {},
@@ -198,6 +267,9 @@ class AnalyticsQuery:
             ledgers_map = LedgerRepo.group_all_by_project(conn)
             changes_map = ChangeRiskRepo.group_all_by_project(conn)
             settlements_map = SettlementRepo.map_all(conn)
+            process_settlements_map = ProcessSettlementRepo.group_all_by_project(conn)
+            labor_map = LaborRepo.group_all_by_project(conn)
+            field_defs = FieldDefRepo.list_all(conn, active_only=True)
             snaps_map = SnapshotRepo.map_latest_two_by_project(conn)
             batches = {b.id: b for b in ImportRepo.list_batches(conn, limit=100)}
 
@@ -228,6 +300,7 @@ class AnalyticsQuery:
                 src_summary = {
                     "import_batch_id": b.id,
                     "filename": b.filename,
+                    "data_source_trust": b.data_source_trust,
                     "data_as_of": b.data_as_of,
                     "amount_scope": b.amount_scope,
                     "updated_at": b.created_at,
@@ -244,24 +317,31 @@ class AnalyticsQuery:
                 original_baseline=orig_baselines_map.get(pid),
                 source_summary=src_summary,
                 latest_snapshots=snaps_map.get(pid),
+                process_settlements=process_settlements_map.get(pid),
+                labor_rows=labor_map.get(pid), field_defs=field_defs,
             )
             if alert_level and summary["metrics"]["overall_alert_level"] != alert_level:
                 continue
             results.append(summary)
         return results
 
-    def get_project_detail(self, project_id: int, as_of: Optional[date] = None) -> Dict[str, Any]:
-        with self.db.read_session() as conn:
+    def get_project_detail(
+        self, project_id: int, as_of: Optional[date] = None, *, connection: Optional[sqlite3.Connection] = None,
+    ) -> Dict[str, Any]:
+        with (nullcontext(connection) if connection is not None else self.db.read_session()) as conn:
             project = ProjectRepo.get(conn, project_id)
             if not project:
                 raise KeyError(f"项目 ID {project_id} 不存在")
             baselines = BaselineRepo.list_by_project(conn, project_id)
-            current_bl = next((b for b in baselines if b.is_current), None)
+            current_bl = next((b for b in baselines if b.is_current and b.approval_status == "已批准"), None)
             orig_bl = baselines[-1] if baselines else None  # list_by_project 按 version DESC 排序
             timesheets = [t.to_dict() for t in TimesheetRepo.list(conn, project_id=project_id)]
             ledgers = LedgerRepo.list_by_project(conn, project_id)
             changes_risks = ChangeRiskRepo.list_by_project(conn, project_id)
             settlement = SettlementRepo.get(conn, project_id)
+            process_settlements = ProcessSettlementRepo.list_by_project(conn, project_id)
+            labor_rows = LaborRepo.list_by_project(conn, project_id)
+            field_defs = FieldDefRepo.list_all(conn, active_only=True)
             audits = [a.to_dict() for a in AuditRepo.list(conn, project_id=project_id, limit=60)]
             snapshots = SnapshotRepo.list_by_project(conn, project_id, limit=20)
             src_summary: Dict[str, Any] = {}
@@ -271,6 +351,7 @@ class AnalyticsQuery:
                     src_summary = {
                         "import_batch_id": b.id,
                         "filename": b.filename,
+                        "data_source_trust": b.data_source_trust,
                         "data_as_of": b.data_as_of,
                         "amount_scope": b.amount_scope,
                         "updated_at": b.created_at,
@@ -280,7 +361,8 @@ class AnalyticsQuery:
         summary = self._assemble_project_summary(
             project, current_bl, ledgers, changes_risks, settlement,
             as_of=as_of, original_baseline=orig_bl, source_summary=src_summary,
-            latest_snapshots=snapshots[:2],
+            latest_snapshots=snapshots[:2], process_settlements=process_settlements,
+            labor_rows=labor_rows, field_defs=field_defs,
         )
         unsettled = [t for t in timesheets if t["review_status"] == "已审核" and not t["settled_to_ledger"]]
 
@@ -289,6 +371,9 @@ class AnalyticsQuery:
             "baselines": [b.to_dict() for b in baselines],
             "snapshots": [s.to_dict() for s in snapshots],
             "timesheets": timesheets,
+            "labor_allocations": [row.to_dict() for row in labor_rows
+                                  if row.data_as_of <= summary["metrics"]["as_of_date"]
+                                  and row.allocation_month <= summary["metrics"]["as_of_date"][:7]],
             "pending_labor_allocation": round(sum(t["allocated_cost"] for t in unsettled), 2),
             "pending_labor_count": len(unsettled),
             "ledgers": [l.to_dict() for l in ledgers],
@@ -306,10 +391,11 @@ class AnalyticsQuery:
         amount_scope: str = "cumulative",
         note: str = "",
         operator: str = "系统快照",
+        connection: Optional[sqlite3.Connection] = None,
     ) -> Dict[str, Any]:
         """固化指定截止日的项目经营体检快照，供后续跨期复核对比。"""
         parsed_dt = _parse_date(snapshot_date) if snapshot_date else None
-        detail = self.get_project_detail(project_id, as_of=parsed_dt)
+        detail = self.get_project_detail(project_id, as_of=parsed_dt, connection=connection)
         ref_str = detail["metrics"]["as_of_date"]
         cur_bl = detail.get("current_baseline") or {}
         orig_bl = detail.get("original_baseline") or cur_bl
@@ -330,7 +416,7 @@ class AnalyticsQuery:
             note=note,
             created_by=operator,
         )
-        with self.db.transaction() as conn:
+        with (nullcontext(connection) if connection is not None else self.db.transaction()) as conn:
             created = SnapshotRepo.create(conn, snap)
         return created.to_dict()
 
@@ -385,6 +471,8 @@ class AnalyticsQuery:
             "correlations": detail["correlations"],
             "source_summary": detail["source_summary"],
             "latest_change": detail["latest_change"],
+            "metrics": m,
+            "process_settlements": detail["process_settlements"],
             "diagnosis": {
                 "as_of_date": m["as_of_date"],
                 "rule_version": m["rule_version"],
@@ -458,41 +546,43 @@ class AnalyticsQuery:
             return [a.to_dict() for a in AuditRepo.list(conn, project_id=project_id, limit=limit)]
 
     def get_dashboard(self, as_of: Optional[date] = None) -> Dict[str, Any]:
+        ref_global = as_of or date.today()
         with self.db.read_session() as conn:
             projects = ProjectRepo.list_all(conn)
             baselines_map = BaselineRepo.map_all_current(conn)
             orig_baselines_map = BaselineRepo.map_all_original(conn)
-            all_ledgers = LedgerRepo.list_all(conn)
+            ledgers_by_proj = LedgerRepo.group_all_by_project(conn)
             changes_map = ChangeRiskRepo.group_all_by_project(conn)
             settlements_map = SettlementRepo.map_all(conn)
+            process_settlements_map = ProcessSettlementRepo.group_all_by_project(conn)
+            labor_map = LaborRepo.group_all_by_project(conn)
+            field_defs = FieldDefRepo.list_all(conn, active_only=True)
             snaps_map = SnapshotRepo.map_latest_two_by_project(conn)
+            monthly_snapshots = SnapshotRepo.group_month_end(conn, ref_global.isoformat())
             batches = {b.id: b for b in ImportRepo.list_batches(conn, limit=100)}
 
-        ref_global = as_of or date.today()
-        ledgers_by_proj: Dict[int, List[CostAndCashLedger]] = defaultdict(list)
-        monthly_buckets: Dict[str, Dict[str, float]] = defaultdict(
-            lambda: {"recognized_revenue": 0.0, "actual_cost": 0.0, "received_amount": 0.0, "cash_outflow": 0.0}
+        monthly_buckets = defaultdict(lambda: dict.fromkeys(
+            ("actual_cost", "recognized_revenue", "received_amount", "cash_outflow"), 0.0,
+        ))
+        monthly_has_missing_delta = False
+        for pid, ledgers in ledgers_by_proj.items():
+            series, missing_delta = monthly_ledger_series(
+                [row.to_dict() for row in ledgers],
+                [snap.to_dict() for snap in monthly_snapshots.get(pid, [])],
+                ref_global,
+            )
+            monthly_has_missing_delta |= missing_delta
+            for month, values in series.items():
+                for key, amount in values.items():
+                    monthly_buckets[month][key] += amount
+        monthly_trend_note = (
+            "部分仅含单期累计口径的项目未折算进月度发生额趋势。" if monthly_has_missing_delta else ""
         )
-        for item in all_ledgers:
-            ledgers_by_proj[item.project_id].append(item)
-            dt = _parse_date(item.occurred_date)
-            if dt is not None and dt > ref_global:
-                continue
-            ym = (item.occurred_date or "")[:7]
-            if len(ym) == 7:
-                if item.entry_type == "收入确认":
-                    monthly_buckets[ym]["recognized_revenue"] += item.amount
-                elif item.entry_type == "实际成本":
-                    monthly_buckets[ym]["actual_cost"] += item.amount
-                elif item.entry_type == "回款到账":
-                    monthly_buckets[ym]["received_amount"] += item.amount
-                elif item.entry_type in ("现金支出", "分包借款"):
-                    monthly_buckets[ym]["cash_outflow"] += item.amount
 
         alert_counts = {"蓝": 0, "黄": 0, "橙": 0, "红": 0, "未评估": 0}
         status_counts = {s: 0 for s in PROJECT_STATUSES}
         by_business_type: Dict[str, Dict[str, Any]] = {}
-        by_branch: Dict[str, Dict[str, Any]] = {}
+        branch_projects: Dict[str, list[dict]] = defaultdict(list)
         totals = {k: 0.0 for k in ("contract", "target_cost", "actual_cost", "eac_cost", "received", "cash_outflow", "overdue", "loan")}
         eac_unreliable_count = 0
         data_gap_project_count = 0
@@ -503,11 +593,11 @@ class AnalyticsQuery:
         all_summaries_for_forecast: List[Dict[str, Any]] = []
         summary_by_pid: Dict[int, Dict[str, Any]] = {}
 
+        aging_tiers = list(reversed(RECEIVABLE_OVERDUE_MONTH_TIERS))
         aging_defs = [
-            ("1个月提示", "1~3个月 · 提示", "黄"),
-            ("重点督办", "3~6个月 · 重点督办", "橙"),
-            ("项目管理部督办", "6~9个月 · 项目管理部督办", "红"),
-            ("公司层面督办", "≥9个月 · 公司层面督办", "红"),
+            (label, f"{months}~{aging_tiers[index + 1][0]}个月 · {label}" if index + 1 < len(aging_tiers)
+             else f"≥{months}个月 · {label}", level)
+            for index, (months, label, level) in enumerate(aging_tiers)
         ]
         aging_map = {
             k: {"tier": k, "label": lbl, "alert_level": lvl, "amount": 0.0, "project_count": 0, "projects": []}
@@ -522,6 +612,7 @@ class AnalyticsQuery:
                 src_summary = {
                     "import_batch_id": b.id,
                     "filename": b.filename,
+                    "data_source_trust": b.data_source_trust,
                     "data_as_of": b.data_as_of,
                     "updated_at": b.created_at,
                     "source_label": f"{b.filename}（截止 {b.data_as_of}）",
@@ -536,6 +627,8 @@ class AnalyticsQuery:
                 original_baseline=orig_baselines_map.get(pid),
                 source_summary=src_summary,
                 latest_snapshots=snaps_map.get(pid),
+                process_settlements=process_settlements_map.get(pid),
+                labor_rows=labor_map.get(pid), field_defs=field_defs,
             )
             all_summaries_for_forecast.append(summary)
             summary_by_pid[pid] = summary
@@ -570,13 +663,13 @@ class AnalyticsQuery:
             totals["overdue"] += m["receivable"]["total_overdue_amount"]
             totals["loan"] += m["subcontract_loan"]["outstanding_loan_amount"]
 
-            for bucket, key_name, key_val in ((by_business_type, "business_type", p["business_type"]), (by_branch, "branch", p["branch"])):
-                if key_val not in bucket:
-                    bucket[key_val] = {key_name: key_val, "count": 0, "contract_amount": 0.0, "high_risk_count": 0}
-                bucket[key_val]["count"] += 1
-                bucket[key_val]["contract_amount"] = round(bucket[key_val]["contract_amount"] + m["contract_amount"], 2)
-                if lvl in ("红", "橙"):
-                    bucket[key_val]["high_risk_count"] += 1
+            business = by_business_type.setdefault(p["business_type"], {
+                "business_type": p["business_type"], "count": 0, "contract_amount": 0.0, "high_risk_count": 0,
+            })
+            business["count"] += 1
+            business["contract_amount"] = round(business["contract_amount"] + m["contract_amount"], 2)
+            business["high_risk_count"] += lvl in ("红", "橙")
+            branch_projects[p["branch"]].append(summary)
 
             if p["status"] not in ("商机筹备", "已终止"):
                 risk_matrix.append({
@@ -746,11 +839,13 @@ class AnalyticsQuery:
                 "overdue_aging_buckets": [aging_map[k] for k, _, _ in aging_defs],
                 "cost_profit_forecast": cost_profit_forecast[:6],
                 "monthly_trend": monthly_trend,
+                "monthly_trend_note": monthly_trend_note,
             },
             "alert_distribution": alert_counts,
             "status_distribution": status_counts,
             "by_business_type": sorted(by_business_type.values(), key=lambda x: -x["contract_amount"]),
-            "by_branch": sorted(by_branch.values(), key=lambda x: -x["contract_amount"]),
+            "by_branch": sorted((_branch_performance(name, rows) for name, rows in branch_projects.items()),
+                                key=lambda row: (-row["contract_amount"], row["branch"])),
             "high_risk_projects": high_risk_projects,
             "potential_slippage_projects": potential_slippage_projects[:8],
             "margin_abnormal_projects": margin_abnormal_projects[:8],

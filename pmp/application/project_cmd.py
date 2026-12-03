@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
+from dataclasses import replace
 from datetime import date
 from typing import Any, Dict, List, Optional
 
 from pmp.application.analytics_query import AnalyticsQuery
-from pmp.domain.config import COST_CATEGORY_MAP, DEFAULT_MARGIN_BY_BUSINESS_TYPE, DEFAULT_TARGET_MARGIN_RATE, LEDGER_CATEGORIES_BY_TYPE
+from pmp.domain.config import DEFAULT_MARGIN_BY_BUSINESS_TYPE, DEFAULT_TARGET_MARGIN_RATE, LEDGER_CATEGORIES_BY_TYPE, RISK_MEASURE_STATUSES, normalize_cost_category
 from pmp.domain.models import BaselinePlan, ChangeAndRiskRecord, CostAndCashLedger, FieldDefinition, Project, TimesheetEntry
 from pmp.domain.rules import (
     RuleViolationError,
     calculate_timesheet_allocation,
-    classify_change_level,
+    classify_baseline_change,
+    effective_ledgers_for_type,
+    filter_ledgers_as_of,
+    merge_milestone_progress,
+    resize_cost_items,
     determine_scale_level,
-    validate_custom_fields_for_stage,
     validate_not_sealed,
     validate_project_initiated,
     validate_status_transition,
@@ -113,7 +118,9 @@ class ProjectCommands:
             scale_level=auto_scale,
             business_type=business_type,
             contract_amount=contract_amount,
-            contract_amount_excl_tax=float(payload.get("contract_amount_excl_tax") or round(contract_amount / 1.06, 2)),
+            contract_amount_excl_tax=float(payload.get("contract_amount_excl_tax") or 0),
+            bid_budget=float(payload.get("bid_budget") or 0),
+            contract_signed_date=str(payload.get("contract_signed_date") or ""),
             target_margin_rate=target_margin,
             project_manager=str(payload.get("project_manager") or "未指定"),
             sales_owner=str(payload.get("sales_owner") or ""),
@@ -130,8 +137,6 @@ class ProjectCommands:
         )
 
         with self.db.transaction() as conn:
-            field_defs = FieldDefRepo.list_all(conn, active_only=True)
-            validate_custom_fields_for_stage(proj, desired_status, field_defs)
             created = ProjectRepo.create(conn, proj, operator=operator, reason=str(payload.get("reason") or "新建项目主档"))
             pid = int(created.id)  # type: ignore[arg-type]
             if baseline_data:
@@ -150,7 +155,6 @@ class ProjectCommands:
             if "contract_amount" in updates and updates["contract_amount"] is not None:
                 amt = float(updates["contract_amount"])
                 updates["scale_level"] = determine_scale_level(amt)
-                updates["contract_amount_excl_tax"] = round(amt / 1.06, 2)
             ProjectRepo.update(conn, project_id, updates, operator=operator, reason=str(payload.get("reason") or "更新项目主档与管理字段"))
         return self.queries.get_project_detail(project_id)
 
@@ -189,8 +193,8 @@ class ProjectCommands:
             baseline = BaselineRepo.get_current(conn, project_id)
             settlement = SettlementRepo.get(conn, project_id)
             ledgers = LedgerRepo.list_by_project(conn, project_id)
-            received = sum(x.amount for x in ledgers if x.entry_type == "回款到账")
-            field_defs = FieldDefRepo.list_all(conn, active_only=True)
+            scoped, _ = filter_ledgers_as_of(ledgers, date.today())
+            received = sum(row.amount for row in effective_ledgers_for_type(scoped, "回款到账")[0])
 
             validate_status_transition(
                 project=project,
@@ -199,7 +203,6 @@ class ProjectCommands:
                 has_baseline=baseline is not None,
                 settlement=settlement,
                 actual_received=received,
-                field_defs=field_defs,
             )
 
             updates: Dict[str, Any] = {"status": target_status}
@@ -241,12 +244,14 @@ class ProjectCommands:
         )
         return BaselineRepo.create_version(conn, plan, operator=operator)
 
-    def create_or_adjust_baseline(self, project_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def create_initial_baseline(self, project_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
         with self.db.transaction() as conn:
             project = ProjectRepo.get(conn, project_id)
             if not project:
                 raise KeyError(f"项目 ID {project_id} 不存在")
-            validate_not_sealed(project, "调整目标基线与预算计划")
+            validate_not_sealed(project, "制定初始基线")
+            if BaselineRepo.get_current(conn, project_id):
+                raise RuleViolationError("RULE_BASELINE_APPROVAL_REQUIRED", "调整已批准基线须履行变更审批。")
             operator = str(payload.get("operator") or project.project_manager or "项目经理")
             self._insert_baseline(conn, project_id, payload, operator)
         return self.queries.get_project_detail(project_id)
@@ -268,6 +273,8 @@ class ProjectCommands:
             baseline = BaselineRepo.get_current(conn, project_id)
             if not baseline:
                 raise RuleViolationError("RULE_1_NO_BASELINE", "项目尚无基线计划，无法更新进度。")
+            if milestones is not None:
+                milestones = merge_milestone_progress(baseline.milestones, milestones)
             BaselineRepo.update_progress(
                 conn, int(baseline.id), int(actual_elapsed_days), etc_cost, milestones,  # type: ignore[arg-type]
                 operator=operator or project.project_manager, reason=reason,
@@ -362,42 +369,7 @@ class ProjectCommands:
         return {"deleted": True, "id": entry_id}
 
     def settle_timesheets(self, project_id: int, operator: str, month_label: str = "") -> Dict[str, Any]:
-        """按附件 9 区分自有员工成本与劳务派遣成本分别归集入账（单一原子事务）。"""
-        with self.db.transaction() as conn:
-            project = ProjectRepo.get(conn, project_id)
-            if not project:
-                raise KeyError(f"项目 ID {project_id} 不存在")
-            validate_project_initiated(project, "月度人工成本归集")
-            validate_not_sealed(project, "月度人工成本归集")
-            approved = [
-                t for t in TimesheetRepo.list(conn, project_id=project_id, review_status="已审核")
-                if not t.settled_to_ledger
-            ]
-            if not approved:
-                raise RuleViolationError("RULE_NO_UNSETTLED_TIMESHEET", "当前没有待归集的已审核工时记录。")
-
-            label = month_label or date.today().strftime("%Y-%m")
-            for stype, ledger_cat in (("自有人员", "自有员工成本"), ("劳务外包", "劳务派遣成本")):
-                group = [t for t in approved if (t.staff_type or "自有人员") == stype]
-                if not group:
-                    continue
-                hrs = round(sum(t.hours for t in group), 2)
-                cost = round(sum(t.allocated_cost for t in group), 2)
-                LedgerRepo.create(
-                    conn,
-                    CostAndCashLedger(
-                        id=None,
-                        project_id=project_id,
-                        entry_type="实际成本",
-                        category=ledger_cat,
-                        amount=cost,
-                        occurred_date=date.today().isoformat(),
-                        description=f"{label} 月度{stype}工时分摊归集（{len(group)}条，{hrs}h，待双签提交财资部）",
-                        operator=operator or project.project_manager,
-                    ),
-                    operator=operator or project.project_manager,
-                )
-            TimesheetRepo.mark_settled(conn, [int(t.id) for t in approved if t.id is not None])
+        self.settle_timesheets_batch([project_id], operator, month_label)
         return self.queries.get_project_detail(project_id)
 
     def settle_timesheets_batch(self, project_ids: List[int], operator: str, month_label: str = "") -> Dict[str, Any]:
@@ -407,7 +379,6 @@ class ProjectCommands:
             raise RuleViolationError("RULE_EMPTY_BATCH", "请选择至少一个待归集项目。")
         settled_projects: List[Dict[str, Any]] = []
         with self.db.transaction() as conn:
-            label = month_label or date.today().strftime("%Y-%m")
             for pid in unique_ids:
                 project = ProjectRepo.get(conn, pid)
                 if not project:
@@ -420,28 +391,21 @@ class ProjectCommands:
                 ]
                 if not approved:
                     continue
+                groups = defaultdict(list)
+                for entry in approved:
+                    groups[(entry.work_date, entry.staff_type)].append(entry)
+                cost_categories = {"自有人员": "自有员工成本", "劳务外包": "劳务派遣成本"}
                 total_cost = 0.0
-                for stype, ledger_cat in (("自有人员", "自有员工成本"), ("劳务外包", "劳务派遣成本")):
-                    group = [t for t in approved if (t.staff_type or "自有人员") == stype]
-                    if not group:
-                        continue
-                    hrs = round(sum(t.hours for t in group), 2)
-                    cost = round(sum(t.allocated_cost for t in group), 2)
+                for (work_date, staff_type), entries in sorted(groups.items()):
+                    hours = round(sum(entry.hours for entry in entries), 2)
+                    cost = round(sum(entry.allocated_cost for entry in entries), 2)
                     total_cost += cost
-                    LedgerRepo.create(
-                        conn,
-                        CostAndCashLedger(
-                            id=None,
-                            project_id=pid,
-                            entry_type="实际成本",
-                            category=ledger_cat,
-                            amount=cost,
-                            occurred_date=date.today().isoformat(),
-                            description=f"{label} 月度{stype}工时分摊归集（{len(group)}条，{hrs}h，待双签提交财资部）",
-                            operator=operator or project.project_manager,
-                        ),
-                        operator=operator or project.project_manager,
-                    )
+                    label = month_label or work_date[:7]
+                    LedgerRepo.create(conn, CostAndCashLedger(
+                        id=None, project_id=pid, entry_type="实际成本", category=cost_categories[staff_type],
+                        amount=cost, occurred_date=work_date,
+                        description=f"{label} {staff_type}工时分摊归集（{len(entries)}条，{hours}h，待双签提交财资部）",
+                    ), operator or project.project_manager)
                 TimesheetRepo.mark_settled(conn, [int(t.id) for t in approved if t.id is not None])
                 settled_projects.append({"project_id": pid, "project_name": project.name, "count": len(approved), "amount": round(total_cost, 2)})
         if not settled_projects:
@@ -455,7 +419,7 @@ class ProjectCommands:
         category = str(payload.get("category") or "").strip()
         allowed_cats = LEDGER_CATEGORIES_BY_TYPE[entry_type]
         if entry_type == "实际成本":
-            canon = COST_CATEGORY_MAP.get(category, category)
+            canon, _ = normalize_cost_category(category)
             if canon not in allowed_cats:
                 raise RuleViolationError("RULE_INVALID_LEDGER_CATEGORY", f"「实际成本」不支持科目「{category}」，请选择标准成本科目。")
         elif category not in allowed_cats:
@@ -485,6 +449,7 @@ class ProjectCommands:
                     amount=amount,
                     occurred_date=str(payload.get("occurred_date") or date.today().isoformat()),
                     planned_due_date=str(payload.get("planned_due_date") or ""),
+                    data_source_trust=payload.get("data_source_trust") or "填报数据",
                     payment_milestone=str(payload.get("payment_milestone") or ""),
                     description=str(payload.get("description") or ""),
                     operator=operator,
@@ -510,6 +475,10 @@ class ProjectCommands:
     def add_change_or_risk(self, project_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
         record_type = str(payload.get("record_type") or "变更申请")
         title = str(payload.get("title") or "").strip()
+        approval_basis = str(payload.get("approval_basis") or "").strip() if record_type == "变更申请" else ""
+        measure_status = str(payload.get("measure_status") or "推进中")
+        if measure_status not in RISK_MEASURE_STATUSES:
+            raise RuleViolationError("RULE_RISK_MEASURE_STATUS", "请选择有效的措施完成情况。")
         if not title:
             raise RuleViolationError("RULE_REQUIRED_FIELD", "标题不能为空。")
 
@@ -526,35 +495,41 @@ class ProjectCommands:
             change_level = str(payload.get("change_level") or "")
             alert_level = str(payload.get("alert_level") or ("黄" if record_type == "风险预警" else "蓝"))
 
-            # 第十二条 & 第四十四条：按预算/工期变动幅度自动判定变更分级
+            impact_category = str(payload.get("impact_cost_category") or "").strip()
+            if impact_category and impact_category not in LEDGER_CATEGORIES_BY_TYPE["实际成本"]:
+                raise RuleViolationError("RULE_LEDGER_CATEGORY", "请选择标准成本科目。")
             if record_type == "变更申请":
-                bl = BaselineRepo.get_current(conn, project_id)
-                auto = classify_change_level(
-                    budget_delta,
-                    days_delta,
-                    bl.total_target_cost if bl else project.contract_amount,
-                    bl.planned_duration_days if bl else 90,
-                )
-                if not change_level or auto["change_level"] in ("重要变更", "重大变更"):
-                    change_level = auto["change_level"]
-                if auto["risk_alert_level"] in ("黄", "橙", "红"):
-                    alert_level = auto["risk_alert_level"]
+                current = BaselineRepo.get_current(conn, project_id)
+                original = BaselineRepo.get_original(conn, project_id)
+                if current and original:
+                    auto = classify_baseline_change(
+                        project, original, current.total_target_cost + budget_delta, current.planned_duration_days + days_delta,
+                    )
+                    change_level, alert_level = auto["change_level"], auto["risk_alert_level"]
+                else:
+                    change_level = "一般变更"
 
             operator = str(payload.get("operator") or project.project_manager or "项目经理")
-            ChangeRiskRepo.create(
+            status = "已批准" if approval_basis else "待审批" if record_type == "变更申请" else "整改中"
+            description = str(payload.get("description") or "").strip()
+            if approval_basis:
+                description = f"{description}\n审批依据：{approval_basis}".strip()
+            record = ChangeRiskRepo.create(
                 conn,
                 ChangeAndRiskRecord(
                     id=None,
                     project_id=project_id,
                     record_type=record_type,
                     change_level=change_level,
-                    category=str(payload.get("category") or ("预算" if record_type == "变更申请" else "交付风险")),
+                    category=impact_category or str(payload.get("category") or ("预算" if record_type == "变更申请" else "交付风险")),
                     title=title,
-                    description=str(payload.get("description") or ""),
+                    description=description,
                     impact_budget_delta=budget_delta,
                     impact_days_delta=days_delta,
                     alert_level=alert_level,
-                    approval_status="待审批" if record_type == "变更申请" else "整改中",
+                    approval_status=status,
+                    measure_status=measure_status,
+                    control_result=str(payload.get("control_result") or "").strip(),
                     rectification_plan=str(payload.get("rectification_plan") or ""),
                     owner=str(payload.get("owner") or project.project_manager),
                     due_date=str(payload.get("due_date") or ""),
@@ -563,6 +538,8 @@ class ProjectCommands:
                 ),
                 operator=operator,
             )
+            if approval_basis:
+                self._apply_approved_change(conn, project, record, operator)
         return self.queries.get_project_detail(project_id)
 
     def handle_change_or_risk(self, record_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -578,63 +555,63 @@ class ProjectCommands:
             operator = str(payload.get("approver") or payload.get("operator") or "审批人")
             reason = str(payload.get("reason") or f"状态/进度更新：{new_status}")
 
-            if rec.record_type == "变更申请" and new_status == "已批准":
-                validate_not_sealed(project, "批准变更并刷新基线")
-
-            ChangeRiskRepo.update(
-                conn,
-                record_id,
-                {
-                    "approval_status": new_status,
-                    "approver": operator,
-                    "rectification_plan": payload.get("rectification_plan", rec.rectification_plan),
-                    "alert_level": payload.get("alert_level", rec.alert_level),
-                    "owner": payload.get("owner", rec.owner),
-                    "due_date": payload.get("due_date", rec.due_date),
-                    "progress_pct": 100 if new_status == "已闭环" else payload.get("progress_pct", rec.progress_pct),
-                },
-                operator=operator,
-                reason=reason,
-            )
-
-            if (
-                rec.record_type == "变更申请"
-                and new_status == "已批准"
-                and (abs(rec.impact_budget_delta) > 0.001 or rec.impact_days_delta != 0)
-            ):
-                cur_bl = BaselineRepo.get_current(conn, int(project.id))  # type: ignore[arg-type]
-                if cur_bl:
-                    new_items = dict(cur_bl.cost_items or {})
-                    if new_items:
-                        new_items["软硬件采购/租赁费"] = max(
-                            0.0, round(float(new_items.get("软硬件采购/租赁费", 0.0)) + rec.impact_budget_delta, 2)
-                        )
-                    BaselineRepo.create_version(
-                        conn,
-                        BaselinePlan(
-                            id=None,
-                            project_id=int(project.id),  # type: ignore[arg-type]
-                            version=0,
-                            is_current=True,
-                            labor_budget=cur_bl.labor_budget,
-                            subcontract_budget=cur_bl.subcontract_budget,
-                            procurement_budget=max(0.0, round(cur_bl.procurement_budget + rec.impact_budget_delta, 2)),
-                            travel_special_budget=cur_bl.travel_special_budget,
-                            indirect_tax_budget=cur_bl.indirect_tax_budget,
-                            total_target_cost=0.0,
-                            planned_duration_days=max(1, cur_bl.planned_duration_days + rec.impact_days_delta),
-                            actual_elapsed_days=cur_bl.actual_elapsed_days,
-                            etc_cost=cur_bl.etc_cost,
-                            cost_items=new_items,
-                            milestones=cur_bl.milestones,
-                            payment_plan=cur_bl.payment_plan,
-                            change_reason=f"变更单 #{rec.id}「{rec.title}」获批自动刷新基线（预算 {rec.impact_budget_delta:+,.2f}，工期 {rec.impact_days_delta:+d} 天）",
-                            created_by=operator,
-                        ),
-                        operator=operator,
-                    )
+            measure_status = payload.get("measure_status", rec.measure_status)
+            if measure_status not in RISK_MEASURE_STATUSES:
+                raise RuleViolationError("RULE_RISK_MEASURE_STATUS", "请选择有效的措施完成情况。")
+            updates = {
+                "approval_status": new_status,
+                "approver": operator,
+                "rectification_plan": payload.get("rectification_plan", rec.rectification_plan),
+                "measure_status": measure_status,
+                "control_result": str(payload.get("control_result", rec.control_result)).strip(),
+                "alert_level": payload.get("alert_level", rec.alert_level),
+                "owner": payload.get("owner", rec.owner),
+                "due_date": payload.get("due_date", rec.due_date),
+                "progress_pct": 100 if new_status == "已闭环" else payload.get("progress_pct", rec.progress_pct),
+            }
+            if rec.record_type == "变更申请" and new_status == "已批准" and rec.approval_status != "已批准":
+                updates.update(self._apply_approved_change(conn, project, rec, operator))
+            ChangeRiskRepo.update(conn, record_id, updates, operator=operator, reason=reason)
             pid = rec.project_id
         return self.queries.get_project_detail(pid)
+
+    @staticmethod
+    def _apply_approved_change(conn, project: Project, record: ChangeAndRiskRecord, operator: str) -> dict:
+        validate_not_sealed(project, "登记批准变更并刷新基线")
+        baselines = BaselineRepo.list_by_project(conn, record.project_id)
+        if any(plan.linked_change_id == record.id for plan in baselines):
+            return {}
+        current = next((plan for plan in baselines if plan.is_current and plan.approval_status == "已批准"), None)
+        if not (record.impact_budget_delta or record.impact_days_delta):
+            return {}
+        if current is None:
+            raise RuleViolationError("RULE_1_NO_BASELINE", "项目尚无已批准基线，无法登记预算或工期调整。")
+
+        target = round(current.total_target_cost + record.impact_budget_delta, 2)
+        days = current.planned_duration_days + record.impact_days_delta
+        if target < 0 or days < 0:
+            raise RuleViolationError("RULE_BASELINE_RANGE", "调整后的目标成本与计划工期必须大于或等于零。")
+        items = dict(current.cost_items)
+        source_meta = dict(current.source_meta)
+        if record.impact_budget_delta:
+            if record.category in LEDGER_CATEGORIES_BY_TYPE["实际成本"]:
+                if not items and current.total_target_cost > 0:
+                    raise RuleViolationError("RULE_COST_ITEMS_REQUIRED", "请先拆分当前目标成本，再按科目调整。")
+                amount = round(items.get(record.category, 0.0) + record.impact_budget_delta, 2)
+                if amount < 0:
+                    raise RuleViolationError("RULE_BASELINE_RANGE", "调整后的科目预算必须大于或等于零。")
+                items[record.category] = amount
+            else:
+                items = resize_cost_items(items, target)
+                if not items:
+                    source_meta["cost_allocation_pending"] = True
+        BaselineRepo.create_version(conn, replace(
+            current, cost_items=items, total_target_cost=target, planned_duration_days=days,
+            source_meta=source_meta, linked_change_id=record.id,
+            change_reason=f"登记已批变更 #{record.id}「{record.title}」",
+        ), operator)
+        auto = classify_baseline_change(project, baselines[-1], target, days)
+        return {"change_level": auto["change_level"], "alert_level": auto["risk_alert_level"]}
 
     def void_change_or_risk(self, record_id: int, operator: str, reason: str = "") -> Dict[str, Any]:
         with self.db.transaction() as conn:
@@ -656,12 +633,13 @@ class ProjectCommands:
             operator = str(payload.get("operator") or project.project_manager or "项目经理")
             ledgers = LedgerRepo.list_by_project(conn, project_id)
 
+            scoped, _ = filter_ledgers_as_of(ledgers, date.today())
             updates = dict(payload)
             if "final_revenue" not in updates or updates["final_revenue"] is None:
-                recognized = sum(x.amount for x in ledgers if x.entry_type == "收入确认")
+                recognized = sum(row.amount for row in effective_ledgers_for_type(scoped, "收入确认")[0])
                 updates["final_revenue"] = recognized if recognized > 0 else project.contract_amount
             if "final_cost" not in updates or updates["final_cost"] is None:
-                updates["final_cost"] = sum(x.amount for x in ledgers if x.entry_type == "实际成本")
+                updates["final_cost"] = sum(row.amount for row in effective_ledgers_for_type(scoped, "实际成本")[0])
 
             SettlementRepo.upsert(conn, project_id, updates, operator=operator, reason=str(updates.get("reason") or "更新验收、决算与归档信息"))
         return self.queries.get_project_detail(project_id)

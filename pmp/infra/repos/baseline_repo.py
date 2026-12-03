@@ -37,6 +37,10 @@ class BaselineRepo:
             change_reason=row["change_reason"],
             created_by=row["created_by"],
             created_at=row["created_at"],
+            cost_plan_periods=json.loads(row["cost_plan_periods_json"]),
+            approval_status=row["approval_status"],
+            linked_change_id=row["linked_change_id"],
+            unapproved_drift=json.loads(row["unapproved_drift_json"]),
             source_meta=json.loads(row["source_meta_json"] or "{}") if "source_meta_json" in keys else {},
         )
 
@@ -51,7 +55,7 @@ class BaselineRepo:
     @classmethod
     def get_current(cls, conn: sqlite3.Connection, project_id: int) -> Optional[BaselinePlan]:
         row = conn.execute(
-            "SELECT * FROM baseline_plans WHERE project_id = ? AND is_current = 1 ORDER BY version DESC LIMIT 1",
+            "SELECT * FROM baseline_plans WHERE project_id = ? AND is_current = 1 AND approval_status = '已批准' ORDER BY version DESC LIMIT 1",
             (project_id,),
         ).fetchone()
         return cls._from_row(row) if row else None
@@ -66,7 +70,7 @@ class BaselineRepo:
 
     @classmethod
     def map_all_current(cls, conn: sqlite3.Connection) -> Dict[int, BaselinePlan]:
-        rows = conn.execute("SELECT * FROM baseline_plans WHERE is_current = 1 ORDER BY version ASC").fetchall()
+        rows = conn.execute("SELECT * FROM baseline_plans WHERE is_current = 1 AND approval_status = '已批准' ORDER BY version ASC").fetchall()
         result: Dict[int, BaselinePlan] = {}
         for r in rows:
             bl = cls._from_row(r)
@@ -101,7 +105,7 @@ class BaselineRepo:
             travel = float(plan.travel_special_budget)
             indirect = float(plan.indirect_tax_budget)
             total = round(labor + subcontract + procurement + travel + indirect, 2)
-            if total <= 0 and plan.total_target_cost > 0:
+            if plan.total_target_cost > 0:
                 total = round(float(plan.total_target_cost), 2)
 
         prev = cls.get_current(conn, plan.project_id)
@@ -116,8 +120,8 @@ class BaselineRepo:
                 procurement_budget, travel_special_budget, indirect_tax_budget,
                 total_target_cost, planned_duration_days, actual_elapsed_days, etc_cost,
                 cost_items_json, milestones_json, payment_plan_json, change_reason, created_by, created_at,
-                source_meta_json
-            ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                source_meta_json, cost_plan_periods_json, approval_status, linked_change_id, unapproved_drift_json
+            ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 plan.project_id,
@@ -137,7 +141,11 @@ class BaselineRepo:
                 plan.change_reason or f"基线 v{next_version}",
                 operator,
                 ts,
-                json.dumps(plan.source_meta or {}, ensure_ascii=False),
+                json.dumps(plan.source_meta, ensure_ascii=False),
+                json.dumps(plan.cost_plan_periods, ensure_ascii=False),
+                plan.approval_status,
+                plan.linked_change_id,
+                json.dumps(plan.unapproved_drift, ensure_ascii=False),
             ),
         )
         plan_id = int(cur.lastrowid)
@@ -159,6 +167,9 @@ class BaselineRepo:
         operator: str,
         reason: str,
         source_meta: Optional[Dict[str, Any]] = None,
+        payment_plan: Optional[List[Dict[str, Any]]] = None,
+        unapproved_drift: Optional[Dict[str, Any]] = None,
+        cost_plan_periods: Optional[Dict[str, Any]] = None,
     ) -> BaselinePlan:
         row = conn.execute("SELECT * FROM baseline_plans WHERE id = ?", (baseline_id,)).fetchone()
         if not row:
@@ -171,12 +182,17 @@ class BaselineRepo:
         if source_meta:
             new_src.update(source_meta)
         conn.execute(
-            "UPDATE baseline_plans SET actual_elapsed_days = ?, etc_cost = ?, milestones_json = ?, source_meta_json = ? WHERE id = ?",
+            """UPDATE baseline_plans
+               SET actual_elapsed_days = ?, etc_cost = ?, milestones_json = ?, source_meta_json = ?,
+                   payment_plan_json = ?, unapproved_drift_json = ?, cost_plan_periods_json = ? WHERE id = ?""",
             (
                 int(actual_elapsed_days),
                 new_etc,
                 json.dumps(new_milestones, ensure_ascii=False),
                 json.dumps(new_src, ensure_ascii=False),
+                json.dumps(before_obj.payment_plan if payment_plan is None else payment_plan, ensure_ascii=False),
+                json.dumps(before_obj.unapproved_drift if unapproved_drift is None else unapproved_drift, ensure_ascii=False),
+                json.dumps(before_obj.cost_plan_periods if cost_plan_periods is None else cost_plan_periods, ensure_ascii=False),
                 baseline_id,
             ),
         )

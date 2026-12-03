@@ -30,6 +30,8 @@ class ProjectRepo:
             business_type=row["business_type"],
             contract_amount=row["contract_amount"],
             contract_amount_excl_tax=row["contract_amount_excl_tax"] if "contract_amount_excl_tax" in keys else 0.0,
+            bid_budget=row["bid_budget"],
+            contract_signed_date=row["contract_signed_date"],
             target_margin_rate=row["target_margin_rate"],
             project_manager=row["project_manager"],
             sales_owner=row["sales_owner"] if "sales_owner" in keys else "",
@@ -72,7 +74,10 @@ class ProjectRepo:
                 return cls._from_row(row)
         nm = (name or "").strip()
         if nm:
-            row = conn.execute("SELECT * FROM projects WHERE name = ? LIMIT 1", (nm,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM projects WHERE name = ? AND (? = '' OR project_code = '') LIMIT 1",
+                (nm, code),
+            ).fetchone()
             if row:
                 return cls._from_row(row)
         return None
@@ -85,12 +90,12 @@ class ProjectRepo:
             INSERT INTO projects (
                 project_code, opportunity_code, contract_no, initiation_basis,
                 name, customer_name, source, decision_type, scale_level, business_type,
-                contract_amount, contract_amount_excl_tax, target_margin_rate,
+                contract_amount, contract_amount_excl_tax, bid_budget, contract_signed_date, target_margin_rate,
                 project_manager, sales_owner, tech_owner, branch,
                 start_date, end_date, is_confidential, confidential_approved,
                 low_margin_approved, satisfaction_score, custom_fields_json,
                 status, created_at, updated_at, data_as_of, last_import_batch_id
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 project.project_code.strip(),
@@ -105,6 +110,8 @@ class ProjectRepo:
                 project.business_type,
                 float(project.contract_amount),
                 float(project.contract_amount_excl_tax),
+                project.bid_budget,
+                project.contract_signed_date,
                 float(project.target_margin_rate),
                 project.project_manager.strip(),
                 project.sales_owner.strip(),
@@ -164,7 +171,7 @@ class ProjectRepo:
             "project_code", "opportunity_code", "contract_no", "initiation_basis",
             "name", "customer_name", "source", "decision_type", "scale_level",
             "business_type", "contract_amount", "contract_amount_excl_tax",
-            "target_margin_rate", "project_manager", "sales_owner", "tech_owner",
+            "bid_budget", "contract_signed_date", "target_margin_rate", "project_manager", "sales_owner", "tech_owner",
             "branch", "start_date", "end_date", "is_confidential",
             "confidential_approved", "low_margin_approved", "satisfaction_score", "status",
             "data_as_of", "last_import_batch_id",

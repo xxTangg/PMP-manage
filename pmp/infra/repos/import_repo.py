@@ -21,6 +21,7 @@ class ImportRepo:
             data_as_of=row["data_as_of"],
             amount_unit=row["amount_unit"],
             amount_scope=row["amount_scope"],
+            data_source_trust=row["data_source_trust"],
             sheet_names=json.loads(row["sheet_names_json"] or "[]"),
             mapping_used=json.loads(row["mapping_used_json"] or "{}"),
             project_ids=json.loads(row["project_ids_json"] or "[]"),
@@ -48,8 +49,8 @@ class ImportRepo:
             """
             INSERT INTO import_batches (
                 filename, stored_path, file_hash, data_as_of, amount_unit, amount_scope,
-                sheet_names_json, mapping_used_json, project_ids_json, summary_json, operator, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                data_source_trust, sheet_names_json, mapping_used_json, project_ids_json, summary_json, operator, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 batch.filename,
@@ -58,6 +59,7 @@ class ImportRepo:
                 batch.data_as_of,
                 batch.amount_unit,
                 batch.amount_scope,
+                batch.data_source_trust,
                 json.dumps(batch.sheet_names or [], ensure_ascii=False),
                 json.dumps(batch.mapping_used or {}, ensure_ascii=False),
                 json.dumps(batch.project_ids or [], ensure_ascii=False),

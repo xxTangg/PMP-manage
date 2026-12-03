@@ -1,7 +1,7 @@
 /** 右下角悬浮「AI 经营问数助手」（基于后端只读 Tool Calling，严禁编造数字） */
 
-import { api, esc, toast } from "./api.js?v=2.3.0";
-import { renderMarkdown } from "./markdown.js?v=2.3.0";
+import { api, esc, toast } from "./api.js?v=2.5.0";
+import { renderMarkdown } from "./markdown.js?v=2.5.0";
 
 const TOOL_LABELS = {
   get_dashboard: "全局驾驶舱 KPI",

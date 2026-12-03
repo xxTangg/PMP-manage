@@ -67,7 +67,7 @@ class ForecastAndAnaloguesTest(unittest.TestCase):
             "operator": "测试员",
             "reason": "测试补齐字段",
         })
-        self.commands.create_or_adjust_baseline(pid, {
+        self.commands.create_initial_baseline(pid, {
             "cost_items": {"自有员工成本": 1_000_000.0, "外协服务费": 500_000.0},
             "planned_duration_days": 180,
             "actual_elapsed_days": 0,

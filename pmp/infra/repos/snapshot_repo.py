@@ -88,3 +88,21 @@ class SnapshotRepo:
             if len(bucket) < 2:
                 bucket.append(cls._from_row(r))
         return result
+
+
+    @classmethod
+    def group_month_end(cls, conn: sqlite3.Connection, cutoff: str) -> Dict[int, List[ProjectSnapshot]]:
+        rows = conn.execute(
+            """SELECT * FROM (
+                   SELECT *, ROW_NUMBER() OVER (
+                       PARTITION BY project_id, substr(snapshot_date, 1, 7) ORDER BY snapshot_date DESC, id DESC
+                   ) AS monthly_rank
+                   FROM project_snapshots WHERE snapshot_date <= ?
+               ) WHERE monthly_rank = 1 ORDER BY project_id, snapshot_date""",
+            (cutoff,),
+        )
+        grouped: Dict[int, List[ProjectSnapshot]] = {}
+        for row in rows:
+            snap = cls._from_row(row)
+            grouped.setdefault(snap.project_id, []).append(snap)
+        return grouped

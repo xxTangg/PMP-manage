@@ -2,9 +2,13 @@ __pycache__/
 *.py[cod]
 *.db
 data/
+docs/
+制度文件/
 .git/
+.gitignore
 .DS_Store
 tests/
 Dockerfile
-docker-compose.yml
-.env
+docker-compose*.yml
+.env*
+README.md

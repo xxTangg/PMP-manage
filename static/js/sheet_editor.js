@@ -4,7 +4,7 @@
  * - 支持中文输入法（IME）、Tab / Enter / 方向键导航、20 步 Ctrl+Z 撤销、增删行/列与空行保护
  */
 
-import { esc } from "./api.js?v=2.3.0";
+import { esc } from "./api.js?v=2.5.0";
 
 const MAX_UNDO = 20;
 

@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from pmp.ai.client import AIServiceError
 from pmp.api.deps import AppContainer
 from pmp.api.routes import ai, dashboard, fields, imports, projects, timesheets
+from pmp.domain.config import RULE_ENGINE_VERSION
 from pmp.domain.rules import RuleViolationError
 from pmp.infra.database import DEFAULT_DB_PATH
 
@@ -25,7 +26,7 @@ def create_app(db_path: str = DEFAULT_DB_PATH, seed: bool = True) -> FastAPI:
     app = FastAPI(
         title="销售项目管理办法 MVP",
         description="AI 项目经营体检工作台：Excel 接入 + 确定性规则引擎 + 五问可解释异常 + 历史快照复核",
-        version="2.3.0",
+        version=RULE_ENGINE_VERSION,
     )
     app.state.container = AppContainer.build(db_path=db_path, seed=seed)
 

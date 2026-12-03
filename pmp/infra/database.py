@@ -36,6 +36,8 @@ CREATE TABLE IF NOT EXISTS projects (
     business_type TEXT NOT NULL,
     contract_amount REAL NOT NULL DEFAULT 0,
     contract_amount_excl_tax REAL NOT NULL DEFAULT 0,
+    bid_budget REAL NOT NULL DEFAULT 0,
+    contract_signed_date TEXT NOT NULL DEFAULT '',
     target_margin_rate REAL NOT NULL DEFAULT 20.0,
     project_manager TEXT NOT NULL,
     sales_owner TEXT NOT NULL DEFAULT '',
@@ -74,6 +76,10 @@ CREATE TABLE IF NOT EXISTS baseline_plans (
     created_by TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     source_meta_json TEXT NOT NULL DEFAULT '{}',
+    cost_plan_periods_json TEXT NOT NULL DEFAULT '{}',
+    approval_status TEXT NOT NULL DEFAULT '已批准',
+    linked_change_id INTEGER,
+    unapproved_drift_json TEXT NOT NULL DEFAULT '{}',
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
 );
 
@@ -106,8 +112,48 @@ CREATE TABLE IF NOT EXISTS cost_and_cash_ledger (
     payment_milestone TEXT NOT NULL DEFAULT '',
     description TEXT NOT NULL DEFAULT '',
     operator TEXT NOT NULL DEFAULT '',
+    data_source_trust TEXT NOT NULL DEFAULT '填报数据',
+    batch_as_of TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS labor_allocations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    allocation_month TEXT NOT NULL,
+    source_attachment INTEGER NOT NULL CHECK (source_attachment IN (9, 12)),
+    employee_name TEXT NOT NULL DEFAULT '',
+    role_name TEXT NOT NULL DEFAULT '',
+    staff_type TEXT NOT NULL DEFAULT '自有人员',
+    hours REAL NOT NULL DEFAULT 0,
+    person_days REAL NOT NULL DEFAULT 0,
+    monthly_labor_cost REAL NOT NULL DEFAULT 0,
+    allocation_ratio_pct REAL NOT NULL DEFAULT 0,
+    allocated_amount REAL NOT NULL DEFAULT 0,
+    dual_signed INTEGER NOT NULL DEFAULT 0,
+    import_batch_id INTEGER NOT NULL REFERENCES import_batches(id),
+    data_source_trust TEXT NOT NULL DEFAULT '填报数据',
+    source_ref TEXT NOT NULL DEFAULT '',
+    is_voided INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS process_settlements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    stage_name TEXT NOT NULL,
+    settlement_period TEXT NOT NULL DEFAULT '',
+    submitted_amount REAL NOT NULL DEFAULT 0,
+    approved_amount REAL NOT NULL DEFAULT 0,
+    deducted_amount REAL NOT NULL DEFAULT 0,
+    settlement_date TEXT NOT NULL DEFAULT '',
+    remark TEXT NOT NULL DEFAULT '',
+    import_batch_id INTEGER REFERENCES import_batches(id),
+    data_source_trust TEXT NOT NULL DEFAULT '填报数据',
+    source_ref TEXT NOT NULL DEFAULT '',
+    is_voided INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS change_and_risk_records (
@@ -122,6 +168,8 @@ CREATE TABLE IF NOT EXISTS change_and_risk_records (
     impact_days_delta INTEGER NOT NULL DEFAULT 0,
     alert_level TEXT NOT NULL DEFAULT '蓝',
     approval_status TEXT NOT NULL DEFAULT '待审批',
+    measure_status TEXT NOT NULL DEFAULT '推进中',
+    control_result TEXT NOT NULL DEFAULT '',
     rectification_plan TEXT NOT NULL DEFAULT '',
     owner TEXT NOT NULL DEFAULT '',
     due_date TEXT NOT NULL DEFAULT '',
@@ -194,6 +242,7 @@ CREATE TABLE IF NOT EXISTS import_batches (
     data_as_of TEXT NOT NULL,
     amount_unit TEXT NOT NULL DEFAULT '元',
     amount_scope TEXT NOT NULL DEFAULT 'cumulative',
+    data_source_trust TEXT NOT NULL DEFAULT '填报数据',
     sheet_names_json TEXT NOT NULL DEFAULT '[]',
     mapping_used_json TEXT NOT NULL DEFAULT '{}',
     project_ids_json TEXT NOT NULL DEFAULT '[]',
@@ -231,6 +280,8 @@ CREATE TABLE IF NOT EXISTS project_snapshots (
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
 );
 
+CREATE INDEX IF NOT EXISTS idx_labor_alloc_project ON labor_allocations(project_id, allocation_month, source_attachment);
+CREATE INDEX IF NOT EXISTS idx_proc_settle_project ON process_settlements(project_id, settlement_date);
 CREATE INDEX IF NOT EXISTS idx_baseline_project ON baseline_plans(project_id, version);
 CREATE INDEX IF NOT EXISTS idx_timesheet_project ON timesheet_entries(project_id, work_date);
 CREATE INDEX IF NOT EXISTS idx_ledger_project ON cost_and_cash_ledger(project_id, entry_type);
@@ -301,11 +352,17 @@ class Database:
                 ("custom_fields_json", "TEXT NOT NULL DEFAULT '{}'"),
                 ("data_as_of", "TEXT NOT NULL DEFAULT ''"),
                 ("last_import_batch_id", "INTEGER"),
+                ("bid_budget", "REAL NOT NULL DEFAULT 0"),
+                ("contract_signed_date", "TEXT NOT NULL DEFAULT ''"),
             ]:
                 self._ensure_column(conn, "projects", col, col_def)
             self._ensure_column(conn, "baseline_plans", "etc_cost", "REAL")
             self._ensure_column(conn, "baseline_plans", "cost_items_json", "TEXT NOT NULL DEFAULT '{}'")
             self._ensure_column(conn, "baseline_plans", "source_meta_json", "TEXT NOT NULL DEFAULT '{}'")
+            self._ensure_column(conn, "baseline_plans", "cost_plan_periods_json", "TEXT NOT NULL DEFAULT '{}'")
+            self._ensure_column(conn, "baseline_plans", "approval_status", "TEXT NOT NULL DEFAULT '已批准'")
+            self._ensure_column(conn, "baseline_plans", "linked_change_id", "INTEGER")
+            self._ensure_column(conn, "baseline_plans", "unapproved_drift_json", "TEXT NOT NULL DEFAULT '{}'")
             self._ensure_column(conn, "timesheet_entries", "staff_type", "TEXT NOT NULL DEFAULT '自有人员'")
             self._ensure_column(conn, "settlement_and_closeout", "profit_variance_reasons_json", "TEXT NOT NULL DEFAULT '[]'")
             self._ensure_column(conn, "cost_and_cash_ledger", "import_batch_id", "INTEGER")
@@ -313,5 +370,10 @@ class Database:
             self._ensure_column(conn, "cost_and_cash_ledger", "source_ref", "TEXT NOT NULL DEFAULT ''")
             self._ensure_column(conn, "cost_and_cash_ledger", "is_voided", "INTEGER NOT NULL DEFAULT 0")
             self._ensure_column(conn, "cost_and_cash_ledger", "void_reason", "TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "cost_and_cash_ledger", "data_source_trust", "TEXT NOT NULL DEFAULT '填报数据'")
+            self._ensure_column(conn, "cost_and_cash_ledger", "batch_as_of", "TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "import_batches", "data_source_trust", "TEXT NOT NULL DEFAULT '填报数据'")
             self._ensure_column(conn, "change_and_risk_records", "is_voided", "INTEGER NOT NULL DEFAULT 0")
             self._ensure_column(conn, "change_and_risk_records", "void_reason", "TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "change_and_risk_records", "measure_status", "TEXT NOT NULL DEFAULT '推进中'")
+            self._ensure_column(conn, "change_and_risk_records", "control_result", "TEXT NOT NULL DEFAULT ''")
