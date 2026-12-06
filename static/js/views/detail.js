@@ -262,7 +262,7 @@ function renderAiForecastResult(panelEl, project, aiData, reload) {
   if (!panelEl) return;
   if (!aiData) {
     panelEl.innerHTML = `
-      <div style="font-size:12.5px; color:var(--text-secondary);">
+      <div style="font-size:12.5px; color:var(--text-secondary); line-height:1.6;">
         点击右上角「<strong>生成 DeepSeek 情景推演</strong>」，系统将把上方已核对的 6 维确定性趋势证据包与历史正反案例提交 DeepSeek，推演未来 30~90 天不干预后果，并生成<strong>项目经理 / 销售 / 财务</strong>分角色可执行动作（支持一键转为整改跟踪项）。
       </div>
     `;
@@ -284,14 +284,14 @@ function renderAiForecastResult(panelEl, project, aiData, reload) {
       </div>
       ${rect ? `<button type="button" class="btn btn-primary btn-sm" id="btn-adopt-forecast-rect">采纳建议转为整改跟踪项</button>` : ""}
     </div>
-    <div style="font-size:13px; line-height:1.6; margin-bottom:12px; padding:10px 12px; background:var(--surface); border-radius:8px; border:1px solid var(--border);">
+    <div class="ai-mini-card" style="font-size:13px; line-height:1.65; margin-bottom:12px;">
       ${esc(aiData.executive_summary || "")}
     </div>
     ${scenarios.length ? `
       <div style="margin-bottom:12px;">
         <div style="font-weight:600; font-size:12.5px; margin-bottom:6px;">若不干预的演进后果推演</div>
-        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:8px;">
-          ${scenarios.map((sc) => `<div style="padding:8px 10px; border-radius:8px; background:var(--surface); border:1px solid var(--border); font-size:12.5px;">
+        <div class="ai-scenario-grid">
+          ${scenarios.map((sc) => `<div class="ai-mini-card">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
               <strong>${esc(sc.horizon)}</strong>
               <span class="badge ${sc.severity === "高" ? "badge-红" : sc.severity === "中" ? "badge-橙" : "badge-status"}">${esc(sc.severity)}风险</span>
@@ -302,23 +302,23 @@ function renderAiForecastResult(panelEl, project, aiData, reload) {
       </div>
     ` : ""}
     ${(hl.negative_warning || hl.positive_reference) ? `
-      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:8px; margin-bottom:12px;">
-        ${hl.negative_warning ? `<div style="padding:8px 10px; border-radius:8px; background:#fef2f2; border:1px solid #fecaca; font-size:12.5px;"><strong style="color:#b91c1c;">历史反面警示：</strong><span style="color:#7f1d1d;">${esc(hl.negative_warning)}</span></div>` : ""}
-        ${hl.positive_reference ? `<div style="padding:8px 10px; border-radius:8px; background:#f0fdf4; border:1px solid #bbf7d0; font-size:12.5px;"><strong style="color:#15803d;">历史标杆借鉴：</strong><span style="color:#14532d;">${esc(hl.positive_reference)}</span></div>` : ""}
+      <div class="ai-lesson-grid">
+        ${hl.negative_warning ? `<div class="ai-mini-card" style="background:var(--red-bg); border-color:var(--red-border);"><strong style="color:var(--red-fg);">历史反面警示：</strong><span style="color:#7f1d1d;">${esc(hl.negative_warning)}</span></div>` : ""}
+        ${hl.positive_reference ? `<div class="ai-mini-card" style="background:var(--green-bg); border-color:var(--green-border);"><strong style="color:var(--green-fg);">历史标杆借鉴：</strong><span style="color:#065f46;">${esc(hl.positive_reference)}</span></div>` : ""}
       </div>
     ` : ""}
-    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:8px;">
+    <div class="ai-role-grid">
       ${[
         ["项目经理动作", ra.project_manager || []],
         ["销售动作", ra.sales || []],
         ["财务动作", ra.finance || []],
-      ].map(([title, list]) => `<div style="padding:8px 10px; border-radius:8px; background:var(--surface); border:1px solid var(--border); font-size:12.5px;">
-        <div style="font-weight:600; margin-bottom:4px;">${title}</div>
-        ${list.length ? `<ul style="margin:0; padding-left:16px; line-height:1.55; color:var(--text-secondary);">${list.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : `<div class="muted">暂无专项动作</div>`}
+      ].map(([title, list]) => `<div class="ai-mini-card">
+        <div style="font-weight:600; margin-bottom:5px;">${title}</div>
+        ${list.length ? `<ul style="margin:0; padding-left:16px; line-height:1.6; color:var(--text-secondary);">${list.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : `<div class="muted">暂无专项动作</div>`}
       </div>`).join("")}
     </div>
     ${rect ? `
-      <div style="margin-top:10px; padding:8px 10px; border-radius:8px; background:var(--surface-subtle); font-size:12px; color:var(--text-secondary);">
+      <div style="margin-top:10px; padding:8px 11px; border-radius:var(--radius-xs); background:var(--surface); border:1px dashed var(--border-strong); font-size:12px; color:var(--text-secondary);">
         <strong>推荐整改跟踪项：</strong>[${esc(rect.category)} · ${esc(rect.alert_level)}灯] ${esc(rect.title)}（责任人：${esc(rect.owner)} · 复核日：${esc(rect.due_date)}）— ${esc(rect.rectification_plan)}
       </div>
     ` : ""}
@@ -356,7 +356,7 @@ function renderAiForecastResult(panelEl, project, aiData, reload) {
   }
 }
 
-/** 视角 1：经营概况（目前经营怎么样？哪里出了问题？未来 30~60 天走向如何？） */
+/** 视角 1：经营概况（核心 KPI -> 四算商业双轨漏斗 -> 当前异常 -> 未来 30~60 天趋势预判） */
 function renderOverviewPerspective(container, detail, forecast, reload, switchView) {
   const p = detail.project;
   const m = detail.metrics;
@@ -379,9 +379,9 @@ function renderOverviewPerspective(container, detail, forecast, reload, switchVi
   const renderAnalogueItems = (items, emptyText) => {
     if (!items || !items.length) return `<div class="muted" style="font-size:12.5px;">${emptyText}</div>`;
     return items.map((it) => `
-      <div style="padding:8px 10px; border-radius:8px; background:var(--surface); border:1px solid var(--border); margin-bottom:6px; font-size:12.5px;">
+      <div class="analogue-item">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:3px;">
-          <button type="button" class="link-btn" data-jump-project="${it.project_id}" style="font-weight:600; text-align:left; background:none; border:none; padding:0; color:var(--primary); cursor:pointer;">[${esc(it.project_code)}] ${esc(it.name)}</button>
+          <button type="button" class="analogue-link" data-jump-project="${it.project_id}">[${esc(it.project_code)}] ${esc(it.name)}</button>
           <span class="badge badge-status" style="flex-shrink:0;">相似度 ${it.similarity_score}分</span>
         </div>
         <div class="muted" style="font-size:11.5px; margin-bottom:3px;">${esc((it.match_reasons || []).join(" · "))} · ${esc(it.status)}</div>
@@ -391,52 +391,77 @@ function renderOverviewPerspective(container, detail, forecast, reload, switchVi
     `).join("");
   };
 
-  container.innerHTML = `
-    <div class="card">
-      <div class="card-header"><h3>四算联动与商业漏斗</h3>
-        <span class="muted">含税合同额 ${m.has_contract ? fmtMoney(m.contract_amount) : "待补齐"}</span>
-      </div>
-      <div class="kpi-grid">
-        ${[
-          ["投标预算", m.bid_budget || null],
-          [`目标成本 v${detail.current_baseline?.version || "—"}`, m.has_budget ? m.target_cost : null,
-            detail.current_baseline?.version > 1 ? `v1 ${fmtMoney(m.original_target_cost)}` : ""],
-          ["累计同期计划", m.period_plan.cum_planned_cost_to_date,
-            m.period_plan.period_plan_variance_pct == null ? "" : `同期偏差 ${m.period_plan.period_plan_variance_pct}%`],
-          ["实际成本", m.actual_cost, m.eac_reliable ? `EAC ${fmtMoney(m.eac_cost)}` : "EAC 未评估"],
-          ["累计申报结算", m.commercial_funnel.submitted_settlement_amount],
-          ["累计审定结算", m.commercial_funnel.approved_settlement_amount,
-            m.commercial_funnel.deduction_rate_pct == null ? "" : `审减 ${fmtMoney(m.commercial_funnel.deducted_settlement_amount)} · ${m.commercial_funnel.deduction_rate_pct}%`],
-          ["累计确收", m.commercial_funnel.recognized_revenue],
-          ["累计开票", m.commercial_funnel.invoiced_amount],
-          ["到期计划应收", m.receivable.assessment_status === "evaluated" ? m.commercial_funnel.planned_receivable_to_date : null,
-            m.receivable.assessment_status === "evaluated" ? `逾期 ${fmtMoney(m.commercial_funnel.total_overdue_amount)}` : ""],
-          ["累计实收", m.commercial_funnel.received_amount, `净现金流 ${fmtMoney(m.net_cash_flow)}`],
-        ].map(([label, amount, note]) => `
-          <div class="kpi-card"><div class="kpi-label">${esc(label)}</div>
-            <strong>${amount == null ? "待补齐" : fmtMoney(amount)}</strong>
-            ${note ? `<div class="kpi-sub">${esc(note)}</div>` : ""}
-          </div>`).join("")}
-      </div>
-      <div class="meta-strip" style="margin-top:10px;">
-        ${[["成本", "cost_trust"], ["确收", "revenue_trust"], ["开票", "invoice_trust"], ["实收", "receipt_trust"]]
-          .filter(([, key]) => m.trust_summary[key]).map(([label, key]) => `
-            <span class="badge ${m.trust_summary[key] === "财资部确认" ? "badge-ok" : "badge-status"}">${label} · ${esc(m.trust_summary[key])}</span>`).join("")}
-        <span class="muted">${esc(m.margin_calculation_basis)}</span>
-      </div>
+  const renderFunnelSteps = (steps) => steps.map(([label, amount, note, highlight], idx) => `
+    ${idx > 0 ? `<span class="funnel-arrow" aria-hidden="true">→</span>` : ""}
+    <div class="funnel-step">
+      <div class="funnel-step-label">${esc(label)}</div>
+      <div class="funnel-value ${highlight || ""}">${amount == null ? `<span class="muted" style="font-weight:500;">待补齐</span>` : fmtMoney(amount)}</div>
+      ${note ? `<div class="funnel-step-note" title="${esc(note)}">${esc(note)}</div>` : ""}
     </div>
+  `).join("");
 
+  const costTrackSteps = [
+    ["投标预算", m.bid_budget || null, ""],
+    [`目标成本 v${detail.current_baseline?.version || "—"}`, m.has_budget ? m.target_cost : null, detail.current_baseline?.version > 1 ? `v1 ${fmtMoney(m.original_target_cost)}` : ""],
+    ["累计同期计划", m.period_plan.cum_planned_cost_to_date, m.period_plan.period_plan_variance_pct == null ? "" : `偏差 ${m.period_plan.period_plan_variance_pct}%`],
+    ["累计实际成本", m.actual_cost, m.eac_reliable ? `EAC ${fmtMoney(m.eac_cost)}` : "缺ETC未预测", m.actual_cost_alert_level === "红" ? "text-red" : m.actual_cost_alert_level === "橙" ? "text-orange" : ""],
+  ];
+
+  const commercialTrackSteps = [
+    ["申报结算", m.commercial_funnel.submitted_settlement_amount, ""],
+    ["审定结算", m.commercial_funnel.approved_settlement_amount, m.commercial_funnel.deduction_rate_pct == null ? "" : `审减 ${m.commercial_funnel.deduction_rate_pct}%`],
+    ["累计确收", m.commercial_funnel.recognized_revenue, ""],
+    ["累计开票", m.commercial_funnel.invoiced_amount, ""],
+    ["到期应收", m.receivable.assessment_status === "evaluated" ? m.commercial_funnel.planned_receivable_to_date : null, m.receivable.assessment_status === "evaluated" && m.commercial_funnel.total_overdue_amount > 0 ? `逾期 ${fmtMoney(m.commercial_funnel.total_overdue_amount)}` : "", m.commercial_funnel.total_overdue_amount > 0 ? "text-red" : ""],
+    ["累计实收", m.commercial_funnel.received_amount, `净现金流 ${fmtMoney(m.net_cash_flow)}`],
+  ];
+
+  container.innerHTML = `
+    <!-- 核心经营 4 指标（高管 3 秒速览） -->
     <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">合同额 / 累计确收</div>
+        <div class="kpi-value">${m.has_contract ? fmtMoney(m.contract_amount) : "待补齐"}</div>
+        <div class="kpi-sub">累计确收 ${fmtMoney(m.commercial_funnel.recognized_revenue)}</div>
+      </div>
       <div class="kpi-card">
         <div class="kpi-label">预计毛利率</div>
         <div class="kpi-value ${m.margin_alert ? "text-red" : ""}">${m.estimated_margin_reliable ? `${m.estimated_margin_rate}%` : "未评估"}</div>
         <div class="kpi-sub">控制线 ${m.target_margin_rate}% · ${esc(m.margin_status)}</div>
       </div>
       <div class="kpi-card">
+        <div class="kpi-label">逾期回款 / 净现金流</div>
+        <div class="kpi-value ${m.receivable.total_overdue_amount > 0 ? "text-red" : ""}">${fmtMoney(m.receivable.total_overdue_amount)}</div>
+        <div class="kpi-sub">实收 ${fmtMoney(m.commercial_funnel.received_amount)} · 净现金流 ${fmtMoney(m.net_cash_flow)}</div>
+      </div>
+      <div class="kpi-card">
         <div class="kpi-label">进度与里程碑</div>
         <div class="kpi-value ${m.schedule.alert_level === "红" ? "text-red" : m.schedule.alert_level === "橙" ? "text-orange" : ""}">${m.schedule.max_milestone_delay_days > 0 ? `延期 ${m.schedule.max_milestone_delay_days}天` : (m.schedule.assessment_status === "data_missing" ? "未评估" : `${m.schedule.delay_ratio_pct >= 0 ? "+" : ""}${m.schedule.delay_ratio_pct}%`)}</div>
         <div class="kpi-sub">${esc(m.schedule.label)}</div>
       </div>
+    </div>
+
+    <!-- 四算联动与商业漏斗（双轨流式布局，消除 10 卡嵌套噪音） -->
+    <div class="card">
+      <div class="card-header">
+        <h3>四算联动与商业漏斗</h3>
+        <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+          ${[["成本", "cost_trust"], ["确收", "revenue_trust"], ["开票", "invoice_trust"], ["实收", "receipt_trust"]]
+            .filter(([, key]) => m.trust_summary[key]).map(([label, key]) => `
+              <span class="badge ${m.trust_summary[key] === "财资部确认" ? "badge-ok" : "badge-status"}">${label}·${esc(m.trust_summary[key])}</span>`).join("")}
+        </div>
+      </div>
+      <div class="funnel-tracks">
+        <div class="funnel-track">
+          <div class="funnel-track-label">成本四算<span class="muted" style="font-weight:400;">控本链路</span></div>
+          <div class="funnel-steps">${renderFunnelSteps(costTrackSteps)}</div>
+        </div>
+        <div class="funnel-track">
+          <div class="funnel-track-label">商业回款<span class="muted" style="font-weight:400;">收现漏斗</span></div>
+          <div class="funnel-steps">${renderFunnelSteps(commercialTrackSteps)}</div>
+        </div>
+      </div>
+      <div class="muted" style="margin-top:8px;">${esc(m.margin_calculation_basis)}</div>
     </div>
 
     ${gaps.length ? `
@@ -453,7 +478,7 @@ function renderOverviewPerspective(container, detail, forecast, reload, switchVi
         <h3>当前经营异常（${findings.length} 项）</h3>
         <span class="muted">默认展开重点异常，点击其余项可查看完整依据与制度条款</span>
       </div>
-      ${findings.length === 0 ? `<p class="muted">当前已评估维度未发现达到预警阈值的经营异常。</p>` : `
+      ${findings.length === 0 ? `<div class="empty-state" style="padding:16px;">当前已评估维度未发现达到预警阈值的经营异常。</div>` : `
         <div class="finding-list">
           ${findings.map((f, idx) => {
             const rc = riskChangeMap[f.finding_key] || null;
@@ -492,7 +517,7 @@ function renderOverviewPerspective(container, detail, forecast, reload, switchVi
     </div>
 
     ${fc ? `
-      <div class="card" id="card-trend-forecast" style="border-left:3px solid var(--primary);">
+      <div class="card forecast-card" id="card-trend-forecast">
         <div class="card-header">
           <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
             <h3>未来 30~60 天趋势预判与历史镜鉴</h3>
@@ -502,19 +527,19 @@ function renderOverviewPerspective(container, detail, forecast, reload, switchVi
           <button type="button" class="btn btn-primary btn-sm" id="btn-run-ai-forecast">${cachedAi ? "重新生成 DeepSeek 推演" : "生成 DeepSeek 情景推演"}</button>
         </div>
 
-        <div style="font-size:12px; color:var(--text-secondary); background:var(--surface-subtle); padding:8px 12px; border-radius:8px; margin-bottom:12px;">
+        <div class="forecast-confidence-bar">
           <strong>趋势置信度依据：</strong>${esc(conf.reason)}
-          ${(fc.not_extrapolated_dimensions && fc.not_extrapolated_dimensions.length) ? ` · <span style="color:#b45309;">暂不强外推维度：${esc(fc.not_extrapolated_dimensions.join("、"))}</span>` : ""}
+          ${(fc.not_extrapolated_dimensions && fc.not_extrapolated_dimensions.length) ? ` · <span style="color:var(--yellow-fg); font-weight:600;">暂不强外推维度：${esc(fc.not_extrapolated_dimensions.join("、"))}</span>` : ""}
         </div>
 
-        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:10px; margin-bottom:14px;">
+        <div class="forecast-dim-grid">
           ${(fc.dimension_list || []).map((d) => `
-            <div style="padding:10px 12px; border-radius:8px; border:1px solid var(--border); background:var(--surface);">
-              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;">
-                <strong style="font-size:13px;">${esc(d.dimension)}</strong>
+            <div class="forecast-dim-item ${d.status === "恶化" ? "is-bad" : d.status === "关注" ? "is-warn" : ""}">
+              <div class="forecast-dim-head">
+                <span class="forecast-dim-title">${esc(d.dimension)}</span>
                 <span class="badge ${dimStatusCls(d.status)}">${esc(d.status)}</span>
               </div>
-              <div style="font-size:12.5px; color:var(--text-secondary); line-height:1.5;">${esc(d.summary)}</div>
+              <div class="forecast-dim-summary">${esc(d.summary)}</div>
             </div>
           `).join("")}
         </div>

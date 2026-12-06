@@ -142,32 +142,32 @@ export async function renderDashboard(switchView) {
       <div id="dash-chart-panel"></div>
     </div>
 
-    <!-- 第二层：经营概况（简洁白卡，仅真实异常用强调色） -->
+    <!-- 第二层：经营概况（可点击交互 KPI，点击直达对应行动列表） -->
     <div class="kpi-grid">
-      <div class="kpi-card">
-        <div class="kpi-label">在管项目与合同总额</div>
+      <div class="kpi-card kpi-interactive" data-kpi-action="projects" title="前往项目台账">
+        <div class="kpi-label"><span>在管项目与合同总额</span><span class="kpi-action-hint">看台账 →</span></div>
         <div class="kpi-value">${fmtMoney(k.total_contract_amount)}</div>
         <div class="kpi-sub">在管 ${k.total_projects} 项 · 健康度 ${k.health_rate_pct}%</div>
       </div>
-      <div class="kpi-card">
-        <div class="kpi-label">重点风险项目</div>
+      <div class="kpi-card kpi-interactive" data-kpi-action="red" title="筛选红灯高风险项目">
+        <div class="kpi-label"><span>重点风险项目</span><span class="kpi-action-hint">筛红灯 →</span></div>
         <div class="kpi-value ${k.red_count > 0 ? "text-red" : k.orange_count > 0 ? "text-orange" : ""}">${k.red_count} 红 / ${k.orange_count} 橙</div>
         <div class="kpi-sub">黄灯 ${k.yellow_count} · 蓝灯 ${k.blue_count}${k.unassessed_count ? ` · 未评估 ${k.unassessed_count}` : ""}</div>
       </div>
-      <div class="kpi-card">
-        <div class="kpi-label">累计实际成本 / 完工预测</div>
-        <div class="kpi-value">${fmtMoney(k.total_actual_cost)}</div>
-        <div class="kpi-sub">目标 ${fmtMoney(k.total_target_cost)} · 预测 ${fmtMoney(k.total_eac_cost)}${k.eac_unreliable_count ? `（${k.eac_unreliable_count}项缺ETC）` : ""}</div>
+      <div class="kpi-card kpi-interactive" data-kpi-action="slippage" title="查看未来 30~60 天潜在滑坡候选池">
+        <div class="kpi-label"><span>未来 30~60 天潜在滑坡</span><span class="kpi-action-hint">看预警 →</span></div>
+        <div class="kpi-value ${(data.potential_slippage_projects || []).length > 0 ? "text-orange" : ""}">${(data.potential_slippage_projects || []).length} 项</div>
+        <div class="kpi-sub">累计成本 ${fmtMoney(k.total_actual_cost)} / 预测 ${fmtMoney(k.total_eac_cost)}</div>
       </div>
-      <div class="kpi-card">
-        <div class="kpi-label">逾期回款（≥1自然月）</div>
+      <div class="kpi-card kpi-interactive" data-kpi-action="overdue" title="按逾期金额降序查看">
+        <div class="kpi-label"><span>逾期回款（≥1自然月）</span><span class="kpi-action-hint">按逾期排 →</span></div>
         <div class="kpi-value ${k.total_overdue_amount > 0 ? "text-red" : ""}">${fmtMoney(k.total_overdue_amount)}</div>
         <div class="kpi-sub">整体回款率 ${k.overall_collection_rate_pct}% · 已回款 ${fmtMoney(k.total_received_amount)}</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">项目净现金流</div>
+        <div class="kpi-label"><span>项目净现金流</span></div>
         <div class="kpi-value ${k.total_net_cash_flow < 0 ? "text-red" : ""}">${fmtMoney(k.total_net_cash_flow)}</div>
-        <div class="kpi-sub">回款 ${fmtMoney(k.total_received_amount)} − 现金支出 ${fmtMoney(k.total_cash_outflow)}</div>
+        <div class="kpi-sub">回款 ${fmtMoney(k.total_received_amount)} − 支出 ${fmtMoney(k.total_cash_outflow)}</div>
       </div>
     </div>
 
@@ -175,11 +175,11 @@ export async function renderDashboard(switchView) {
     ${(() => {
       const displayFocus = showAllFocus ? focusCandidates : focusCandidates.slice(0, 10);
       return `
-      <div class="card">
+      <div class="card" id="card-dash-focus">
         <div class="card-header">
           <div>
             <h3>重点关注项目 ${focusCandidates.length > 10 && !showAllFocus ? `（Top 10 / 共 ${focusCandidates.length}）` : `（${focusCandidates.length}）`}</h3>
-            <div class="muted">按风险等级、经营影响金额与恶化趋势综合排序 · 点击行直接查看异常依据</div>
+            <div class="muted">按风险等级、经营影响金额与恶化趋势综合排序 · 点击行快速查阅异常依据</div>
           </div>
           <div class="filter-bar" style="margin-bottom:0;">
             <div class="seg-tabs" id="focus-filter-tabs">
@@ -208,11 +208,11 @@ export async function renderDashboard(switchView) {
                 <th>核心异常</th>
                 <th>关键经营影响</th>
                 <th>较上期变化</th>
-                <th style="width:92px;">操作</th>
+                <th style="width:146px;">操作</th>
               </tr>
             </thead>
             <tbody>
-              ${displayFocus.length === 0 ? `<tr><td colspan="6" class="muted">当前筛选条件下无匹配项目</td></tr>` :
+              ${displayFocus.length === 0 ? `<tr><td colspan="6"><div class="empty-state">当前筛选条件下无匹配项目</div></td></tr>` :
                 displayFocus.map((r) => `<tr class="clickable" data-anomaly-id="${r.id}">
                   <td>
                     <strong>${esc(r.name)}</strong>
@@ -223,11 +223,16 @@ export async function renderDashboard(switchView) {
                   </td>
                   <td>${alertBadge(r.alertLevel)}</td>
                   <td style="max-width:300px;">${esc(r.coreIssue)}</td>
-                  <td style="font-weight:600;">${esc(r.keyImpact)}</td>
+                  <td class="num" style="text-align:left; font-weight:600;">${esc(r.keyImpact)}</td>
                   <td>
                     <span class="badge ${r.isWorsened ? "badge-红" : r.trend.includes("改善") ? "badge-ok" : "badge-status"}">${esc(r.trend)}</span>
                   </td>
-                  <td><button class="btn btn-secondary btn-sm" data-anomaly-btn="${r.id}">查看依据</button></td>
+                  <td>
+                    <div style="display:flex; gap:5px;">
+                      <button class="btn btn-secondary btn-sm" data-anomaly-btn="${r.id}">依据</button>
+                      <button class="btn btn-ghost btn-sm" data-detail-btn="${r.id}">体检</button>
+                    </div>
+                  </td>
                 </tr>`).join("")}
             </tbody>
           </table>
@@ -243,36 +248,36 @@ export async function renderDashboard(switchView) {
     })()}
 
     <div class="card">
-      <div class="card-header"><h3>分支机构经营与毛利对标</h3><span class="muted">附件 1 部门利润率考核</span></div>
+      <div class="card-header"><h3>分支机构经营与毛利对标</h3><span class="muted">附件 1 部门利润率考核 · 点击行下钻分公司项目</span></div>
       ${data.by_branch.length ? `<div class="table-wrap"><table>
-        <thead><tr><th>分支机构</th><th>项目数 · 红 / 橙</th><th>合同总额</th><th>实际 / EAC 成本</th>
-          <th>加权预计毛利率 / 控制线</th><th>回款率 / 逾期额</th><th>净现金流</th></tr></thead>
+        <thead><tr><th>分支机构</th><th>项目数 · 红 / 橙</th><th class="num">合同总额</th><th class="num">实际 / EAC 成本</th>
+          <th class="num">加权预计毛利率 / 控制线</th><th class="num">回款率 / 逾期额</th><th class="num">净现金流</th></tr></thead>
         <tbody>${data.by_branch.map((branch) => `
           <tr data-branch-drilldown="${esc(branch.branch)}" style="cursor:pointer;">
-            <td><button class="btn btn-ghost btn-sm" type="button">${esc(branch.branch)}</button></td>
-            <td>${branch.count} 项 · ${branch.red_count} / ${branch.orange_count}
-              <div class="muted">执行中及验收决算 ${branch.active_count} 项</div>
+            <td><strong>${esc(branch.branch)}</strong></td>
+            <td>${branch.count} 项 · <span class="${branch.red_count > 0 ? "text-red" : ""}">${branch.red_count}</span> / <span class="${branch.orange_count > 0 ? "text-orange" : ""}">${branch.orange_count}</span>
+              <div class="muted">在建及验收决算 ${branch.active_count} 项</div>
             </td>
-            <td>${fmtMoney(branch.contract_amount)}</td>
-            <td>${fmtMoney(branch.actual_cost)} / ${branch.eac_missing_count === branch.count ? "—" : fmtMoney(branch.eac_cost)}
+            <td class="num" style="font-weight:600;">${fmtMoney(branch.contract_amount)}</td>
+            <td class="num">${fmtMoney(branch.actual_cost)} / ${branch.eac_missing_count === branch.count ? "—" : fmtMoney(branch.eac_cost)}
               ${branch.cost_overrun_amount > 0 ? `<div class="muted">超支敞口 ${fmtMoney(branch.cost_overrun_amount)}</div>` : ""}
             </td>
-            <td><strong class="${branch.weighted_margin_rate_pct != null && branch.weighted_margin_rate_pct < branch.weighted_target_margin_rate_pct ? "text-orange" : ""}">
+            <td class="num"><strong class="${branch.weighted_margin_rate_pct != null && branch.weighted_margin_rate_pct < branch.weighted_target_margin_rate_pct ? "text-orange" : ""}">
               ${branch.weighted_margin_rate_pct == null ? "待评估" : `${branch.weighted_margin_rate_pct}%`}</strong>
               / ${branch.weighted_target_margin_rate_pct == null ? "—" : `${branch.weighted_target_margin_rate_pct}%`}
-              ${branch.margin_coverage_count < branch.count ? `<div class="muted">基于 ${branch.margin_coverage_count}/${branch.count} 个完整项目测算</div>` : ""}
+              ${branch.margin_coverage_count < branch.count ? `<div class="muted">基于 ${branch.margin_coverage_count}/${branch.count} 项测算</div>` : ""}
             </td>
-            <td>${branch.collection_rate_pct == null ? "—" : `${branch.collection_rate_pct}%`} / ${fmtMoney(branch.overdue_amount)}</td>
-            <td>${fmtMoney(branch.net_cash_flow)}</td>
+            <td class="num">${branch.collection_rate_pct == null ? "—" : `${branch.collection_rate_pct}%`} / <span class="${branch.overdue_amount > 0 ? "text-red" : ""}">${fmtMoney(branch.overdue_amount)}</span></td>
+            <td class="num ${branch.net_cash_flow < 0 ? "text-red" : ""}">${fmtMoney(branch.net_cash_flow)}</td>
           </tr>`).join("")}</tbody>
-      </table></div>` : `<p class="muted">暂无分支机构经营数据。</p>`}
+      </table></div>` : `<div class="empty-state">暂无分支机构经营数据。</div>`}
     </div>
 
     <!-- 确定性趋势初筛：未来 30~60 天潜在滑坡预警（零大模型批量延迟，支持一键下钻触发 DeepSeek 推演） -->
     ${(() => {
       const slipList = data.potential_slippage_projects || [];
       return `
-      <div class="card">
+      <div class="card" id="card-dash-slippage">
         <div class="card-header">
           <div>
             <h3>未来 30~60 天潜在滑坡预警（${slipList.length}）</h3>
@@ -431,6 +436,34 @@ export async function renderDashboard(switchView) {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       openAnomalyDrawer(btn.dataset.anomalyBtn);
+    });
+  });
+  el.querySelectorAll("[data-detail-btn]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      state.detailTab = "overview";
+      switchView("detail", Number(btn.dataset.detailBtn));
+    });
+  });
+  el.querySelectorAll("[data-kpi-action]").forEach((card) => {
+    card.addEventListener("click", () => {
+      const act = card.dataset.kpiAction;
+      if (act === "projects") {
+        switchView("projects");
+      } else if (act === "red") {
+        state.dashboardFocusFilter = "red";
+        renderDashboard(switchView).then(() => {
+          document.getElementById("card-dash-focus")?.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+      } else if (act === "overdue") {
+        state.dashboardFocusFilter = "all";
+        state.dashboardFocusSort = "overdue";
+        renderDashboard(switchView).then(() => {
+          document.getElementById("card-dash-focus")?.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+      } else if (act === "slippage") {
+        document.getElementById("card-dash-slippage")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
     });
   });
   el.querySelectorAll("[data-drill-forecast]").forEach((btn) => {

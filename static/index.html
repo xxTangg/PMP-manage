@@ -5,28 +5,51 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>销售项目管理 MVP — 1:1 对齐《销售项目管理办法》</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d4ed8'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='sans-serif' font-size='13' font-weight='700' fill='%23fff'%3EPM%3C/text%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="/styles.css?v=2.5.0" />
+  <link rel="stylesheet" href="/styles.css?v=2.6.0" />
 </head>
 <body>
   <div class="app-shell">
-    <aside class="sidebar">
+    <aside class="sidebar" aria-label="主导航">
       <div class="brand">
         <div class="brand-logo">PM</div>
         <div>
           <div class="brand-title">项目经营体检</div>
-          <div class="brand-sub">经营异常识别与复核</div>
+          <div class="brand-sub">预警研判 · 趋势推演 · 闭环复核</div>
         </div>
       </div>
 
       <nav class="nav-list" id="main-nav">
-        <button class="nav-item active" data-view="dashboard"><span class="nav-dot"></span><span>经营总览</span></button>
-        <button class="nav-item" data-view="imports"><span class="nav-dot"></span><span>上传 / 更新 Excel</span></button>
-        <button class="nav-item" data-view="projects"><span class="nav-dot"></span><span>项目台账</span></button>
-        <button class="nav-item" data-view="detail"><span class="nav-dot"></span><span>单项目体检</span></button>
-        <div class="nav-group-label">辅助功能</div>
-        <button class="nav-item" data-view="timesheet"><span class="nav-dot"></span><span>工时补录（可选）</span></button>
-        <button class="nav-item" data-view="settlement"><span class="nav-dot"></span><span>决算复盘</span></button>
-        <button class="nav-item" data-view="governance"><span class="nav-dot"></span><span>制度口径参考</span></button>
+        <button class="nav-item active" data-view="dashboard">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+          <span>经营总览</span>
+          <span id="nav-badge-risk" class="nav-pill nav-pill-red" style="display:none;"></span>
+        </button>
+        <button class="nav-item" data-view="imports">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span>上传 / 更新 Excel</span>
+        </button>
+        <button class="nav-item" data-view="projects">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M3 12h18"/><path d="M3 18h18"/></svg>
+          <span>项目台账</span>
+          <span id="nav-badge-total" class="nav-pill nav-pill-muted" style="display:none;"></span>
+        </button>
+        <button class="nav-item" data-view="detail">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+          <span>单项目体检</span>
+        </button>
+        <div class="nav-group-label">辅助治理</div>
+        <button class="nav-item" data-view="timesheet">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          <span>工时补录</span>
+        </button>
+        <button class="nav-item" data-view="settlement">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
+          <span>决算复盘</span>
+        </button>
+        <button class="nav-item" data-view="governance">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <span>制度口径参考</span>
+        </button>
       </nav>
 
       <div class="sidebar-footer">
@@ -40,7 +63,7 @@
 
     <main class="main-content">
       <header class="topbar">
-        <div>
+        <div class="topbar-title-group">
           <h1 id="page-title">经营总览</h1>
           <p id="page-subtitle" class="muted">快速掌握项目经营状况、定位重点风险并跟踪跨期变化</p>
         </div>
@@ -49,10 +72,18 @@
             <label for="mobile-operator" class="muted" style="margin:0;">操作人</label>
             <input id="mobile-operator" type="text" value="钱总 / 项目管理部" />
           </div>
-          <button class="btn btn-primary" id="btn-goto-imports">上传 / 更新 Excel</button>
+          <div class="global-search-wrap">
+            <svg class="global-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input id="global-project-search" class="global-search-input" type="search" placeholder="速查项目 / 编号 / 经理..." autocomplete="off" aria-label="全局速查项目" />
+            <span class="global-search-kbd">⌘K</span>
+            <div id="global-search-dropdown" class="global-search-dropdown hidden" role="listbox"></div>
+          </div>
+          <button class="btn btn-primary" id="btn-goto-imports">上传 / 更新</button>
           <button class="btn btn-secondary" id="btn-open-ai-briefing">AI 经营简报</button>
-          <button class="btn btn-ghost" id="btn-refresh">刷新</button>
           <button class="btn btn-ghost" id="btn-open-new-project">+ 手工建档</button>
+          <button class="btn btn-ghost btn-icon-only" id="btn-refresh" title="刷新当前视图" aria-label="刷新当前视图">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          </button>
         </div>
       </header>
 
@@ -78,8 +109,9 @@
           <div id="drawer-anomaly-sub" class="muted">发现异常 → 定位原因 → 责任人/措施/期限跟踪</div>
         </div>
         <div style="display:flex; gap:8px; align-items:center;">
-          <button class="btn btn-secondary btn-sm" id="btn-drawer-open-detail">进入项目工作台</button>
-          <button class="icon-btn" id="btn-close-anomaly">✕</button>
+          <button class="btn btn-primary btn-sm" id="btn-drawer-open-forecast">趋势预判 / AI推演</button>
+          <button class="btn btn-secondary btn-sm" id="btn-drawer-open-detail">进入项目体检</button>
+          <button class="icon-btn" id="btn-close-anomaly" aria-label="关闭抽屉">✕</button>
         </div>
       </div>
       <div id="drawer-anomaly-body" class="drawer-body"></div>

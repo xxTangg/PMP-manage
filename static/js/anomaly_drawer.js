@@ -16,8 +16,22 @@ export function initAnomalyDrawer({ navigateToDetail, afterMutate }) {
   document.getElementById("drawer-anomaly-backdrop").addEventListener("click", close);
   document.getElementById("btn-drawer-open-detail").addEventListener("click", () => {
     close();
-    if (state.drawerProjectId) onNavigateToDetail(state.drawerProjectId);
+    if (state.drawerProjectId) {
+      state.detailTab = "overview";
+      onNavigateToDetail(state.drawerProjectId);
+    }
   });
+  const fcBtn = document.getElementById("btn-drawer-open-forecast");
+  if (fcBtn) {
+    fcBtn.addEventListener("click", () => {
+      close();
+      if (state.drawerProjectId) {
+        state.detailTab = "overview";
+        state.detailFocusForecast = true;
+        onNavigateToDetail(state.drawerProjectId);
+      }
+    });
+  }
 }
 
 function renderFindingAccordion(findings, riskChangeMap) {

@@ -1,4 +1,4 @@
-/** 视图：项目台账列表（精简 7 列 · 显性标识数据缺失与较上期变化 · 支持直达异常抽屉或单项目体检） */
+/** 视图：项目台账列表（高频预设筛选胶囊 · 精简 7 列 · 数字右对齐 · 直达异常抽屉或单项目体检） */
 
 import { state } from "../state.js?v=2.5.0";
 import { alertBadge, api, esc, fmtMoney } from "../api.js?v=2.5.0";
@@ -7,6 +7,7 @@ import { openAnomalyDrawer } from "../anomaly_drawer.js?v=2.5.0";
 let projectsPage = 1;
 const PROJECTS_PAGE_SIZE = 15;
 let keywordDebounceTimer = null;
+let activePreset = "all"; // all | high_risk | margin_alert | overdue | data_gap
 
 export async function renderProjectsList(switchView) {
   const q = new URLSearchParams();
@@ -14,20 +15,48 @@ export async function renderProjectsList(switchView) {
     if (state.filters[k]) q.set(k, state.filters[k]);
   });
   const res = await api("/api/projects?" + q.toString());
-  state.projectsCache = res.items;
+  const rawItems = res.items || [];
+  if (!q.toString()) state.projectsCache = rawItems;
+
+  // 高频预设筛选（产品经理视角：减少每日重复操作 5 个下拉框）
+  const presetCounts = {
+    all: rawItems.length,
+    high_risk: rawItems.filter((x) => ["红", "橙"].includes(x.metrics.overall_alert_level)).length,
+    margin_alert: rawItems.filter((x) => Boolean(x.metrics.margin_alert)).length,
+    overdue: rawItems.filter((x) => Number((x.metrics.receivable && x.metrics.receivable.total_overdue_amount) || 0) > 0).length,
+    data_gap: rawItems.filter((x) => (x.data_gaps || []).length > 0 || x.metrics.overall_alert_level === "未评估").length,
+  };
+
+  const filteredItems = rawItems.filter((x) => {
+    if (activePreset === "high_risk") return ["红", "橙"].includes(x.metrics.overall_alert_level);
+    if (activePreset === "margin_alert") return Boolean(x.metrics.margin_alert);
+    if (activePreset === "overdue") return Number((x.metrics.receivable && x.metrics.receivable.total_overdue_amount) || 0) > 0;
+    if (activePreset === "data_gap") return (x.data_gaps || []).length > 0 || x.metrics.overall_alert_level === "未评估";
+    return true;
+  });
 
   const el = document.getElementById("view-projects");
   const optHtml = (arr, cur, label) =>
     `<option value="">全部${label}</option>` +
     arr.map((v) => `<option value="${esc(v)}" ${cur === v ? "selected" : ""}>${esc(v)}</option>`).join("");
 
-  const totalItems = res.items.length;
+  const totalItems = filteredItems.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / PROJECTS_PAGE_SIZE));
   if (projectsPage > totalPages) projectsPage = totalPages;
-  const pageItems = res.items.slice((projectsPage - 1) * PROJECTS_PAGE_SIZE, projectsPage * PROJECTS_PAGE_SIZE);
+  const pageItems = filteredItems.slice((projectsPage - 1) * PROJECTS_PAGE_SIZE, projectsPage * PROJECTS_PAGE_SIZE);
 
   el.innerHTML = `
     <div class="card">
+      <div class="preset-chips" role="tablist" aria-label="快捷筛选">
+        ${[
+          ["all", `全部 (${presetCounts.all})`],
+          ["high_risk", `红橙高风险 (${presetCounts.high_risk})`],
+          ["margin_alert", `毛利异常 (${presetCounts.margin_alert})`],
+          ["overdue", `有逾期回款 (${presetCounts.overdue})`],
+          ["data_gap", `数据待补 (${presetCounts.data_gap})`],
+        ].map(([key, label]) => `<button type="button" class="preset-chip ${activePreset === key ? "active" : ""}" data-proj-preset="${key}">${label}</button>`).join("")}
+      </div>
+
       <div class="filter-bar">
         <input id="flt-keyword" placeholder="输入项目名 / 编号 / 经理自动筛选" value="${esc(state.filters.keyword)}" style="min-width:220px;" />
         <select id="flt-alert">${optHtml(state.meta.alert_levels, state.filters.alert_level, "风险等级")}</select>
@@ -41,21 +70,22 @@ export async function renderProjectsList(switchView) {
           <button class="btn btn-secondary btn-sm" id="btn-print-projects">打印 / PDF</button>
         </div>
       </div>
+
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
               <th>项目名称</th>
               <th>风险等级</th>
-              <th>合同额 / 实际成本</th>
-              <th>预计毛利率</th>
+              <th class="num">合同额 / 实际成本</th>
+              <th class="num">预计毛利率</th>
               <th>较上期变化</th>
               <th>数据截止 / 完整性</th>
-              <th style="width:136px;">操作</th>
+              <th style="width:148px;">操作</th>
             </tr>
           </thead>
           <tbody>
-            ${pageItems.length === 0 ? `<tr><td colspan="7" class="muted">没有匹配条件的项目</td></tr>` :
+            ${pageItems.length === 0 ? `<tr><td colspan="7"><div class="empty-state">没有匹配当前条件的项目，可点击「重置」查看全部台账。</div></td></tr>` :
               pageItems.map((item) => {
                 const p = item.project;
                 const m = item.metrics;
@@ -79,23 +109,23 @@ export async function renderProjectsList(switchView) {
                     ${alertBadge(m.overall_alert_level)}
                     <div class="muted">${findings.length ? `${findings.length} 项异常` : "无预警"}</div>
                   </td>
-                  <td>
-                    <div>${fmtMoney(m.contract_amount)}</div>
+                  <td class="num">
+                    <div style="font-weight:600;">${fmtMoney(m.contract_amount)}</div>
                     <div class="muted">实发 ${fmtMoney(m.actual_cost)}${m.eac_reliable ? ` · EAC ${fmtMoney(m.eac_cost)}` : " · 缺ETC"}</div>
                   </td>
-                  <td class="${m.margin_alert ? "text-red" : ""}">
-                    ${m.estimated_margin_reliable ? `${m.estimated_margin_rate}%` : `<span class="muted">未评估</span>`}
+                  <td class="num ${m.margin_alert ? "text-red" : ""}">
+                    <div style="font-weight:600;">${m.estimated_margin_reliable ? `${m.estimated_margin_rate}%` : `<span class="muted">未评估</span>`}</div>
                     <div class="muted">控制线 ${m.target_margin_rate}%</div>
                   </td>
                   <td><span class="badge ${trendCls}">${esc(trend)}</span></td>
                   <td>
-                    <div>${esc(m.as_of_date)}</div>
+                    <div class="num" style="text-align:left;">${esc(m.as_of_date)}</div>
                     <div class="muted">${gaps.length ? `<span style="color:var(--yellow-fg);">缺 ${gaps.length} 项数据</span>` : "数据完整"}</div>
                   </td>
                   <td>
                     <div style="display:flex; gap:6px;">
                       <button class="btn btn-secondary btn-sm" data-proj-anom="${p.id}">异常依据</button>
-                      <button class="btn btn-ghost btn-sm" data-proj-detail="${p.id}">项目体检</button>
+                      <button class="btn btn-ghost btn-sm" data-proj-detail="${p.id}">体检</button>
                     </div>
                   </td>
                 </tr>`;
@@ -112,6 +142,14 @@ export async function renderProjectsList(switchView) {
       </div>
     </div>
   `;
+
+  el.querySelectorAll("[data-proj-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activePreset = btn.dataset.projPreset;
+      projectsPage = 1;
+      renderProjectsList(switchView);
+    });
+  });
 
   const bind = (id, key) => {
     document.getElementById(id).addEventListener("change", (e) => {
@@ -153,6 +191,7 @@ export async function renderProjectsList(switchView) {
     if (projectsPage < totalPages) { projectsPage += 1; renderProjectsList(switchView); }
   });
   document.getElementById("btn-reset-filters").addEventListener("click", () => {
+    activePreset = "all";
     state.filters = { business_type: "", scale_level: "", status: "", alert_level: "", branch: "", keyword: "" };
     projectsPage = 1;
     renderProjectsList(switchView);
@@ -161,7 +200,7 @@ export async function renderProjectsList(switchView) {
   document.getElementById("btn-export-projects-csv").addEventListener("click", () => {
     const headers = ["项目编号", "项目名称", "项目经理", "分支机构", "业务类型", "规模分级", "项目状态", "风险等级", "合同金额(元)", "累计实际成本(元)", "EAC预测成本(元)", "预计毛利率(%)", "毛利控制线(%)", "逾期回款(元)", "数据截止日", "较上期变化"];
     const csvEsc = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
-    const rows = res.items.map((item) => {
+    const rows = filteredItems.map((item) => {
       const p = item.project;
       const m = item.metrics;
       const trend = item.latest_change ? item.latest_change.overall_trend : "单期数据";

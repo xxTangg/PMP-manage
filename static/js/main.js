@@ -1,8 +1,8 @@
-/** 前端入口引导：路由切换与视图调度 */
+/** 前端入口引导：路由切换、全局 ⌘K 项目速查、实时风险角标与快捷键支持 */
 
 import { state, VIEW_META } from "./state.js?v=2.5.0";
-import { api, refreshProjectsCache, toast } from "./api.js?v=2.5.0";
-import { initAnomalyDrawer } from "./anomaly_drawer.js?v=2.5.0";
+import { alertBadge, api, esc, refreshProjectsCache, toast } from "./api.js?v=2.5.0";
+import { initAnomalyDrawer, openAnomalyDrawer } from "./anomaly_drawer.js?v=2.5.0";
 import { initAIAssistant } from "./assistant.js?v=2.5.0";
 import { setupAIBriefingModal, setupNewProjectModal } from "./modals.js?v=2.5.0";
 import { renderDashboard } from "./views/dashboard.js?v=2.5.0";
@@ -12,6 +12,24 @@ import { renderProjectDetail } from "./views/detail.js?v=2.5.0";
 import { renderTimesheetView } from "./views/timesheet.js?v=2.5.0";
 import { renderSettlementView } from "./views/settlement.js?v=2.5.0";
 import { renderGovernanceView } from "./views/governance.js?v=2.5.0";
+
+export function updateSidebarBadges() {
+  const items = state.projectsCache || [];
+  const highRisk = items.filter((x) => {
+    const lvl = x.metrics && x.metrics.overall_alert_level;
+    return lvl === "红" || lvl === "橙";
+  }).length;
+  const riskEl = document.getElementById("nav-badge-risk");
+  const totalEl = document.getElementById("nav-badge-total");
+  if (riskEl) {
+    riskEl.textContent = String(highRisk);
+    riskEl.style.display = highRisk > 0 ? "inline-block" : "none";
+  }
+  if (totalEl) {
+    totalEl.textContent = String(items.length);
+    totalEl.style.display = items.length > 0 ? "inline-block" : "none";
+  }
+}
 
 export function switchView(viewName, projectId) {
   state.currentView = viewName;
@@ -39,9 +57,108 @@ export async function renderCurrentView() {
     else if (state.currentView === "timesheet") await renderTimesheetView();
     else if (state.currentView === "settlement") await renderSettlementView();
     else if (state.currentView === "governance") await renderGovernanceView();
+    updateSidebarBadges();
   } catch (err) {
     toast(err.message, "err");
   }
+}
+
+function setupGlobalSearchAndShortcuts() {
+  const input = document.getElementById("global-project-search");
+  const dropdown = document.getElementById("global-search-dropdown");
+  if (!input || !dropdown) return;
+
+  const hideDropdown = () => dropdown.classList.add("hidden");
+
+  const renderMatches = (query) => {
+    const q = (query || "").trim().toLowerCase();
+    const list = (state.projectsCache || []).filter((item) => {
+      if (!q) return true;
+      const p = item.project;
+      return (
+        String(p.name || "").toLowerCase().includes(q) ||
+        String(p.project_code || "").toLowerCase().includes(q) ||
+        String(p.project_manager || "").toLowerCase().includes(q) ||
+        String(p.branch || "").toLowerCase().includes(q)
+      );
+    }).slice(0, 8);
+
+    if (!list.length) {
+      dropdown.innerHTML = `<div class="empty-state" style="padding:16px 10px;">未找到匹配项目</div>`;
+    } else {
+      dropdown.innerHTML = list.map((item) => {
+        const p = item.project;
+        const m = item.metrics;
+        return `
+          <div class="global-search-item" role="option" data-gs-pid="${p.id}">
+            <div class="global-search-item-main">
+              <div class="global-search-item-title">${esc(p.name)}</div>
+              <div class="global-search-item-sub">${esc(p.project_code || "待编号")} · ${esc(p.project_manager)} · ${esc(p.branch)}</div>
+            </div>
+            <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+              ${alertBadge(m.overall_alert_level)}
+              <button type="button" class="btn btn-ghost btn-sm" data-gs-anom="${p.id}" style="padding:2px 6px;">依据</button>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      dropdown.querySelectorAll("[data-gs-pid]").forEach((row) => {
+        row.addEventListener("click", () => {
+          const pid = Number(row.dataset.gsPid);
+          input.value = "";
+          hideDropdown();
+          state.detailTab = "overview";
+          switchView("detail", pid);
+        });
+      });
+      dropdown.querySelectorAll("[data-gs-anom]").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const pid = Number(btn.dataset.gsAnom);
+          hideDropdown();
+          openAnomalyDrawer(pid);
+        });
+      });
+    }
+    dropdown.classList.remove("hidden");
+  };
+
+  input.addEventListener("focus", () => renderMatches(input.value));
+  input.addEventListener("input", () => renderMatches(input.value));
+
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest(".global-search-wrap")) hideDropdown();
+  });
+
+  // ⌘K / Ctrl+K 全局速查；Esc 关闭抽屉、弹窗与下拉
+  document.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      input.focus();
+      input.select();
+      renderMatches(input.value);
+      return;
+    }
+    if (e.key === "Escape") {
+      if (!dropdown.classList.contains("hidden")) {
+        hideDropdown();
+        input.blur();
+        return;
+      }
+      const drawer = document.getElementById("drawer-anomaly");
+      if (drawer && !drawer.classList.contains("hidden")) {
+        drawer.classList.add("hidden");
+        return;
+      }
+      ["modal-ai-briefing", "modal-new-project"].forEach((mid) => {
+        const m = document.getElementById(mid);
+        if (m && !m.classList.contains("hidden")) m.classList.add("hidden");
+      });
+      const aiPanel = document.getElementById("panel-ai-assistant");
+      if (aiPanel && !aiPanel.classList.contains("hidden")) aiPanel.classList.add("hidden");
+    }
+  });
 }
 
 async function boot() {
@@ -77,6 +194,7 @@ async function boot() {
     navigateToDetail: (pid) => switchView("detail", pid),
     afterMutate: () => renderCurrentView(),
   });
+  setupGlobalSearchAndShortcuts();
 
   document.querySelectorAll(".nav-item").forEach((btn) => {
     btn.addEventListener("click", () => switchView(btn.dataset.view));
@@ -84,12 +202,14 @@ async function boot() {
   const gotoImpBtn = document.getElementById("btn-goto-imports");
   if (gotoImpBtn) gotoImpBtn.addEventListener("click", () => switchView("imports"));
 
-  document.getElementById("btn-refresh").addEventListener("click", () => {
+  document.getElementById("btn-refresh").addEventListener("click", async () => {
+    await refreshProjectsCache();
     renderCurrentView();
     toast("数据已刷新", "info");
   });
 
   await refreshProjectsCache();
+  updateSidebarBadges();
   await renderDashboard(switchView);
 }
 
