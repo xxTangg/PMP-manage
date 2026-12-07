@@ -12,12 +12,15 @@ from pmp.ai.client import AIServiceError, OpenAICompatibleClient
 from pmp.ai.prompts import (
     ANOMALY_ADVICE_SYSTEM,
     ASSISTANT_QA_SYSTEM,
+    CLUE_EXTRACTION_SYSTEM,
     EXECUTIVE_BRIEFING_SYSTEM,
     SETTLEMENT_REVIEW_SYSTEM,
     TREND_FORECAST_SYSTEM,
 )
 from pmp.ai.tools import AIToolRegistry
 from pmp.application.analytics_query import AnalyticsQuery
+from pmp.domain.models import ExtractedClue
+from pmp.infra.repos import ClueRepo
 
 
 ALLOWED_CATEGORIES = {"成本风险", "回款风险", "进度风险", "交付风险"}
@@ -383,4 +386,84 @@ class AIWorkflows:
             "reasoning_content": res["reasoning_content"],
             "confidence": fc["confidence"],
             "as_of_date": fc["as_of_date"],
+        }
+
+    def extract_unstructured_clues(
+        self,
+        project_id: int,
+        source_doc_type: str,
+        source_doc_name: str,
+        raw_text: str,
+        operator: str = "项目经理",
+    ) -> Dict[str, Any]:
+        """调用真实 DeepSeek 从合同/会议纪要/验收材料中抽取候选线索，仅写入待核实池，不直接改写正式台账。"""
+        text = (raw_text or "").strip()
+        if not text:
+            raise ValueError("请先输入或上传需要分析的材料正文。")
+        self._require_llm()
+        detail = self.queries.get_project_detail(project_id)
+        p = detail["project"]
+
+        user_prompt = (
+            f"项目名称：{p['name']}（编号：{p['project_code'] or '未编号'}，项目经理：{p['project_manager']}，当前状态：{p['status']}）。\n"
+            f"材料类型：{source_doc_type}；材料名称：{source_doc_name or '未命名材料'}。\n"
+            "请阅读以下材料原文并抽取候选线索 JSON：\n\n"
+            + text[:12000]
+        )
+        res = self.client.chat_with_meta(
+            CLUE_EXTRACTION_SYSTEM,
+            user_prompt,
+            temperature=0.1,
+            response_format={"type": "json_object"},
+        )
+        parsed = _extract_json_object(res["content"])
+        if not parsed or not isinstance(parsed.get("clues"), list):
+            raise AIServiceError("DeepSeek 返回的线索抽取结果不是预期的 JSON 结构，请重试。")
+
+        allowed_clue_types = {"付款条件", "验收标准", "管理承诺", "变更线索", "风险线索"}
+        allowed_stages = {
+            "bidding_and_contract", "formal_initiation", "execution_and_monitoring",
+            "pre_acceptance", "final_acceptance", "settlement_revenue_collection",
+            "final_settlement_and_closeout",
+        }
+        saved: List[Dict[str, Any]] = []
+        with self.queries.db.transaction() as conn:
+            for raw in parsed["clues"][:12]:
+                if not isinstance(raw, dict):
+                    continue
+                title = str(raw.get("title") or "").strip()[:48]
+                content = str(raw.get("content") or "").strip()
+                if not title or not content:
+                    continue
+                ctype = str(raw.get("clue_type") or "管理承诺").strip()
+                stage = str(raw.get("suggested_stage_key") or "execution_and_monitoring").strip()
+                due = str(raw.get("suggested_due_date") or "").strip()
+                if due and not re.match(r"^\d{4}-\d{2}-\d{2}$", due):
+                    due = ""
+                created = ClueRepo.create(
+                    conn,
+                    ExtractedClue(
+                        id=None,
+                        project_id=project_id,
+                        source_doc_type=source_doc_type or "会议纪要",
+                        source_doc_name=source_doc_name or "粘贴文本",
+                        clue_type=ctype if ctype in allowed_clue_types else "管理承诺",
+                        title=title,
+                        content=content,
+                        excerpt=str(raw.get("excerpt") or "").strip()[:200],
+                        suggested_stage_key=stage if stage in allowed_stages else "execution_and_monitoring",
+                        suggested_owner=str(raw.get("suggested_owner") or p["project_manager"] or "项目经理").strip()[:32],
+                        suggested_due_date=due,
+                        review_status="待核实",
+                    ),
+                    operator=operator or "AI线索抽取",
+                )
+                saved.append(created.to_dict())
+
+        return {
+            "mode": "llm",
+            "model": res["model"],
+            "latency_ms": res["latency_ms"],
+            "extracted_count": len(saved),
+            "clues": saved,
         }

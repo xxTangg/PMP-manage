@@ -121,6 +121,9 @@ class CostAndCashLedger:
     import_batch_id: Optional[int] = None
     amount_scope: str = "transaction"  # transaction(原始流水) | cumulative(累计口径) | period(本期发生)
     data_source_trust: str = "填报数据"
+    accounting_status: str = ""  # 已发生未入账 | 已结算未入账 | 财务已入账（空值按可信度推断）
+    contract_id: Optional[int] = None
+    milestone_id: str = ""
     batch_as_of: str = ""
     source_ref: str = ""  # 如 "项目经营台账.xlsx / 成本明细!Row 12"
 
@@ -149,6 +152,9 @@ class ChangeAndRiskRecord:
     owner: str = ""
     due_date: str = ""
     progress_pct: int = 0
+    co_departments: List[str] = field(default_factory=list)
+    oa_ref: str = ""
+    finding_key: str = ""
     operator: str = ""
     approver: str = ""
     created_at: str = ""
@@ -330,6 +336,101 @@ class ProjectSnapshot:
     source_summary: Dict[str, Any] = field(default_factory=dict)
     note: str = ""
     created_by: str = ""
+    created_at: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class Contract:
+    """独立合同实体：主合同 / 补充协议 / 分包合同。"""
+
+    id: Optional[int]
+    project_id: int
+    contract_no: str
+    contract_type: str = "主合同"  # 主合同 | 补充协议 | 分包合同
+    title: str = ""
+    counterparty: str = ""
+    amount: float = 0.0
+    amount_excl_tax: float = 0.0
+    signed_date: str = ""
+    effective_date: str = ""
+    status: str = "已生效"  # 拟定中 | 审批中 | 已生效 | 已终止
+    payment_terms_summary: str = ""
+    oa_ref: str = ""
+    source_ref: str = ""
+    created_at: str = ""
+    updated_at: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class EvidenceItem:
+    """制度流程节点证据对象：严格区分已确认完成 / 确认未完成 / 缺少证据待核实。"""
+
+    id: Optional[int]
+    project_id: int
+    stage_key: str  # 对应流程引擎节点 key，如 final_acceptance
+    evidence_type: str  # 如：客户正式验收单 / 立项批复 / 定密审核单 / 双签人工分摊表
+    title: str = ""
+    verification_status: str = "缺少证据待核实"  # 已确认完成 | 确认未完成 | 缺少证据待核实
+    evidence_date: str = ""
+    related_milestone: str = ""
+    related_contract_no: str = ""
+    oa_ref: str = ""
+    file_ref: str = ""
+    note: str = ""
+    verified_by: str = ""
+    verified_at: str = ""
+    created_at: str = ""
+    updated_at: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class EntityLink:
+    """轻量业务对象关系边：严格区分制度/合同硬依赖与经营现象关联。"""
+
+    id: Optional[int]
+    project_id: int
+    src_type: str  # project | contract | milestone | payment_node | evidence | ledger | risk
+    src_id: str
+    rel_type: str  # requires | blocks | triggers | backed_by | impacts
+    dst_type: str
+    dst_id: str
+    link_kind: str = "hard_dependency"  # hard_dependency | observed_association
+    ref_clause: str = ""
+    note: str = ""
+    created_at: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class ExtractedClue:
+    """AI 从非结构化材料抽取的候选线索/承诺（人工核实后方可写入正式事实）。"""
+
+    id: Optional[int]
+    project_id: int
+    source_doc_type: str  # 合同 | 会议纪要 | 验收材料 | 其他
+    source_doc_name: str = ""
+    clue_type: str = "管理承诺"  # 付款条件 | 验收标准 | 管理承诺 | 变更线索 | 风险线索
+    title: str = ""
+    content: str = ""
+    excerpt: str = ""
+    suggested_stage_key: str = ""
+    suggested_owner: str = ""
+    suggested_due_date: str = ""
+    review_status: str = "待核实"  # 待核实 | 已采纳 | 已驳回
+    reviewed_by: str = ""
+    reviewed_at: str = ""
+    review_note: str = ""
     created_at: str = ""
 
     def to_dict(self) -> Dict[str, Any]:

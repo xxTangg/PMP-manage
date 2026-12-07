@@ -17,6 +17,13 @@ class AssistantAskRequest(BaseModel):
     history: List[Dict[str, str]] = Field(default_factory=list)
 
 
+class ClueExtractRequest(BaseModel):
+    source_doc_type: str = "会议纪要"
+    source_doc_name: str = ""
+    raw_text: str = Field(..., min_length=5, max_length=20000)
+    operator: str = "项目经理"
+
+
 @router.get("/status")
 def ai_status(request: Request):
     return request.app.state.container.ai.get_status()
@@ -64,3 +71,14 @@ def settlement_review(request: Request, project_id: int):
 @router.post("/trend-forecast/{project_id}")
 def trend_forecast_advice(request: Request, project_id: int):
     return request.app.state.container.ai.generate_trend_forecast_advice(project_id)
+
+
+@router.post("/extract-clues/{project_id}")
+def extract_clues(request: Request, project_id: int, payload: ClueExtractRequest):
+    return request.app.state.container.ai.extract_unstructured_clues(
+        project_id=project_id,
+        source_doc_type=payload.source_doc_type,
+        source_doc_name=payload.source_doc_name,
+        raw_text=payload.raw_text,
+        operator=payload.operator,
+    )

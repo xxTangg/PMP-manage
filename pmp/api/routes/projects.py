@@ -8,6 +8,11 @@ from pmp.api.schemas import (
     BaselineInput,
     ChangeRiskCreateRequest,
     ChangeRiskHandleRequest,
+    ClueCreateRequest,
+    ClueReviewRequest,
+    ContractUpsertRequest,
+    EntityLinkCreateRequest,
+    EvidenceVerifyRequest,
     LedgerCreateRequest,
     ProgressUpdateRequest,
     ProjectCreateRequest,
@@ -73,6 +78,48 @@ def get_project_anomaly(request: Request, project_id: int):
 @router.get("/projects/{project_id}/forecast")
 def get_project_forecast(request: Request, project_id: int):
     return request.app.state.container.queries.get_project_forecast_bundle(project_id)
+
+
+@router.get("/projects/{project_id}/lifecycle")
+def get_project_lifecycle(request: Request, project_id: int):
+    return request.app.state.container.queries.get_project_lifecycle(project_id)
+
+
+@router.get("/projects/{project_id}/profit-bridge")
+def get_project_profit_bridge(request: Request, project_id: int):
+    return request.app.state.container.queries.get_project_profit_bridge(project_id)
+
+
+@router.get("/projects/{project_id}/impact-graph")
+def get_project_impact_graph(request: Request, project_id: int):
+    return request.app.state.container.queries.get_project_impact_graph(project_id)
+
+
+@router.post("/projects/{project_id}/contracts", status_code=status.HTTP_201_CREATED)
+def upsert_contract(request: Request, project_id: int, body: ContractUpsertRequest):
+    return request.app.state.container.commands.upsert_contract(project_id, to_dict(body))
+
+
+@router.post("/projects/{project_id}/evidences/verify")
+def verify_evidence(request: Request, project_id: int, body: EvidenceVerifyRequest):
+    return request.app.state.container.commands.verify_evidence(project_id, to_dict(body))
+
+
+@router.post("/projects/{project_id}/links", status_code=status.HTTP_201_CREATED)
+def create_entity_link(request: Request, project_id: int, body: EntityLinkCreateRequest):
+    return request.app.state.container.commands.create_entity_link(project_id, to_dict(body))
+
+
+@router.post("/projects/{project_id}/clues", status_code=status.HTTP_201_CREATED)
+def create_manual_clue(request: Request, project_id: int, body: ClueCreateRequest):
+    return request.app.state.container.commands.create_manual_clue(project_id, to_dict(body))
+
+
+@router.post("/clues/{clue_id}/review")
+def review_clue(request: Request, clue_id: int, body: ClueReviewRequest):
+    return request.app.state.container.commands.review_clue(
+        clue_id, body.review_status, body.operator, body.review_note, body.adopt_action
+    )
 
 
 @router.post("/projects/{project_id}/transition")

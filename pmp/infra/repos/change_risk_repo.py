@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections import defaultdict
 from typing import Any, Dict, List, Optional
@@ -33,6 +34,9 @@ class ChangeRiskRepo:
             owner=row["owner"] if "owner" in keys else "",
             due_date=row["due_date"] if "due_date" in keys else "",
             progress_pct=int(row["progress_pct"]) if "progress_pct" in keys else 0,
+            co_departments=json.loads(row["co_departments_json"] or "[]") if "co_departments_json" in keys else [],
+            oa_ref=row["oa_ref"] if "oa_ref" in keys else "",
+            finding_key=row["finding_key"] if "finding_key" in keys else "",
             operator=row["operator"],
             approver=row["approver"],
             created_at=row["created_at"],
@@ -71,8 +75,9 @@ class ChangeRiskRepo:
                 project_id, record_type, change_level, category, title, description,
                 impact_budget_delta, impact_days_delta, alert_level, approval_status,
                 rectification_plan, measure_status, control_result, owner, due_date, progress_pct,
+                co_departments_json, oa_ref, finding_key,
                 operator, approver, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 rec.project_id,
@@ -91,6 +96,9 @@ class ChangeRiskRepo:
                 rec.owner.strip(),
                 rec.due_date.strip(),
                 max(0, min(100, int(rec.progress_pct))),
+                json.dumps(rec.co_departments or [], ensure_ascii=False),
+                rec.oa_ref.strip(),
+                rec.finding_key.strip(),
                 operator,
                 rec.approver,
                 ts,

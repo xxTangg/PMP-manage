@@ -35,14 +35,20 @@ from pmp.domain.forecast import build_project_trend_forecast
 from pmp.domain.models import (
     BaselinePlan,
     ChangeAndRiskRecord,
+    Contract,
     CostAndCashLedger,
+    EntityLink,
+    EvidenceItem,
+    ExtractedClue,
     FieldDefinition,
     LaborAllocation,
     Project,
     ProjectSnapshot,
     ProcessSettlement,
     SettlementAndCloseout,
+    TimesheetEntry,
 )
+from pmp.domain.process_engine import evaluate_project_process
 from pmp.domain.rules import (
     _parse_date,
     compute_overall_alert,
@@ -63,6 +69,10 @@ from pmp.infra.repos import (
     AuditRepo,
     BaselineRepo,
     ChangeRiskRepo,
+    ClueRepo,
+    ContractRepo,
+    EntityLinkRepo,
+    EvidenceRepo,
     FieldDefRepo,
     ImportRepo,
     LedgerRepo,
@@ -162,6 +172,11 @@ class AnalyticsQuery:
         process_settlements: Optional[List[ProcessSettlement]] = None,
         labor_rows: Optional[List[LaborAllocation]] = None,
         field_defs: Optional[List[FieldDefinition]] = None,
+        contracts: Optional[List[Contract]] = None,
+        evidences: Optional[List[EvidenceItem]] = None,
+        entity_links: Optional[List[EntityLink]] = None,
+        timesheets: Optional[List[TimesheetEntry]] = None,
+        clues: Optional[List[ExtractedClue]] = None,
     ) -> Dict[str, Any]:
         ref_date = AnalyticsQuery._resolve_as_of(project, as_of)
         orig_bl = original_baseline or baseline
@@ -180,7 +195,10 @@ class AnalyticsQuery:
             as_of=ref_date,
             original_baseline=orig_bl, settlement=settlement,
         )
-        receivable_eval = evaluate_receivable_overdue(baseline, ledgers, as_of=ref_date)
+        receivable_eval = evaluate_receivable_overdue(
+            baseline, ledgers, as_of=ref_date,
+            milestones=schedule_eval.get("milestones"), evidences=evidences,
+        )
         quality_eval = evaluate_quality_alert(project.satisfaction_score)
         cutoff = ref_date.isoformat()
         by_stage = {}
@@ -193,6 +211,13 @@ class AnalyticsQuery:
         cost_eval["missing_custom_fields"] = find_missing_custom_fields(project, project.status, field_defs or [])
         cost_eval["unapproved_drift"] = (
             baseline.unapproved_drift if baseline and baseline.unapproved_drift.get("data_as_of", "") <= cutoff else {}
+        )
+
+        process_eval = evaluate_project_process(
+            project, baseline, ledgers, changes_risks, settlement,
+            cost_eval, schedule_eval, receivable_eval,
+            contracts=contracts, evidences=evidences, entity_links=entity_links,
+            timesheets=timesheets, labor_rows=labor_rows, as_of=ref_date,
         )
 
         open_risks = [
@@ -208,11 +233,15 @@ class AnalyticsQuery:
         )
         findings = build_structured_findings(
             project, baseline, orig_bl, scoped_ledgers, cost_eval, schedule_eval, receivable_eval, quality_eval,
-            source_summary=source_summary,
+            source_summary=source_summary, process_eval=process_eval,
         )
+        # 仅将已确认事实/流程倒挂/预测风险计入综合红橙黄等级；纯“待核实线索”不静默拉高综合红灯
+        confirmed_finding_alerts = [
+            f["alert_level"] for f in findings if f.get("risk_nature") != "待核实线索"
+        ]
         overall = compute_overall_alert(
             schedule_eval, cost_eval, receivable_eval, quality_eval,
-            [risk.alert_level for risk in open_risks] + [finding["alert_level"] for finding in findings],
+            [risk.alert_level for risk in open_risks] + confirmed_finding_alerts,
         )
         correlations = build_cross_risk_correlations(findings, cost_eval, schedule_eval, receivable_eval)
 
@@ -236,6 +265,10 @@ class AnalyticsQuery:
                     1 for r in changes_risks if r.record_type == "变更申请" and r.approval_status == "待审批"
                 ),
             },
+            "process_lifecycle": process_eval,
+            "contracts": [c.to_dict() for c in (contracts or [])],
+            "evidences": [e.to_dict() for e in (evidences or [])],
+            "clues": [c.to_dict() for c in (clues or [])],
             "findings": findings,
             "process_settlements": [row.to_dict() for row in settlements],
             "data_gaps": data_gaps,
@@ -269,6 +302,14 @@ class AnalyticsQuery:
             settlements_map = SettlementRepo.map_all(conn)
             process_settlements_map = ProcessSettlementRepo.group_all_by_project(conn)
             labor_map = LaborRepo.group_all_by_project(conn)
+            contracts_map = ContractRepo.group_all_by_project(conn)
+            evidences_map = EvidenceRepo.group_all_by_project(conn)
+            links_map = EntityLinkRepo.group_all_by_project(conn)
+            clues_map = ClueRepo.group_all_by_project(conn)
+            ts_all = TimesheetRepo.list(conn)
+            ts_map: Dict[int, List[TimesheetEntry]] = defaultdict(list)
+            for t in ts_all:
+                ts_map[t.project_id].append(t)
             field_defs = FieldDefRepo.list_all(conn, active_only=True)
             snaps_map = SnapshotRepo.map_latest_two_by_project(conn)
             batches = {b.id: b for b in ImportRepo.list_batches(conn, limit=100)}
@@ -319,6 +360,11 @@ class AnalyticsQuery:
                 latest_snapshots=snaps_map.get(pid),
                 process_settlements=process_settlements_map.get(pid),
                 labor_rows=labor_map.get(pid), field_defs=field_defs,
+                contracts=contracts_map.get(pid, []),
+                evidences=evidences_map.get(pid, []),
+                entity_links=links_map.get(pid, []),
+                timesheets=ts_map.get(pid, []),
+                clues=clues_map.get(pid, []),
             )
             if alert_level and summary["metrics"]["overall_alert_level"] != alert_level:
                 continue
@@ -335,12 +381,17 @@ class AnalyticsQuery:
             baselines = BaselineRepo.list_by_project(conn, project_id)
             current_bl = next((b for b in baselines if b.is_current and b.approval_status == "已批准"), None)
             orig_bl = baselines[-1] if baselines else None  # list_by_project 按 version DESC 排序
-            timesheets = [t.to_dict() for t in TimesheetRepo.list(conn, project_id=project_id)]
+            ts_objs = TimesheetRepo.list(conn, project_id=project_id)
+            timesheets = [t.to_dict() for t in ts_objs]
             ledgers = LedgerRepo.list_by_project(conn, project_id)
             changes_risks = ChangeRiskRepo.list_by_project(conn, project_id)
             settlement = SettlementRepo.get(conn, project_id)
             process_settlements = ProcessSettlementRepo.list_by_project(conn, project_id)
             labor_rows = LaborRepo.list_by_project(conn, project_id)
+            contracts = ContractRepo.list_by_project(conn, project_id)
+            evidences = EvidenceRepo.list_by_project(conn, project_id)
+            entity_links = EntityLinkRepo.list_by_project(conn, project_id)
+            clues = ClueRepo.list_by_project(conn, project_id)
             field_defs = FieldDefRepo.list_all(conn, active_only=True)
             audits = [a.to_dict() for a in AuditRepo.list(conn, project_id=project_id, limit=60)]
             snapshots = SnapshotRepo.list_by_project(conn, project_id, limit=20)
@@ -363,6 +414,8 @@ class AnalyticsQuery:
             as_of=as_of, original_baseline=orig_bl, source_summary=src_summary,
             latest_snapshots=snapshots[:2], process_settlements=process_settlements,
             labor_rows=labor_rows, field_defs=field_defs,
+            contracts=contracts, evidences=evidences, entity_links=entity_links,
+            timesheets=ts_objs, clues=clues,
         )
         unsettled = [t for t in timesheets if t["review_status"] == "已审核" and not t["settled_to_ledger"]]
 
@@ -511,6 +564,53 @@ class AnalyticsQuery:
             "cost_structure_variance": m["cost_structure_variance"],
             "overdue_nodes": overdue_nodes,
             "rectification_items": rectification_items,
+        }
+
+    def get_project_lifecycle(self, project_id: int, as_of: Optional[date] = None) -> Dict[str, Any]:
+        """返回单项目的非阻塞制度生命线、流程倒挂、证据三态与制度时限检出。"""
+        detail = self.get_project_detail(project_id, as_of=as_of)
+        return {
+            "project": {
+                "id": detail["project"]["id"],
+                "project_code": detail["project"]["project_code"],
+                "name": detail["project"]["name"],
+                "status": detail["project"]["status"],
+                "business_type": detail["project"]["business_type"],
+                "scale_level": detail["project"]["scale_level"],
+                "project_manager": detail["project"]["project_manager"],
+            },
+            "lifecycle": detail["process_lifecycle"],
+            "contracts": detail["contracts"],
+            "evidences": detail["evidences"],
+            "clues": detail["clues"],
+        }
+
+    def get_project_profit_bridge(self, project_id: int, as_of: Optional[date] = None) -> Dict[str, Any]:
+        """返回单项目的财务已入账口径 vs 项目经营测算口径双利润视图及差额拆解。"""
+        detail = self.get_project_detail(project_id, as_of=as_of)
+        m = detail["metrics"]
+        return {
+            "project_id": project_id,
+            "project_code": detail["project"]["project_code"],
+            "project_name": detail["project"]["name"],
+            "as_of_date": m["as_of_date"],
+            "dual_profit_view": m["dual_profit_view"],
+            "trust_summary": m["trust_summary"],
+            "labor_crosscheck": m.get("labor_crosscheck"),
+            "commercial_funnel": m.get("commercial_funnel"),
+        }
+
+    def get_project_impact_graph(self, project_id: int, as_of: Optional[date] = None) -> Dict[str, Any]:
+        """返回单项目的轻量实体关系图与硬依赖传导链（区分硬依赖与待核查关联）。"""
+        detail = self.get_project_detail(project_id, as_of=as_of)
+        lc = detail["process_lifecycle"]
+        return {
+            "project_id": project_id,
+            "project_name": detail["project"]["name"],
+            "as_of_date": detail["metrics"]["as_of_date"],
+            "impact_chains": lc["impact_chains"],
+            "graph": lc["graph"],
+            "observed_correlations": detail["correlations"],
         }
 
     def get_project_forecast_bundle(self, project_id: int, as_of: Optional[date] = None) -> Dict[str, Any]:

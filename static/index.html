@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>销售项目管理 MVP — 1:1 对齐《销售项目管理办法》</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d4ed8'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='sans-serif' font-size='13' font-weight='700' fill='%23fff'%3EPM%3C/text%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="/styles.css?v=2.6.0" />
+  <link rel="stylesheet" href="/styles.css?v=2.7.0" />
 </head>
 <body>
   <div class="app-shell">
@@ -21,21 +21,25 @@
       <nav class="nav-list" id="main-nav">
         <button class="nav-item active" data-view="dashboard">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
-          <span>经营总览</span>
+          <span>经营关注事项</span>
           <span id="nav-badge-risk" class="nav-pill nav-pill-red" style="display:none;"></span>
         </button>
-        <button class="nav-item" data-view="imports">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-          <span>上传 / 更新 Excel</span>
+        <button class="nav-item" data-view="detail">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+          <span>项目全生命周期</span>
+        </button>
+        <button class="nav-item" data-view="impact">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><line x1="8.5" y1="7.5" x2="15.5" y2="7.5"/><line x1="7.2" y1="8.7" x2="10.8" y2="15.3"/><line x1="16.8" y1="8.7" x2="13.2" y2="15.3"/></svg>
+          <span>风险关联分析</span>
         </button>
         <button class="nav-item" data-view="projects">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M3 12h18"/><path d="M3 18h18"/></svg>
           <span>项目台账</span>
           <span id="nav-badge-total" class="nav-pill nav-pill-muted" style="display:none;"></span>
         </button>
-        <button class="nav-item" data-view="detail">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
-          <span>单项目体检</span>
+        <button class="nav-item" data-view="imports">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span>上传 / 更新 Excel</span>
         </button>
         <div class="nav-group-label">辅助治理</div>
         <button class="nav-item" data-view="timesheet">
@@ -93,6 +97,7 @@
       <section id="view-imports" class="view-section"></section>
       <section id="view-projects" class="view-section"></section>
       <section id="view-detail" class="view-section"></section>
+      <section id="view-impact" class="view-section"></section>
       <section id="view-timesheet" class="view-section"></section>
       <section id="view-settlement" class="view-section"></section>
       <section id="view-governance" class="view-section"></section>
@@ -256,6 +261,6 @@
   </div>
 
   <script src="/vendor/echarts.min.js"></script>
-  <script type="module" src="/js/main.js?v=2.5.0"></script>
+  <script type="module" src="/js/main.js?v=2.7.0"></script>
 </body>
 </html>

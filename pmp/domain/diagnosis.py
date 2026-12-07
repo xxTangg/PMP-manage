@@ -187,6 +187,7 @@ def build_structured_findings(
     receivable_eval: Dict[str, Any],
     quality_eval: Dict[str, Any],
     source_summary: Optional[Dict[str, Any]] = None,
+    process_eval: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     """为成本、进度、回款、借款、质量输出统一的五问结构化异常（事实/影响/计算依据/制度依据/核查方向）。"""
     findings: List[Dict[str, Any]] = []
@@ -572,6 +573,34 @@ def build_structured_findings(
             loan["unoffset_receipt_after_loan"], loan["unoffset_receipt_after_loan"],
             _collect_ledger_sources(ledgers, ("分包借款", "借款冲抵", "回款到账")),
         )
+
+    # 6. 非阻塞流程合规引擎检出（流程倒挂 / 证据缺口待核实 / 制度时限 SLA）
+    if process_eval:
+        for inv in process_eval.get("inversions") or []:
+            add_finding(
+                inv["inversion_key"], "流程合规", inv["alert_level"], inv["title"],
+                inv["fact"], inv["impact"],
+                "依据制度流程图有向依赖关系检出前置缺失与下游传导链：" + " → ".join(inv.get("impact_chain") or []),
+                inv["policy_clause"], inv.get("verify_actions") or [],
+                amount=float(inv.get("impact_amount", 0.0) or 0.0),
+                nature="流程倒挂",
+            )
+        for eg in process_eval.get("evidence_gaps") or []:
+            add_finding(
+                eg["gap_key"], "证据核验", "黄", eg["title"],
+                eg["fact"], "缺少证据不代表一定未完成，请核实后补充凭证或确认实际进展。",
+                "流程节点已触发或到期但未检测到已确认证据记录（三态判定：缺少证据待核实）。",
+                eg["policy_clause"], eg.get("verify_actions") or [],
+                nature="待核实线索",
+            )
+        for sla in process_eval.get("sla_alerts") or []:
+            add_finding(
+                sla["sla_key"], "制度时限", sla["alert_level"], sla["title"],
+                sla["fact"], sla["impact"],
+                "依据《销售项目管理办法》时限规则自动比对截止日期。",
+                sla["policy_clause"], sla.get("verify_actions") or [],
+                nature="待核实线索",
+            )
 
     findings.sort(key=lambda x: (-ALERT_SEVERITY.get(x["alert_level"], 0), -float(x.get("impact_amount", 0.0))))
     return findings

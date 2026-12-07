@@ -23,6 +23,9 @@ class AIToolRegistry:
                 review_status=kw.get("review_status") or None,
             )[:40],
             "get_project_change_history": lambda project_id: self.queries.get_project_snapshots_and_diff(int(project_id)),
+            "get_project_lifecycle": lambda project_id: self.queries.get_project_lifecycle(int(project_id)),
+            "get_profit_bridge": lambda project_id: self.queries.get_project_profit_bridge(int(project_id)),
+            "get_risk_impact_graph": lambda project_id: self.queries.get_project_impact_graph(int(project_id)),
             "get_policy_rules": lambda **_: self.queries.get_metadata()["rule_governance"],
         }
 
@@ -215,6 +218,42 @@ class AIToolRegistry:
                 "function": {
                     "name": "get_project_change_history",
                     "description": "获取单个项目的历史经营体检快照及最近两期变化复核对比（新增/改善/恶化/基线调整识别）。",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"project_id": {"type": "integer"}},
+                        "required": ["project_id"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "get_project_lifecycle",
+                    "description": "获取单个项目的 9 阶段制度生命线状态、流程倒挂（如先干后签）、证据三态（已完成/未完成/缺证据待核实）与制度时限提醒。",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"project_id": {"type": "integer"}},
+                        "required": ["project_id"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "get_profit_bridge",
+                    "description": "获取单个项目的财务已入账口径 vs 项目经营测算口径双利润视图及逐项差额拆解（已发生未入账成本、ETC估算、未入账收入）。",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"project_id": {"type": "integer"}},
+                        "required": ["project_id"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "get_risk_impact_graph",
+                    "description": "获取单个项目的业务实体关系图与硬依赖传导链（区分制度/合同硬依赖与待核查经营关联）。",
                     "parameters": {
                         "type": "object",
                         "properties": {"project_id": {"type": "integer"}},

@@ -286,8 +286,87 @@ CREATE INDEX IF NOT EXISTS idx_baseline_project ON baseline_plans(project_id, ve
 CREATE INDEX IF NOT EXISTS idx_timesheet_project ON timesheet_entries(project_id, work_date);
 CREATE INDEX IF NOT EXISTS idx_ledger_project ON cost_and_cash_ledger(project_id, entry_type);
 CREATE INDEX IF NOT EXISTS idx_change_project ON change_and_risk_records(project_id, record_type);
+CREATE TABLE IF NOT EXISTS contracts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL,
+    contract_no TEXT NOT NULL DEFAULT '',
+    contract_type TEXT NOT NULL DEFAULT '主合同',
+    title TEXT NOT NULL DEFAULT '',
+    counterparty TEXT NOT NULL DEFAULT '',
+    amount REAL NOT NULL DEFAULT 0,
+    amount_excl_tax REAL NOT NULL DEFAULT 0,
+    signed_date TEXT NOT NULL DEFAULT '',
+    effective_date TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT '已生效',
+    payment_terms_summary TEXT NOT NULL DEFAULT '',
+    oa_ref TEXT NOT NULL DEFAULT '',
+    source_ref TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS evidence_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL,
+    stage_key TEXT NOT NULL,
+    evidence_type TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    verification_status TEXT NOT NULL DEFAULT '缺少证据待核实',
+    evidence_date TEXT NOT NULL DEFAULT '',
+    related_milestone TEXT NOT NULL DEFAULT '',
+    related_contract_no TEXT NOT NULL DEFAULT '',
+    oa_ref TEXT NOT NULL DEFAULT '',
+    file_ref TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    verified_by TEXT NOT NULL DEFAULT '',
+    verified_at TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS entity_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL,
+    src_type TEXT NOT NULL,
+    src_id TEXT NOT NULL,
+    rel_type TEXT NOT NULL,
+    dst_type TEXT NOT NULL,
+    dst_id TEXT NOT NULL,
+    link_kind TEXT NOT NULL DEFAULT 'hard_dependency',
+    ref_clause TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS extracted_clues (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL,
+    source_doc_type TEXT NOT NULL DEFAULT '会议纪要',
+    source_doc_name TEXT NOT NULL DEFAULT '',
+    clue_type TEXT NOT NULL DEFAULT '管理承诺',
+    title TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL DEFAULT '',
+    excerpt TEXT NOT NULL DEFAULT '',
+    suggested_stage_key TEXT NOT NULL DEFAULT '',
+    suggested_owner TEXT NOT NULL DEFAULT '',
+    suggested_due_date TEXT NOT NULL DEFAULT '',
+    review_status TEXT NOT NULL DEFAULT '待核实',
+    reviewed_by TEXT NOT NULL DEFAULT '',
+    reviewed_at TEXT NOT NULL DEFAULT '',
+    review_note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_audit_project ON audit_logs(project_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_snapshot_project ON project_snapshots(project_id, snapshot_date, id);
+CREATE INDEX IF NOT EXISTS idx_contracts_project ON contracts(project_id, contract_type);
+CREATE INDEX IF NOT EXISTS idx_evidence_project ON evidence_items(project_id, stage_key);
+CREATE INDEX IF NOT EXISTS idx_links_project ON entity_links(project_id, src_type, dst_type);
+CREATE INDEX IF NOT EXISTS idx_clues_project ON extracted_clues(project_id, review_status);
 """
 
 
@@ -371,9 +450,15 @@ class Database:
             self._ensure_column(conn, "cost_and_cash_ledger", "is_voided", "INTEGER NOT NULL DEFAULT 0")
             self._ensure_column(conn, "cost_and_cash_ledger", "void_reason", "TEXT NOT NULL DEFAULT ''")
             self._ensure_column(conn, "cost_and_cash_ledger", "data_source_trust", "TEXT NOT NULL DEFAULT '填报数据'")
+            self._ensure_column(conn, "cost_and_cash_ledger", "accounting_status", "TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "cost_and_cash_ledger", "contract_id", "INTEGER")
+            self._ensure_column(conn, "cost_and_cash_ledger", "milestone_id", "TEXT NOT NULL DEFAULT ''")
             self._ensure_column(conn, "cost_and_cash_ledger", "batch_as_of", "TEXT NOT NULL DEFAULT ''")
             self._ensure_column(conn, "import_batches", "data_source_trust", "TEXT NOT NULL DEFAULT '填报数据'")
             self._ensure_column(conn, "change_and_risk_records", "is_voided", "INTEGER NOT NULL DEFAULT 0")
             self._ensure_column(conn, "change_and_risk_records", "void_reason", "TEXT NOT NULL DEFAULT ''")
             self._ensure_column(conn, "change_and_risk_records", "measure_status", "TEXT NOT NULL DEFAULT '推进中'")
             self._ensure_column(conn, "change_and_risk_records", "control_result", "TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "change_and_risk_records", "co_departments_json", "TEXT NOT NULL DEFAULT '[]'")
+            self._ensure_column(conn, "change_and_risk_records", "oa_ref", "TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "change_and_risk_records", "finding_key", "TEXT NOT NULL DEFAULT ''")

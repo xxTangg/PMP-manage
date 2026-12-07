@@ -8,7 +8,8 @@ import { setupAIBriefingModal, setupNewProjectModal } from "./modals.js?v=2.5.0"
 import { renderDashboard } from "./views/dashboard.js?v=2.5.0";
 import { renderImportsView } from "./views/imports.js?v=2.5.0";
 import { renderProjectsList } from "./views/projects.js?v=2.5.0";
-import { renderProjectDetail } from "./views/detail.js?v=2.5.0";
+import { renderProjectDetail } from "./views/detail.js?v=2.7.0";
+import { renderImpactGraphView } from "./views/impact_graph.js?v=2.5.0";
 import { renderTimesheetView } from "./views/timesheet.js?v=2.5.0";
 import { renderSettlementView } from "./views/settlement.js?v=2.5.0";
 import { renderGovernanceView } from "./views/governance.js?v=2.5.0";
@@ -54,6 +55,7 @@ export async function renderCurrentView() {
     else if (state.currentView === "imports") await renderImportsView(switchView);
     else if (state.currentView === "projects") await renderProjectsList(switchView);
     else if (state.currentView === "detail") await renderProjectDetail(switchView);
+    else if (state.currentView === "impact") await renderImpactGraphView(switchView);
     else if (state.currentView === "timesheet") await renderTimesheetView();
     else if (state.currentView === "settlement") await renderSettlementView();
     else if (state.currentView === "governance") await renderGovernanceView();

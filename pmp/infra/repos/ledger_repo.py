@@ -30,6 +30,9 @@ class LedgerRepo:
             import_batch_id=row["import_batch_id"] if "import_batch_id" in keys else None,
             amount_scope=row["amount_scope"] if "amount_scope" in keys else "transaction",
             data_source_trust=row["data_source_trust"],
+            accounting_status=row["accounting_status"] if "accounting_status" in keys else "",
+            contract_id=row["contract_id"] if "contract_id" in keys else None,
+            milestone_id=row["milestone_id"] if "milestone_id" in keys else "",
             batch_as_of=row["batch_as_of"],
             source_ref=row["source_ref"] if "source_ref" in keys else "",
         )
@@ -83,8 +86,9 @@ class LedgerRepo:
             INSERT INTO cost_and_cash_ledger (
                 project_id, entry_type, category, amount, occurred_date,
                 planned_due_date, payment_milestone, description, operator, created_at,
-                import_batch_id, amount_scope, source_ref, data_source_trust, batch_as_of
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                import_batch_id, amount_scope, source_ref, data_source_trust, accounting_status,
+                contract_id, milestone_id, batch_as_of
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 item.project_id,
@@ -101,6 +105,9 @@ class LedgerRepo:
                 item.amount_scope or "transaction",
                 item.source_ref,
                 item.data_source_trust,
+                item.accounting_status,
+                item.contract_id,
+                item.milestone_id,
                 item.batch_as_of,
             ),
         )

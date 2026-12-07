@@ -38,7 +38,7 @@ from pmp.domain.config import (
     UNDATED_RECEIPT,
     UNMAPPED_COST_CATEGORY,
 )
-from pmp.domain.models import BaselinePlan, CostAndCashLedger, FieldDefinition, LaborAllocation, ProcessSettlement, Project, SettlementAndCloseout
+from pmp.domain.models import BaselinePlan, CostAndCashLedger, EvidenceItem, FieldDefinition, LaborAllocation, ProcessSettlement, Project, SettlementAndCloseout
 
 
 class RuleViolationError(ValueError):
@@ -831,6 +831,19 @@ def evaluate_cost_and_margin(
     recognized_revenue = totals["收入确认"]
     invoiced_amount = totals["开票记录"]
     received_amount = totals["回款到账"]
+
+    # 双口径拆分：财务已入账 vs 业务已发生未入账（解决“业务说赚钱、财务说亏损差在哪”）
+    def _acct_status(row: CostAndCashLedger) -> str:
+        if row.accounting_status:
+            return row.accounting_status
+        return "财务已入账" if row.data_source_trust == "财资部确认" else "已发生未入账"
+
+    cost_rows = resolved["实际成本"][0]
+    rev_rows = resolved["收入确认"][0]
+    financial_booked_cost = round(sum(r.amount for r in cost_rows if _acct_status(r) == "财务已入账"), 2)
+    incurred_unbooked_cost = round(sum(r.amount for r in cost_rows if _acct_status(r) != "财务已入账"), 2)
+    financial_booked_revenue = round(sum(r.amount for r in rev_rows if _acct_status(r) == "财务已入账"), 2)
+    unbooked_revenue = round(sum(r.amount for r in rev_rows if _acct_status(r) != "财务已入账"), 2)
     cash_outflow_amount = round(totals["现金支出"] + sum(
         row.amount for row in scoped_ledgers if row.entry_type == "分包借款"
     ), 2)
@@ -1059,6 +1072,60 @@ def evaluate_cost_and_margin(
         cost_alert_label = "异常关闭项目存在未回收成本"
     loan_eval = evaluate_subcontract_loans(scoped_ledgers, as_of=ref_date)
 
+    # 财务口径 vs 项目经营测算口径利润差额桥（Profit Bridge）
+    financial_profit = round(financial_booked_revenue - financial_booked_cost, 2)
+    financial_margin_rate = round((financial_profit / financial_booked_revenue) * 100.0, 2) if financial_booked_revenue > 0 else None
+    mgmt_revenue = round(contract_amount, 2) if has_contract else recognized_revenue
+    mgmt_cost = round(eac_cost, 2) if (eac_reliable and eac_cost is not None) else actual_cost
+    mgmt_profit = round(mgmt_revenue - mgmt_cost, 2)
+    mgmt_margin_rate = round((mgmt_profit / mgmt_revenue) * 100.0, 2) if mgmt_revenue > 0 else None
+    future_revenue_gap = round(mgmt_revenue - financial_booked_revenue, 2)
+    etc_for_bridge = round(float(etc_cost), 2) if (eac_reliable and etc_cost is not None) else 0.0
+    bridge_items: List[Dict[str, Any]] = []
+    if abs(unbooked_revenue) > 0.01:
+        bridge_items.append({"item": "业务已确收但财务尚未入账收入", "amount": unbooked_revenue, "direction": "收入口径差"})
+    remaining_contract_rev = round(mgmt_revenue - recognized_revenue, 2)
+    if has_contract and abs(remaining_contract_rev) > 0.01:
+        bridge_items.append({"item": "合同剩余待确收金额", "amount": remaining_contract_rev, "direction": "收入口径差"})
+    if abs(incurred_unbooked_cost) > 0.01:
+        bridge_items.append({"item": "业务已发生但财务尚未入账成本（含在途采购/未双签分摊）", "amount": -incurred_unbooked_cost, "direction": "成本口径差"})
+    if abs(etc_for_bridge) > 0.01:
+        bridge_items.append({"item": "预计待发生剩余成本（ETC估算）", "amount": -etc_for_bridge, "direction": "成本估算差"})
+    dual_profit_view = {
+        "financial_basis": {
+            "revenue": financial_booked_revenue,
+            "cost": financial_booked_cost,
+            "profit": financial_profit,
+            "margin_rate_pct": financial_margin_rate,
+            "label": "财务已入账口径",
+        },
+        "management_basis": {
+            "revenue": mgmt_revenue,
+            "cost": mgmt_cost,
+            "profit": mgmt_profit,
+            "margin_rate_pct": mgmt_margin_rate,
+            "eac_included": eac_reliable,
+            "label": "项目经营测算口径（含未入账与ETC）" if eac_reliable else "项目经营测算口径（含未入账，缺ETC）",
+        },
+        "cost_states": {
+            "budget_cost": round(target_cost, 2),
+            "financial_booked_cost": financial_booked_cost,
+            "incurred_unbooked_cost": incurred_unbooked_cost,
+            "total_incurred_cost": actual_cost,
+            "etc_cost": etc_cost,
+            "eac_cost": eac_cost,
+        },
+        "revenue_states": {
+            "contract_amount": round(contract_amount, 2),
+            "financial_booked_revenue": financial_booked_revenue,
+            "unbooked_revenue": unbooked_revenue,
+            "total_recognized_revenue": recognized_revenue,
+        },
+        "profit_gap": round(mgmt_profit - financial_profit, 2),
+        "future_revenue_gap": future_revenue_gap,
+        "bridge_items": bridge_items,
+    }
+
     return {
         "rule_version": RULE_ENGINE_VERSION,
         "as_of_date": ref_date.isoformat(),
@@ -1126,6 +1193,7 @@ def evaluate_cost_and_margin(
         "unmapped_cost_categories": unmapped_cost_categories,
         "top_overrun_category": top_overrun_category,
         "subcontract_loan": loan_eval,
+        "dual_profit_view": dual_profit_view,
     }
 
 
@@ -1133,6 +1201,8 @@ def evaluate_receivable_overdue(
     baseline: Optional[BaselinePlan],
     received_or_ledgers: Union[float, List[CostAndCashLedger]],
     as_of: Optional[date] = None,
+    milestones: Optional[List[Dict[str, Any]]] = None,
+    evidences: Optional[List[EvidenceItem]] = None,
 ) -> Dict[str, Any]:
     """第四十九条 & 第四十四条：
     - 严禁未来到账记录冲抵历史截止日 as_of 的逾期；
@@ -1173,6 +1243,8 @@ def evaluate_receivable_overdue(
                 "invoiced_amount": None,
                 "explicit_received": 0.0,
                 "fallback_received": 0.0,
+                "precondition_milestone": str(node.get("precondition_milestone", "")).strip(),
+                "payment_condition": str(node.get("payment_condition", "")).strip(),
             }
         )
 
@@ -1286,6 +1358,44 @@ def evaluate_receivable_overdue(
                 if overdue_days > max_overdue_days and max_cal_months == 0:
                     max_overdue_days = overdue_days
 
+        # 结合前置里程碑与验收证据三态，精准归因逾期原因
+        pre_ms_name = nd["precondition_milestone"]
+        precondition_status = "无前置绑定"
+        overdue_root_cause = ""
+        if pre_ms_name:
+            ms_map = {str(m.get("name") or "").strip(): m for m in (milestones or [])}
+            ev_for_ms = [e for e in (evidences or []) if (e.related_milestone or "").strip() == pre_ms_name]
+            matched_ms = ms_map.get(pre_ms_name)
+            if ev_for_ms:
+                ev_statuses = {e.verification_status for e in ev_for_ms}
+                if "已确认完成" in ev_statuses:
+                    precondition_status = "已确认完成"
+                elif "确认未完成" in ev_statuses:
+                    precondition_status = "确认未完成"
+                else:
+                    precondition_status = "缺少证据待核实"
+            elif matched_ms:
+                if matched_ms.get("status") == "已完成":
+                    precondition_status = "已确认完成"
+                elif matched_ms.get("is_delayed"):
+                    precondition_status = "缺少证据待核实" if is_final_acceptance(pre_ms_name) else "确认未完成"
+                else:
+                    precondition_status = "进行中"
+            else:
+                precondition_status = "缺少证据待核实"
+
+        if unpaid > 0.01 and overdue_days > 0:
+            if precondition_status == "确认未完成":
+                overdue_root_cause = "前置里程碑/验收未完成（未达合同收款条件）"
+            elif precondition_status == "缺少证据待核实":
+                overdue_root_cause = "缺少验收/前置完成证据（待核实是否已达收款条件）"
+            elif nd["invoiced_amount"] is not None and nd["invoiced_amount"] < nd["planned_amount"]:
+                overdue_root_cause = "已达条件但未足额开票"
+            elif nd["invoiced_amount"] is not None and nd["invoiced_amount"] >= nd["planned_amount"]:
+                overdue_root_cause = "已开票客户拖欠"
+            else:
+                overdue_root_cause = "待核查验收与开票进度"
+
         overdue_items.append(
             {
                 "name": nd["name"],
@@ -1302,6 +1412,10 @@ def evaluate_receivable_overdue(
                 "overdue_months": round(cal_months + rem_days / 30.0, 1) if overdue_days > 0 else 0.0,
                 "supervision_level": supervision,
                 "alert_level": alert,
+                "precondition_milestone": pre_ms_name,
+                "payment_condition": nd["payment_condition"],
+                "precondition_status": precondition_status,
+                "overdue_root_cause": overdue_root_cause,
             }
         )
 

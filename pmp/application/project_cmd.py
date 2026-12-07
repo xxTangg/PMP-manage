@@ -9,7 +9,19 @@ from typing import Any, Dict, List, Optional
 
 from pmp.application.analytics_query import AnalyticsQuery
 from pmp.domain.config import DEFAULT_MARGIN_BY_BUSINESS_TYPE, DEFAULT_TARGET_MARGIN_RATE, LEDGER_CATEGORIES_BY_TYPE, RISK_MEASURE_STATUSES, normalize_cost_category
-from pmp.domain.models import BaselinePlan, ChangeAndRiskRecord, CostAndCashLedger, FieldDefinition, Project, TimesheetEntry
+from pmp.domain.config import ACCOUNTING_STATUSES, CLUE_REVIEW_STATUSES, CONTRACT_TYPES, ENTITY_LINK_KINDS, EVIDENCE_STATUSES
+from pmp.domain.models import (
+    BaselinePlan,
+    ChangeAndRiskRecord,
+    Contract,
+    CostAndCashLedger,
+    EntityLink,
+    EvidenceItem,
+    ExtractedClue,
+    FieldDefinition,
+    Project,
+    TimesheetEntry,
+)
 from pmp.domain.rules import (
     RuleViolationError,
     calculate_timesheet_allocation,
@@ -27,6 +39,10 @@ from pmp.infra.database import Database, now_iso
 from pmp.infra.repos import (
     BaselineRepo,
     ChangeRiskRepo,
+    ClueRepo,
+    ContractRepo,
+    EntityLinkRepo,
+    EvidenceRepo,
     FieldDefRepo,
     LedgerRepo,
     ProjectRepo,
@@ -435,9 +451,13 @@ class ProjectCommands:
             project = ProjectRepo.get(conn, project_id)
             if not project:
                 raise KeyError(f"项目 ID {project_id} 不存在")
-            validate_project_initiated(project, f"录入{entry_type}")
+            if not payload.get("allow_uninitiated", False):
+                validate_project_initiated(project, f"录入{entry_type}")
             if entry_type in ("实际成本", "现金支出", "分包借款"):
                 validate_not_sealed(project, f"新增{entry_type}记录")
+            acct_status = str(payload.get("accounting_status") or "").strip()
+            if acct_status and acct_status not in ACCOUNTING_STATUSES:
+                raise RuleViolationError("RULE_INVALID_ACCT_STATUS", f"不支持的入账状态：{acct_status}")
             operator = str(payload.get("operator") or project.project_manager or "财务/项目经理")
             LedgerRepo.create(
                 conn,
@@ -450,6 +470,9 @@ class ProjectCommands:
                     occurred_date=str(payload.get("occurred_date") or date.today().isoformat()),
                     planned_due_date=str(payload.get("planned_due_date") or ""),
                     data_source_trust=payload.get("data_source_trust") or "填报数据",
+                    accounting_status=acct_status,
+                    contract_id=payload.get("contract_id"),
+                    milestone_id=str(payload.get("milestone_id") or ""),
                     payment_milestone=str(payload.get("payment_milestone") or ""),
                     description=str(payload.get("description") or ""),
                     operator=operator,
@@ -534,6 +557,9 @@ class ProjectCommands:
                     owner=str(payload.get("owner") or project.project_manager),
                     due_date=str(payload.get("due_date") or ""),
                     progress_pct=int(payload.get("progress_pct") or 0),
+                    co_departments=list(payload.get("co_departments") or []),
+                    oa_ref=str(payload.get("oa_ref") or ""),
+                    finding_key=str(payload.get("finding_key") or ""),
                     operator=operator,
                 ),
                 operator=operator,
@@ -643,3 +669,187 @@ class ProjectCommands:
 
             SettlementRepo.upsert(conn, project_id, updates, operator=operator, reason=str(updates.get("reason") or "更新验收、决算与归档信息"))
         return self.queries.get_project_detail(project_id)
+
+    # ---- 合同、证据三态核验、关系边与 AI 线索复核闭环 ----
+
+    def upsert_contract(self, project_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
+        ctype = str(payload.get("contract_type") or "主合同")
+        if ctype not in CONTRACT_TYPES:
+            raise RuleViolationError("RULE_INVALID_CONTRACT_TYPE", f"不支持的合同类型：{ctype}")
+        with self.db.transaction() as conn:
+            project = ProjectRepo.get(conn, project_id)
+            if not project:
+                raise KeyError(f"项目 ID {project_id} 不存在")
+            operator = str(payload.get("operator") or project.project_manager or "项目经理")
+            ContractRepo.upsert(
+                conn,
+                Contract(
+                    id=payload.get("id"),
+                    project_id=project_id,
+                    contract_no=str(payload.get("contract_no") or ""),
+                    contract_type=ctype,
+                    title=str(payload.get("title") or ""),
+                    counterparty=str(payload.get("counterparty") or project.customer_name),
+                    amount=float(payload.get("amount") or 0.0),
+                    amount_excl_tax=float(payload.get("amount_excl_tax") or 0.0),
+                    signed_date=str(payload.get("signed_date") or ""),
+                    effective_date=str(payload.get("effective_date") or ""),
+                    status=str(payload.get("status") or "已生效"),
+                    payment_terms_summary=str(payload.get("payment_terms_summary") or ""),
+                    oa_ref=str(payload.get("oa_ref") or ""),
+                    source_ref=str(payload.get("source_ref") or ""),
+                ),
+                operator=operator,
+            )
+        return self.queries.get_project_lifecycle(project_id)
+
+    def verify_evidence(self, project_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """人工登记或核验流程节点证据（三态），保存后立即重算项目生命线与风险。"""
+        v_status = str(payload.get("verification_status") or "缺少证据待核实")
+        if v_status not in EVIDENCE_STATUSES:
+            raise RuleViolationError("RULE_INVALID_EVIDENCE_STATUS", f"不支持的证据核验状态：{v_status}")
+        stage_key = str(payload.get("stage_key") or "").strip()
+        ev_type = str(payload.get("evidence_type") or "").strip()
+        if not stage_key or not ev_type:
+            raise RuleViolationError("RULE_REQUIRED_FIELD", "流程节点标识与证据类型不能为空。")
+        with self.db.transaction() as conn:
+            project = ProjectRepo.get(conn, project_id)
+            if not project:
+                raise KeyError(f"项目 ID {project_id} 不存在")
+            operator = str(payload.get("operator") or project.project_manager or "项目经理")
+            EvidenceRepo.upsert(
+                conn,
+                EvidenceItem(
+                    id=payload.get("id"),
+                    project_id=project_id,
+                    stage_key=stage_key,
+                    evidence_type=ev_type,
+                    title=str(payload.get("title") or ev_type),
+                    verification_status=v_status,
+                    evidence_date=str(payload.get("evidence_date") or ""),
+                    related_milestone=str(payload.get("related_milestone") or ""),
+                    related_contract_no=str(payload.get("related_contract_no") or ""),
+                    oa_ref=str(payload.get("oa_ref") or ""),
+                    file_ref=str(payload.get("file_ref") or ""),
+                    note=str(payload.get("note") or ""),
+                    verified_by=operator,
+                ),
+                operator=operator,
+            )
+        return self.queries.get_project_detail(project_id)
+
+    def create_entity_link(self, project_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
+        link_kind = str(payload.get("link_kind") or "hard_dependency")
+        if link_kind not in ENTITY_LINK_KINDS:
+            raise RuleViolationError("RULE_INVALID_LINK_KIND", f"不支持的关系类型：{link_kind}")
+        with self.db.transaction() as conn:
+            project = ProjectRepo.get(conn, project_id)
+            if not project:
+                raise KeyError(f"项目 ID {project_id} 不存在")
+            operator = str(payload.get("operator") or project.project_manager or "项目经理")
+            EntityLinkRepo.create(
+                conn,
+                EntityLink(
+                    id=None,
+                    project_id=project_id,
+                    src_type=str(payload.get("src_type") or ""),
+                    src_id=str(payload.get("src_id") or ""),
+                    rel_type=str(payload.get("rel_type") or "impacts"),
+                    dst_type=str(payload.get("dst_type") or ""),
+                    dst_id=str(payload.get("dst_id") or ""),
+                    link_kind=link_kind,
+                    ref_clause=str(payload.get("ref_clause") or ""),
+                    note=str(payload.get("note") or ""),
+                ),
+                operator=operator,
+            )
+        return self.queries.get_project_impact_graph(project_id)
+
+    def create_manual_clue(self, project_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """手工登记会议承诺、合同条款或待核实线索（无大模型密钥时也可完整使用复核闭环）。"""
+        title = str(payload.get("title") or "").strip()
+        content = str(payload.get("content") or "").strip()
+        if not title or not content:
+            raise RuleViolationError("RULE_REQUIRED_FIELD", "线索标题与说明不能为空。")
+        with self.db.transaction() as conn:
+            project = ProjectRepo.get(conn, project_id)
+            if not project:
+                raise KeyError(f"项目 ID {project_id} 不存在")
+            operator = str(payload.get("operator") or project.project_manager or "项目经理")
+            created = ClueRepo.create(
+                conn,
+                ExtractedClue(
+                    id=None,
+                    project_id=project_id,
+                    source_doc_type=str(payload.get("source_doc_type") or "会议纪要"),
+                    source_doc_name=str(payload.get("source_doc_name") or "手工登记"),
+                    clue_type=str(payload.get("clue_type") or "管理承诺"),
+                    title=title,
+                    content=content,
+                    excerpt=str(payload.get("excerpt") or "").strip()[:200],
+                    suggested_stage_key=str(payload.get("suggested_stage_key") or "execution_and_monitoring"),
+                    suggested_owner=str(payload.get("suggested_owner") or project.project_manager),
+                    suggested_due_date=str(payload.get("suggested_due_date") or ""),
+                    review_status="待核实",
+                ),
+                operator=operator,
+            )
+        return created.to_dict()
+
+    def review_clue(
+        self,
+        clue_id: int,
+        review_status: str,
+        operator: str,
+        review_note: str = "",
+        adopt_action: str = "record_only",
+    ) -> Dict[str, Any]:
+        """人工复核线索：采纳后可一键转为整改跟踪项或写入节点证据，并触发项目重算。"""
+        if review_status not in CLUE_REVIEW_STATUSES:
+            raise RuleViolationError("RULE_INVALID_CLUE_STATUS", f"不支持的线索复核状态：{review_status}")
+        with self.db.transaction() as conn:
+            updated = ClueRepo.review(conn, clue_id, review_status, operator or "项目经理", review_note)
+            pid = updated.project_id
+            if review_status == "已采纳":
+                if adopt_action == "to_risk":
+                    ChangeRiskRepo.create(
+                        conn,
+                        ChangeAndRiskRecord(
+                            id=None,
+                            project_id=pid,
+                            record_type="风险预警",
+                            change_level="",
+                            category="回款风险" if updated.clue_type == "付款条件" else "交付风险",
+                            title=f"[线索采纳] {updated.title}"[:48],
+                            description=f"来源：{updated.source_doc_type}({updated.source_doc_name})\n{updated.content}",
+                            alert_level="黄",
+                            approval_status="整改中",
+                            rectification_plan=review_note or updated.content,
+                            measure_status="推进中",
+                            owner=updated.suggested_owner or operator or "项目经理",
+                            due_date=updated.suggested_due_date,
+                            operator=operator or "项目经理",
+                        ),
+                        operator=operator or "项目经理",
+                    )
+                elif adopt_action == "to_evidence":
+                    EvidenceRepo.upsert(
+                        conn,
+                        EvidenceItem(
+                            id=None,
+                            project_id=pid,
+                            stage_key=updated.suggested_stage_key or "final_acceptance",
+                            evidence_type=updated.title[:32],
+                            title=updated.title,
+                            verification_status="已确认完成",
+                            evidence_date=date.today().isoformat(),
+                            file_ref=updated.source_doc_name,
+                            note=review_note or updated.content,
+                            verified_by=operator or "项目经理",
+                        ),
+                        operator=operator or "项目经理",
+                    )
+        return {
+            "clue": updated.to_dict(),
+            "project_detail": self.queries.get_project_detail(pid),
+        }

@@ -130,6 +130,10 @@ class ProgressUpdateRequest(BaseModel):
 class LedgerCreateRequest(BaseModel):
     entry_type: str
     data_source_trust: Literal["填报数据", "项目管理部复核", "财资部确认"] = "填报数据"
+    accounting_status: str = ""
+    contract_id: Optional[int] = None
+    milestone_id: str = ""
+    allow_uninitiated: bool = False
     category: str = "其他"
     amount: float
     occurred_date: Optional[str] = None
@@ -194,6 +198,9 @@ class ChangeRiskCreateRequest(BaseModel):
     owner: Optional[str] = None
     due_date: str = ""
     progress_pct: int = 0
+    co_departments: List[str] = Field(default_factory=list)
+    oa_ref: str = ""
+    finding_key: str = ""
     operator: Optional[str] = None
 
 
@@ -228,3 +235,67 @@ class SettlementUpdateRequest(BaseModel):
     abnormal_close_reason: Optional[str] = None
     operator: Optional[str] = None
     reason: Optional[str] = None
+
+
+class ContractUpsertRequest(BaseModel):
+    id: Optional[int] = None
+    contract_no: str = ""
+    contract_type: Literal["主合同", "补充协议", "分包合同"] = "主合同"
+    title: str = ""
+    counterparty: str = ""
+    amount: float = 0.0
+    amount_excl_tax: float = 0.0
+    signed_date: str = ""
+    effective_date: str = ""
+    status: str = "已生效"
+    payment_terms_summary: str = ""
+    oa_ref: str = ""
+    source_ref: str = ""
+    operator: Optional[str] = None
+
+
+class EvidenceVerifyRequest(BaseModel):
+    id: Optional[int] = None
+    stage_key: str
+    evidence_type: str
+    title: str = ""
+    verification_status: Literal["已确认完成", "确认未完成", "缺少证据待核实"] = "已确认完成"
+    evidence_date: str = ""
+    related_milestone: str = ""
+    related_contract_no: str = ""
+    oa_ref: str = ""
+    file_ref: str = ""
+    note: str = ""
+    operator: Optional[str] = None
+
+
+class EntityLinkCreateRequest(BaseModel):
+    src_type: str
+    src_id: str
+    rel_type: str = "impacts"
+    dst_type: str
+    dst_id: str
+    link_kind: Literal["hard_dependency", "observed_association"] = "hard_dependency"
+    ref_clause: str = ""
+    note: str = ""
+    operator: Optional[str] = None
+
+
+class ClueCreateRequest(BaseModel):
+    source_doc_type: str = "会议纪要"
+    source_doc_name: str = "手工登记"
+    clue_type: str = "管理承诺"
+    title: str
+    content: str
+    excerpt: str = ""
+    suggested_stage_key: str = "execution_and_monitoring"
+    suggested_owner: str = ""
+    suggested_due_date: str = ""
+    operator: Optional[str] = None
+
+
+class ClueReviewRequest(BaseModel):
+    review_status: Literal["待核实", "已采纳", "已驳回"] = "已采纳"
+    adopt_action: Literal["record_only", "to_risk", "to_evidence"] = "record_only"
+    operator: str = "项目经理"
+    review_note: str = ""
