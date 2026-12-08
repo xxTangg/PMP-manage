@@ -70,6 +70,7 @@ class ProjectCreateRequest(BaseModel):
     contract_amount_excl_tax: float = 0.0
     bid_budget: float = 0.0
     contract_signed_date: str = ""
+    formal_initiation_date: str = ""
     target_margin_rate: Optional[float] = None
     project_manager: str = "未指定"
     sales_owner: str = ""
@@ -99,6 +100,7 @@ class ProjectProfileUpdateRequest(BaseModel):
     contract_amount_excl_tax: Optional[float] = None
     bid_budget: Optional[float] = None
     contract_signed_date: Optional[str] = None
+    formal_initiation_date: Optional[str] = None
     target_margin_rate: Optional[float] = None
     project_manager: Optional[str] = None
     sales_owner: Optional[str] = None
@@ -182,6 +184,7 @@ class TimesheetUpdateRequest(BaseModel):
 
 
 class ChangeRiskCreateRequest(BaseModel):
+    occurred_date: str = ""
     record_type: str = "变更申请"
     change_level: str = ""
     category: str = "预算"
@@ -224,6 +227,8 @@ class SettlementUpdateRequest(BaseModel):
     final_acceptance_status: Optional[str] = None
     final_acceptance_date: Optional[str] = None
     settlement_status: Optional[str] = None
+    settlement_completed_date: Optional[str] = None
+    archive_completed_date: Optional[str] = None
     final_revenue: Optional[float] = None
     final_cost: Optional[float] = None
     receivable_cleared: Optional[bool] = None
@@ -231,6 +236,7 @@ class SettlementUpdateRequest(BaseModel):
     archive_completed: Optional[bool] = None
     profit_variance_reasons: Optional[List[str]] = None
     retrospective_notes: Optional[str] = None
+    typical_project: Optional[bool] = None
     abnormal_close_approved: Optional[bool] = None
     abnormal_close_reason: Optional[str] = None
     operator: Optional[str] = None
@@ -257,9 +263,11 @@ class ContractUpsertRequest(BaseModel):
 class EvidenceVerifyRequest(BaseModel):
     id: Optional[int] = None
     stage_key: str
-    evidence_type: str
+    check_key: str
+    attachment_name: str = ""
+    attachment_base64: str = ""
     title: str = ""
-    verification_status: Literal["已确认完成", "确认未完成", "缺少证据待核实"] = "已确认完成"
+    verification_status: Literal["已确认完成", "确认未完成", "缺少证据待核实", "特批豁免"] = "缺少证据待核实"
     evidence_date: str = ""
     related_milestone: str = ""
     related_contract_no: str = ""

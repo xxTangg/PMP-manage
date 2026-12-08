@@ -26,6 +26,7 @@ class AIToolRegistry:
             "get_project_lifecycle": lambda project_id: self.queries.get_project_lifecycle(int(project_id)),
             "get_profit_bridge": lambda project_id: self.queries.get_project_profit_bridge(int(project_id)),
             "get_risk_impact_graph": lambda project_id: self.queries.get_project_impact_graph(int(project_id)),
+            "get_portfolio_correlations": lambda **_: self.queries.get_portfolio_correlations(),
             "get_policy_rules": lambda **_: self.queries.get_metadata()["rule_governance"],
         }
 
@@ -229,7 +230,7 @@ class AIToolRegistry:
                 "type": "function",
                 "function": {
                     "name": "get_project_lifecycle",
-                    "description": "获取单个项目的 9 阶段制度生命线状态、流程倒挂（如先干后签）、证据三态（已完成/未完成/缺证据待核实）与制度时限提醒。",
+                    "description": "获取单个项目的 12 步制度核查结果、当前位置、前置缺项、执行轨道、证据记录、流程倒挂与制度时限。",
                     "parameters": {
                         "type": "object",
                         "properties": {"project_id": {"type": "integer"}},
@@ -253,12 +254,20 @@ class AIToolRegistry:
                 "type": "function",
                 "function": {
                     "name": "get_risk_impact_graph",
-                    "description": "获取单个项目的业务实体关系图与硬依赖传导链（区分制度/合同硬依赖与待核查经营关联）。",
+                    "description": "获取单个项目的五维关联结论、业务实体关系图与硬依赖传导链（区分已确认阻塞、待核实关联与历史镜鉴）。",
                     "parameters": {
                         "type": "object",
                         "properties": {"project_id": {"type": "integer"}},
                         "required": ["project_id"],
                     },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "get_portfolio_correlations",
+                    "description": "获取全公司跨项目四维关联诊断结果：同客户信用联动、同项目经理多项目负荷、跨项目共性超支科目、跨项目制度断层与经营异常共现。",
+                    "parameters": {"type": "object", "properties": {}},
                 },
             },
             {

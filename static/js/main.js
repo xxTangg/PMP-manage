@@ -1,18 +1,20 @@
 /** 前端入口引导：路由切换、全局 ⌘K 项目速查、实时风险角标与快捷键支持 */
 
-import { state, VIEW_META } from "./state.js?v=2.5.0";
+import { state, VIEW_META } from "./state.js?v=2.10.1";
 import { alertBadge, api, esc, refreshProjectsCache, toast } from "./api.js?v=2.5.0";
-import { initAnomalyDrawer, openAnomalyDrawer } from "./anomaly_drawer.js?v=2.5.0";
+import { initAnomalyDrawer, openAnomalyDrawer } from "./anomaly_drawer.js?v=2.9.0";
 import { initAIAssistant } from "./assistant.js?v=2.5.0";
 import { setupAIBriefingModal, setupNewProjectModal } from "./modals.js?v=2.5.0";
-import { renderDashboard } from "./views/dashboard.js?v=2.5.0";
-import { renderImportsView } from "./views/imports.js?v=2.5.0";
-import { renderProjectsList } from "./views/projects.js?v=2.5.0";
-import { renderProjectDetail } from "./views/detail.js?v=2.7.0";
-import { renderImpactGraphView } from "./views/impact_graph.js?v=2.5.0";
-import { renderTimesheetView } from "./views/timesheet.js?v=2.5.0";
-import { renderSettlementView } from "./views/settlement.js?v=2.5.0";
-import { renderGovernanceView } from "./views/governance.js?v=2.5.0";
+import { renderDashboard } from "./views/dashboard.js?v=2.10.1";
+import { renderImportsView } from "./views/imports.js?v=2.9.0";
+import { renderProjectsList } from "./views/projects.js?v=2.9.0";
+import { renderProjectDetail } from "./views/detail.js?v=2.9.2";
+import { renderImpactGraphView } from "./views/impact_graph.js?v=2.10.0";
+import { renderTimesheetView } from "./views/timesheet.js?v=2.9.0";
+import { renderSettlementView } from "./views/settlement.js?v=2.9.0";
+import { renderGovernanceView } from "./views/governance.js?v=2.9.0";
+
+VIEW_META.impact = ["关联诊断", "看清公司共性漏洞，查明单项目卡点与责任人"];
 
 export function updateSidebarBadges() {
   const items = state.projectsCache || [];
@@ -34,7 +36,16 @@ export function updateSidebarBadges() {
 
 export function switchView(viewName, projectId) {
   state.currentView = viewName;
-  if (projectId) state.selectedProjectId = Number(projectId);
+  if (viewName === "impact") {
+    state.impactTab = projectId ? "project" : "portfolio";
+  }
+  if (projectId && Number(projectId) !== state.selectedProjectId) {
+    if (!state.scrollToLifecycle) {
+      state.selectedLifecycleStage = null;
+      state.selectedLifecycleCheck = null;
+    }
+    state.selectedProjectId = Number(projectId);
+  }
 
   document.querySelectorAll(".nav-item").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.view === viewName);
@@ -44,7 +55,11 @@ export function switchView(viewName, projectId) {
   });
   const meta = VIEW_META[viewName] || ["", ""];
   document.getElementById("page-title").textContent = meta[0];
-  document.getElementById("page-subtitle").textContent = meta[1];
+  const subtitle = document.getElementById("page-subtitle");
+  subtitle.hidden = viewName === "dashboard" || viewName === "detail";
+  subtitle.textContent = meta[1];
+  document.getElementById("btn-goto-imports").hidden = viewName === "detail";
+  document.getElementById("btn-open-ai-briefing").hidden = viewName === "detail";
 
   renderCurrentView();
 }
@@ -198,13 +213,14 @@ async function boot() {
   });
   setupGlobalSearchAndShortcuts();
 
-  document.querySelectorAll(".nav-item").forEach((btn) => {
+  document.querySelectorAll(".nav-item[data-view]").forEach((btn) => {
     btn.addEventListener("click", () => switchView(btn.dataset.view));
   });
   const gotoImpBtn = document.getElementById("btn-goto-imports");
   if (gotoImpBtn) gotoImpBtn.addEventListener("click", () => switchView("imports"));
 
   document.getElementById("btn-refresh").addEventListener("click", async () => {
+    state.impactPortfolioCache = null;
     await refreshProjectsCache();
     renderCurrentView();
     toast("数据已刷新", "info");

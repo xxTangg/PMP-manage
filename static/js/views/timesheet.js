@@ -1,6 +1,6 @@
 /** 零星工时补录、审核和归集。 */
 
-import { state, todayStr } from "../state.js?v=2.5.0";
+import { state, todayStr } from "../state.js?v=2.10.1";
 import { api, confirmAction, esc, fmtFullMoney, getOperator, refreshProjectsCache, toast } from "../api.js?v=2.5.0";
 
 let tsStatusFilter = "";
@@ -47,7 +47,7 @@ export async function renderTimesheetView() {
 
     <div class="card">
       <div class="card-header">
-        <h3>手工补录工时</h3>
+        <h2>手工补录工时</h2>
         <button class="btn btn-secondary btn-sm" id="btn-add-ts-row">+ 增加一行</button>
       </div>
       <div id="ts-quick-rows">
@@ -81,7 +81,7 @@ export async function renderTimesheetView() {
     <div class="card">
       <div class="card-header">
         <div>
-          <h3>工时审核与成本归集（共 ${allItems.length} 条 · 筛选命中 ${visibleItems.length} · 待审核 ${draftIds.length} · 异常 ${abnormalCount} · 待归集 ${unsettledApproved.length}）</h3>
+          <h2>工时审核与成本归集（共 ${allItems.length} 条 · 筛选命中 ${visibleItems.length} · 待审核 ${draftIds.length} · 异常 ${abnormalCount} · 待归集 ${unsettledApproved.length}）</h2>
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
           <select id="ts-project-filter" style="padding:4px 8px; border:1px solid var(--border-strong); border-radius:6px; font-size:12.5px; max-width:200px;">

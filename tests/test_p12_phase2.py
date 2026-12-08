@@ -29,35 +29,23 @@ class PhaseTwoTest(unittest.TestCase):
         result = self.imports.confirm_import(draft["draft_token"], data_as_of=cutoff, **options)
         return draft, result["projects"][0]["project_id"]
 
-    def test_old_schema_initialization_preserves_data_and_supports_import(self):
+    def test_lifecycle_schema_reopens_and_does_not_convert_previous_versions(self):
         _, pid = self.load_excel({"项目经营总表": [
-            ["项目编号", "项目名称", "目标成本", "实际成本"], ["OLD-1", "原项目", 500000, 10000],
+            ["项目编号", "项目名称", "目标成本", "实际成本"], ["NEW-1", "体检项目", 500000, 10000],
         ]})
-        removed = {
-            "projects": ("bid_budget", "contract_signed_date"),
-            "baseline_plans": ("cost_plan_periods_json", "approval_status", "linked_change_id", "unapproved_drift_json"),
-            "cost_and_cash_ledger": ("data_source_trust", "batch_as_of"),
-            "import_batches": ("data_source_trust",),
-            "change_and_risk_records": ("measure_status", "control_result"),
-        }
-        with self.db.transaction() as conn:
-            conn.execute("DROP TABLE labor_allocations")
-            conn.execute("DROP TABLE process_settlements")
-            for table, columns in removed.items():
-                for column in columns:
-                    conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
         updated = Database(str(self.path))
         self.queries = AnalyticsQuery(updated)
         self.imports = ExcelImportService(updated, self.queries)
         self.assertEqual(self.queries.list_projects()[0]["project"]["id"], pid)
         self.assertEqual(self.queries.get_dashboard()["kpi"]["total_actual_cost"], 10000)
         self.load_excel({"项目经营总表": [
-            ["项目编号", "项目名称", "投标预算", "实际成本"], ["OLD-1", "原项目", 600000, 20000],
+            ["项目编号", "项目名称", "投标预算", "实际成本"], ["NEW-1", "体检项目", 600000, 20000],
         ]}, "2026-05-31")
         self.assertEqual(self.queries.get_project_detail(pid)["metrics"]["bid_budget"], 600000)
-        self.assertEqual([row["rule_version"] for row in self.queries.get_project_detail(pid)["snapshots"]],
-                         ["2.5.0", "2.5.0"])
-        Database(str(self.path))
+        with self.db.transaction() as conn:
+            conn.execute("PRAGMA user_version = 270")
+        with self.assertRaisesRegex(ValueError, "旧版结构"):
+            Database(str(self.path))
 
     def test_labor_separate_replacement_and_four_crosschecks(self):
         project = ["项目编号", "L-1", "项目名称", "人工核查"]

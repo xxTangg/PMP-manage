@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+from base64 import b64decode
+from binascii import Error as Base64Error
+from pathlib import Path
+from uuid import uuid4
+
+from pmp.domain.process_engine import POLICY_LIFECYCLE_STAGES
+
 from collections import defaultdict
 from dataclasses import replace
 from datetime import date
@@ -49,6 +56,16 @@ from pmp.infra.repos import (
     SettlementRepo,
     TimesheetRepo,
 )
+
+
+_EVIDENCE_MEDIA = {
+    ".pdf": ("application/pdf", b"%PDF-"),
+    ".png": ("image/png", bytes.fromhex("89504e470d0a1a0a")),
+    ".jpg": ("image/jpeg", bytes.fromhex("ffd8ff")),
+    ".jpeg": ("image/jpeg", bytes.fromhex("ffd8ff")),
+    ".webp": ("image/webp", b"RIFF"),
+    ".gif": ("image/gif", b"GIF8"),
+}
 
 
 class ProjectCommands:
@@ -137,6 +154,7 @@ class ProjectCommands:
             contract_amount_excl_tax=float(payload.get("contract_amount_excl_tax") or 0),
             bid_budget=float(payload.get("bid_budget") or 0),
             contract_signed_date=str(payload.get("contract_signed_date") or ""),
+            formal_initiation_date=str(payload.get("formal_initiation_date") or ""),
             target_margin_rate=target_margin,
             project_manager=str(payload.get("project_manager") or "未指定"),
             sales_owner=str(payload.get("sales_owner") or ""),
@@ -222,6 +240,8 @@ class ProjectCommands:
             )
 
             updates: Dict[str, Any] = {"status": target_status}
+            if project.status == "商机筹备" and target_status == "已立项执行":
+                updates["formal_initiation_date"] = date.today().isoformat()
             if project_code is not None and project_code.strip():
                 updates["project_code"] = project_code.strip()
 
@@ -265,7 +285,7 @@ class ProjectCommands:
             project = ProjectRepo.get(conn, project_id)
             if not project:
                 raise KeyError(f"项目 ID {project_id} 不存在")
-            validate_not_sealed(project, "制定初始基线")
+            validate_not_sealed(project, "制定初始基线", SettlementRepo.get(conn, project_id))
             if BaselineRepo.get_current(conn, project_id):
                 raise RuleViolationError("RULE_BASELINE_APPROVAL_REQUIRED", "调整已批准基线须履行变更审批。")
             operator = str(payload.get("operator") or project.project_manager or "项目经理")
@@ -308,7 +328,7 @@ class ProjectCommands:
                 if not project:
                     raise KeyError(f"项目 ID {pid} 不存在")
                 validate_project_initiated(project, "工时填报")
-                validate_not_sealed(project, "工时填报")
+                validate_not_sealed(project, "工时填报", SettlementRepo.get(conn, pid), str(row.get("work_date") or ""))
                 hours = float(row.get("hours") or 0.0)
                 daily_rate = float(row.get("daily_rate") or 1200.0)
                 allocated = calculate_timesheet_allocation(hours, daily_rate)
@@ -400,7 +420,6 @@ class ProjectCommands:
                 if not project:
                     raise KeyError(f"项目 ID {pid} 不存在")
                 validate_project_initiated(project, "月度人工成本归集")
-                validate_not_sealed(project, "月度人工成本归集")
                 approved = [
                     t for t in TimesheetRepo.list(conn, project_id=pid, review_status="已审核")
                     if not t.settled_to_ledger
@@ -454,7 +473,8 @@ class ProjectCommands:
             if not payload.get("allow_uninitiated", False):
                 validate_project_initiated(project, f"录入{entry_type}")
             if entry_type in ("实际成本", "现金支出", "分包借款"):
-                validate_not_sealed(project, f"新增{entry_type}记录")
+                validate_not_sealed(project, f"新增{entry_type}记录", SettlementRepo.get(conn, project_id),
+                                    str(payload.get("occurred_date") or ""))
             acct_status = str(payload.get("accounting_status") or "").strip()
             if acct_status and acct_status not in ACCOUNTING_STATUSES:
                 raise RuleViolationError("RULE_INVALID_ACCT_STATUS", f"不支持的入账状态：{acct_status}")
@@ -490,7 +510,7 @@ class ProjectCommands:
             if not project:
                 raise KeyError(f"项目 ID {item.project_id} 不存在")
             if item.entry_type in ("实际成本", "现金支出", "分包借款"):
-                validate_not_sealed(project, f"作废{item.entry_type}记录")
+                validate_not_sealed(project, f"作废{item.entry_type}记录", SettlementRepo.get(conn, item.project_id), item.occurred_date)
             LedgerRepo.void(conn, ledger_id, operator or project.project_manager, reason or "手工纠错作废")
             pid = item.project_id
         return self.queries.get_project_detail(pid)
@@ -511,7 +531,7 @@ class ProjectCommands:
                 raise KeyError(f"项目 ID {project_id} 不存在")
             validate_project_initiated(project, f"发起{record_type}")
             if record_type == "变更申请":
-                validate_not_sealed(project, "新增变更申请")
+                validate_not_sealed(project, "新增变更申请", SettlementRepo.get(conn, project_id), str(payload.get("occurred_date") or ""))
 
             budget_delta = float(payload.get("impact_budget_delta") or 0.0)
             days_delta = int(payload.get("impact_days_delta") or 0)
@@ -560,6 +580,7 @@ class ProjectCommands:
                     co_departments=list(payload.get("co_departments") or []),
                     oa_ref=str(payload.get("oa_ref") or ""),
                     finding_key=str(payload.get("finding_key") or ""),
+                    occurred_date=str(payload.get("occurred_date") or ""),
                     operator=operator,
                 ),
                 operator=operator,
@@ -603,7 +624,7 @@ class ProjectCommands:
 
     @staticmethod
     def _apply_approved_change(conn, project: Project, record: ChangeAndRiskRecord, operator: str) -> dict:
-        validate_not_sealed(project, "登记批准变更并刷新基线")
+        validate_not_sealed(project, "登记批准变更并刷新基线", SettlementRepo.get(conn, record.project_id), record.occurred_date)
         baselines = BaselineRepo.list_by_project(conn, record.project_id)
         if any(plan.linked_change_id == record.id for plan in baselines):
             return {}
@@ -661,6 +682,13 @@ class ProjectCommands:
 
             scoped, _ = filter_ledgers_as_of(ledgers, date.today())
             updates = dict(payload)
+            for key in ("pre_acceptance_date", "final_acceptance_date", "settlement_completed_date", "archive_completed_date"):
+                if updates.get(key):
+                    updates[key] = date.fromisoformat(str(updates[key])).isoformat()
+            if updates.get("settlement_status") == "已完成" and not updates.get("settlement_completed_date"):
+                existing = SettlementRepo.get(conn, project_id)
+                if not existing or not existing.settlement_completed_date or "settlement_completed_date" in updates:
+                    raise RuleViolationError("RULE_REQUIRED_FIELD", "决算完成须填写实际完成日。")
             if "final_revenue" not in updates or updates["final_revenue"] is None:
                 recognized = sum(row.amount for row in effective_ledgers_for_type(scoped, "收入确认")[0])
                 updates["final_revenue"] = recognized if recognized > 0 else project.contract_amount
@@ -703,39 +731,81 @@ class ProjectCommands:
             )
         return self.queries.get_project_lifecycle(project_id)
 
+    @property
+    def evidence_dir(self) -> Path:
+        return Path(self.db.db_path).resolve().parent / "evidences"
+
+    def get_evidence_file(self, project_id: int, evidence_id: int) -> tuple[Path, str, str]:
+        with self.db.read_session() as conn:
+            evidence = EvidenceRepo.get(conn, evidence_id)
+        if not evidence or evidence.project_id != project_id or not evidence.attachment_token:
+            raise KeyError("证据原件不存在")
+        path = self.evidence_dir / evidence.attachment_token
+        if not path.is_file():
+            raise KeyError("证据原件不存在")
+        return path, evidence.attachment_name, _EVIDENCE_MEDIA[Path(evidence.attachment_name).suffix.lower()][0]
+
     def verify_evidence(self, project_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
-        """人工登记或核验流程节点证据（三态），保存后立即重算项目生命线与风险。"""
-        v_status = str(payload.get("verification_status") or "缺少证据待核实")
-        if v_status not in EVIDENCE_STATUSES:
-            raise RuleViolationError("RULE_INVALID_EVIDENCE_STATUS", f"不支持的证据核验状态：{v_status}")
-        stage_key = str(payload.get("stage_key") or "").strip()
-        ev_type = str(payload.get("evidence_type") or "").strip()
-        if not stage_key or not ev_type:
-            raise RuleViolationError("RULE_REQUIRED_FIELD", "流程节点标识与证据类型不能为空。")
-        with self.db.transaction() as conn:
-            project = ProjectRepo.get(conn, project_id)
-            if not project:
-                raise KeyError(f"项目 ID {project_id} 不存在")
-            operator = str(payload.get("operator") or project.project_manager or "项目经理")
-            EvidenceRepo.upsert(
-                conn,
-                EvidenceItem(
-                    id=payload.get("id"),
-                    project_id=project_id,
-                    stage_key=stage_key,
-                    evidence_type=ev_type,
-                    title=str(payload.get("title") or ev_type),
-                    verification_status=v_status,
-                    evidence_date=str(payload.get("evidence_date") or ""),
-                    related_milestone=str(payload.get("related_milestone") or ""),
-                    related_contract_no=str(payload.get("related_contract_no") or ""),
-                    oa_ref=str(payload.get("oa_ref") or ""),
-                    file_ref=str(payload.get("file_ref") or ""),
-                    note=str(payload.get("note") or ""),
-                    verified_by=operator,
-                ),
-                operator=operator,
-            )
+        status = str(payload.get("verification_status") or "缺少证据待核实")
+        if status not in EVIDENCE_STATUSES:
+            raise RuleViolationError("RULE_INVALID_EVIDENCE_STATUS", "证据核验状态无效。")
+        stage_key = str(payload.get("stage_key") or "")
+        check_key = str(payload.get("check_key") or "")
+        check = next((item for stage in POLICY_LIFECYCLE_STAGES if stage["key"] == stage_key
+                      for item in stage["checks"] if item["key"] == check_key), None)
+        if not check:
+            raise RuleViolationError("RULE_REQUIRED_FIELD", "请选择该步骤下的核查项。")
+        oa_ref, note = (str(payload.get(key) or "").strip() for key in ("oa_ref", "note"))
+        if status == "特批豁免" and not (oa_ref and note):
+            raise RuleViolationError("RULE_EXCEPTION_BASIS_REQUIRED", "特批须登记外部单号与核实说明。")
+        if status == "确认未完成" and not note:
+            raise RuleViolationError("RULE_REQUIRED_FIELD", "确认未完成须登记核实说明。")
+        encoded = str(payload.get("attachment_base64") or "")
+        attachment_path = None
+        if encoded:
+            name = Path(str(payload.get("attachment_name") or "").replace(chr(92), "/")).name
+            suffix = Path(name).suffix.lower()
+            if suffix not in _EVIDENCE_MEDIA or len(encoded) > 14_000_000:
+                raise RuleViolationError("RULE_INVALID_EVIDENCE_FILE", "请提供不超过 10 MB 的 PDF 或图片。")
+            try:
+                content = b64decode(encoded, validate=True)
+            except (ValueError, Base64Error) as exc:
+                raise RuleViolationError("RULE_INVALID_EVIDENCE_FILE", "附件内容无法读取。") from exc
+            if len(content) > 10 * 1024 * 1024 or not content.startswith(_EVIDENCE_MEDIA[suffix][1]):
+                raise RuleViolationError("RULE_INVALID_EVIDENCE_FILE", "文件类型与内容不符或超过 10 MB。")
+            if suffix == ".webp" and content[8:12] != b"WEBP":
+                raise RuleViolationError("RULE_INVALID_EVIDENCE_FILE", "图片内容无法读取。")
+        try:
+            with self.db.transaction() as conn:
+                project = ProjectRepo.get(conn, project_id)
+                if not project:
+                    raise KeyError(f"项目 ID {project_id} 不存在")
+                prior = EvidenceRepo.get(conn, payload["id"]) if payload.get("id") else None
+                if payload.get("id") and (not prior or (prior.project_id, prior.stage_key, prior.check_key)
+                                          != (project_id, stage_key, check_key)):
+                    raise KeyError("核查项证据不存在")
+                token = prior.attachment_token if prior else ""
+                attachment_name = prior.attachment_name if prior else ""
+                if encoded:
+                    self.evidence_dir.mkdir(parents=True, exist_ok=True)
+                    token, attachment_name = uuid4().hex, name
+                    attachment_path = self.evidence_dir / token
+                    attachment_path.write_bytes(content)
+                operator = str(payload.get("operator") or project.project_manager or "项目经理")
+                EvidenceRepo.record(conn, EvidenceItem(
+                    id=None, project_id=project_id, stage_key=stage_key, check_key=check_key,
+                    evidence_type=check["title"], title=str(payload.get("title") or check["title"]),
+                    verification_status=status,
+                    evidence_date=str(payload.get("evidence_date") or (prior.evidence_date if prior else "")),
+                    related_milestone=str(payload.get("related_milestone") or (prior.related_milestone if prior else "")),
+                    related_contract_no=str(payload.get("related_contract_no") or (prior.related_contract_no if prior else "")),
+                    file_ref=str(payload.get("file_ref") or (prior.file_ref if prior else "")),
+                    oa_ref=oa_ref, note=note, attachment_token=token, attachment_name=attachment_name,
+                ), operator=operator)
+        except Exception:
+            if attachment_path:
+                attachment_path.unlink(missing_ok=True)
+            raise
         return self.queries.get_project_detail(project_id)
 
     def create_entity_link(self, project_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -833,16 +903,18 @@ class ProjectCommands:
                         operator=operator or "项目经理",
                     )
                 elif adopt_action == "to_evidence":
-                    EvidenceRepo.upsert(
+                    stage = next((item for item in POLICY_LIFECYCLE_STAGES if item["key"] == updated.suggested_stage_key),
+                                 POLICY_LIFECYCLE_STAGES[6])
+                    EvidenceRepo.record(
                         conn,
                         EvidenceItem(
                             id=None,
                             project_id=pid,
-                            stage_key=updated.suggested_stage_key or "final_acceptance",
+                            stage_key=stage["key"],
+                            check_key=stage["checks"][0]["key"],
                             evidence_type=updated.title[:32],
                             title=updated.title,
-                            verification_status="已确认完成",
-                            evidence_date=date.today().isoformat(),
+                            verification_status="缺少证据待核实",
                             file_ref=updated.source_doc_name,
                             note=review_note or updated.content,
                             verified_by=operator or "项目经理",

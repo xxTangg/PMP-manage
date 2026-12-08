@@ -1,10 +1,11 @@
 /** 单项目体检：按三个经营问题视角组织（经营概况 / 变化复核 / 数据依据） */
 
-import { state, todayStr } from "../state.js?v=2.5.0";
+import { state, todayStr } from "../state.js?v=2.10.1";
 import { alertBadge, api, confirmAction, esc, fmtFullMoney, fmtMoney, getOperator, refreshProjectsCache, toast } from "../api.js?v=2.5.0";
-import { openAnomalyDrawer } from "../anomaly_drawer.js?v=2.5.0";
-import { renderSingleProjectCharts } from "../charts.js?v=2.5.0";
-import { buildProcessFlowchartSvg, resolveCurrentStage } from "../process_flowchart.js?v=2.7.0";
+import { openAnomalyDrawer } from "../anomaly_drawer.js?v=2.9.0";
+import { renderCostStructureChart, renderProjectGanttChart } from "../charts.js?v=2.9.0";
+import { operatingFindings, projectVerdict, renderOperatingFindings } from "../project_summary.js?v=2.9.0";
+import { renderMarkdown } from "../markdown.js?v=2.5.0";
 
 export async function renderProjectDetail(switchView) {
   if (!state.projectsCache.length) await refreshProjectsCache();
@@ -16,48 +17,46 @@ export async function renderProjectDetail(switchView) {
     return;
   }
 
-  // 兼容旧 tab 名映射到新三视角
-  if (!["overview", "changes", "evidence"].includes(state.detailTab)) {
-    state.detailTab = "overview";
-  }
-
+  const projectId = state.selectedProjectId;
+  const tab = state.detailTab;
   const [detail, forecastBundle] = await Promise.all([
-    api("/api/projects/" + state.selectedProjectId),
-    api("/api/projects/" + state.selectedProjectId + "/forecast").catch(() => null),
+    api("/api/projects/" + projectId),
+    tab === "overview" ? api("/api/projects/" + projectId + "/forecast").catch(() => null) : null,
   ]);
+  if (state.currentView !== "detail" || projectId !== state.selectedProjectId || tab !== state.detailTab) return;
   const p = detail.project;
   const m = detail.metrics;
   const bl = detail.current_baseline;
-  const srcLabel = (detail.source_summary && detail.source_summary.source_label) || `数据截止 ${m.as_of_date}`;
   const el = document.getElementById("view-detail");
 
   el.innerHTML = `
-    <div class="card" style="padding:12px 16px;">
-      <div class="filter-bar" style="margin-bottom:6px; justify-content:space-between;">
-        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-          <select id="detail-project-picker" style="min-width:260px; font-weight:600;">
+    <section class="card project-verdict" aria-labelledby="project-verdict-title">
+      <div class="project-verdict-header">
+        <div class="project-verdict-identity">
+          <h2 id="project-verdict-title">经营结论</h2>
+          ${alertBadge(m.overall_alert_level)}
+          <select id="detail-project-picker" aria-label="切换项目" title="${esc(p.name)}">
             ${state.projectsCache.map((x) => `<option value="${x.project.id}" ${x.project.id === p.id ? "selected" : ""}>[${esc(x.project.project_code || "未编号")}] ${esc(x.project.name)}</option>`).join("")}
           </select>
-          ${alertBadge(m.overall_alert_level)}
-          <span class="badge badge-status">${esc(p.status)}</span>
         </div>
-        <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button class="btn btn-primary btn-sm" id="btn-detail-upload">在线表格 / Excel 更新</button>
-          <button class="btn btn-secondary btn-sm" id="btn-detail-impact">风险影响链</button>
-          <button class="btn btn-secondary btn-sm" id="btn-detail-anomaly">异常摘要抽屉</button>
-          ${p.status === "已立项执行" ? `<button class="btn btn-secondary btn-sm" id="btn-detail-to-accept">进入验收</button>` : ""}
+        <div class="verdict-actions">
+          <button type="button" class="btn btn-primary btn-sm" id="btn-detail-upload">上传 / 粘贴更新</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-detail-diagnose">AI 诊断</button>
+        </div>
+      </div>
+      <p class="project-verdict-text">${esc(projectVerdict(detail))}</p>
+      <details class="detail-secondary">
+        <summary>项目操作</summary>
+        <div class="detail-secondary-actions">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-detail-anomaly">快览与风险跟踪</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-detail-impact">关联诊断</button>
+          ${p.status === "已立项执行" ? '<button class="btn btn-secondary btn-sm" id="btn-detail-to-accept">进入验收</button>' : ""}
           ${p.status !== "商机筹备" ? `<button class="btn btn-secondary btn-sm" id="btn-detail-to-settle">${p.status === "验收中" ? "前往决算封口" : "决算复盘"}</button>` : ""}
-          ${p.status === "商机筹备" ? `<button class="btn btn-danger btn-sm" id="btn-detail-delete-opp">删除商机</button>` : ""}
-          ${["已立项执行", "验收中", "决算中"].includes(p.status) ? `<button class="btn btn-danger btn-sm" id="btn-detail-terminate">终止项目</button>` : ""}
+          ${p.status === "商机筹备" ? '<button class="btn btn-danger btn-sm" id="btn-detail-delete-opp">删除商机</button>' : ""}
+          ${["已立项执行", "验收中", "决算中"].includes(p.status) ? '<button class="btn btn-danger btn-sm" id="btn-detail-terminate">终止项目</button>' : ""}
         </div>
-      </div>
-      <div class="meta-strip" style="margin-bottom:0;">
-        <span>甲方：<strong>${esc(p.customer_name || "未填")}</strong></span>
-        <span>项目经理：<strong>${esc(p.project_manager)}</strong>（${esc(p.branch)}）</span>
-        <span>类型：<strong>${esc(p.business_type)} · ${esc(p.scale_level)}</strong></span>
-        <span>数据来源：<strong>${esc(srcLabel)}</strong></span>
-      </div>
-    </div>
+      </details>
+    </section>
 
     ${p.status === "商机筹备" ? (() => {
       const reqFields = (state.meta.management_fields || []).filter((f) => {
@@ -81,13 +80,8 @@ export async function renderProjectDetail(switchView) {
           <input type="${inpType}" data-init-cf="${esc(f.field_key)}" value="${esc(cur)}" /></div>`;
       }).join("");
       return `
-      <div class="card" style="border-color:var(--primary);">
-        <div class="card-header">
-          <div>
-            <h3>商机转正式立项（第 7/8/9 条）</h3>
-            <div class="muted">请填写正式项目编号并确认首版基线。适用的管理字段可在体检时补充。</div>
-          </div>
-        </div>
+      <details class="card">
+        <summary>商机转正式立项</summary>
         <form id="form-initiate-project" class="form-grid">
           <div class="form-field"><label>正式项目编号 <span class="text-red">*</span></label><input name="project_code" required value="${esc(p.project_code || "")}" placeholder="例如：XM-2026-099" /></div>
           ${cfHtml}
@@ -101,10 +95,9 @@ export async function renderProjectDetail(switchView) {
             <button class="btn btn-primary btn-sm" type="submit">保存基线并转为正式立项</button>
           </div>
         </form>
-      </div>`;
+      </details>`;
     })() : ""}
 
-    <!-- 9 阶段制度生命线骨架（点击节点展开制度条款、阻塞项与三态证据核验） -->
     <div class="card" id="card-lifecycle-rail" style="padding:14px 18px;"></div>
 
     <div class="tabs">
@@ -118,11 +111,20 @@ export async function renderProjectDetail(switchView) {
 
   document.getElementById("detail-project-picker").addEventListener("change", (e) => {
     state.selectedProjectId = Number(e.target.value);
+    state.selectedLifecycleStage = null;
+    state.selectedLifecycleCheck = null;
     renderProjectDetail(switchView);
   });
   document.getElementById("btn-detail-upload").addEventListener("click", () => {
     state.importTargetProject = { id: p.id, project_code: p.project_code, name: p.name };
     switchView("imports");
+  });
+  document.getElementById("btn-detail-diagnose").addEventListener("click", async () => {
+    if (state.detailTab !== "overview") {
+      state.detailTab = "overview";
+      await renderProjectDetail(switchView);
+    }
+    renderAiDiagnosis(document.getElementById("ai-diagnosis"), p.id, document.getElementById("btn-detail-diagnose"));
   });
   document.getElementById("btn-detail-impact").addEventListener("click", () => switchView("impact", p.id));
   document.getElementById("btn-detail-anomaly").addEventListener("click", () => openAnomalyDrawer(p.id));
@@ -258,171 +260,173 @@ export async function renderProjectDetail(switchView) {
 
   const body = document.getElementById("detail-tab-body");
   const reload = () => renderProjectDetail(switchView);
-  renderLifecycleRail(document.getElementById("card-lifecycle-rail"), detail, reload);
+  const lifecycleCard = document.getElementById("card-lifecycle-rail");
+  renderLifecycleRail(lifecycleCard, detail, reload);
+  if (state.scrollToLifecycle) {
+    state.scrollToLifecycle = false;
+    lifecycleCard.querySelector("#lifecycle-stage-panel")?.scrollIntoView({ block: "start" });
+  }
   if (state.detailTab === "overview") renderOverviewPerspective(body, detail, forecastBundle ? forecastBundle.forecast : null, reload, switchView);
   else if (state.detailTab === "changes") renderChangesPerspective(body, detail, reload);
   else renderEvidencePerspective(body, detail, bl, reload, switchView);
 }
 
-/** 渲染 9 阶段交互式业务流程图与节点三态证据核验面板 */
+
 function renderLifecycleRail(cardEl, detail, reload) {
   if (!cardEl) return;
-  const p = detail.project;
-  const lc = detail.process_lifecycle;
-  if (!lc || !lc.stages) {
-    cardEl.style.display = "none";
-    return;
-  }
-  const stages = lc.stages;
-  const summary = lc.summary || {};
-  const currentStage = resolveCurrentStage(stages);
-  const activeStage = stages.find((s) => s.key === state.selectedLifecycleStage) || null;
-  const milestones = (detail.metrics.schedule && detail.metrics.schedule.milestones) || [];
-
-  const currentBannerCls = !currentStage ? ""
-    : (currentStage.status === "流程倒挂" || currentStage.status === "确认未完成") ? "is-danger"
-    : currentStage.status === "缺少证据待核实" ? "is-warn"
-    : currentStage.status === "已确认完成" ? "is-ok"
-    : "";
-
-  const totalApp = summary.total_applicable_stages || 0;
-  const doneCnt = summary.completed_stages || 0;
-  const pct = totalApp > 0 ? Math.round((doneCnt / totalApp) * 100) : 0;
-
+  const { project, process_lifecycle: lc } = detail;
+  const current = lc.current_stage;
+  const active = lc.stages.find((stage) => stage.key === state.selectedLifecycleStage);
+  const badge = (item) => "badge " + ({ green: "badge-ok", yellow: "badge-黄", orange: "badge-橙", red: "badge-红" }[item.color] || "badge-status");
+  const showChecks = (items) => items.map((check) => {
+    const expanded = state.selectedLifecycleCheck === check.key;
+    return `<article class="lc-check">
+      <button class="lc-check-toggle" type="button" data-lc-check="${esc(check.key)}" aria-expanded="${expanded}">
+        <strong>${esc(check.title)}${check.attachment ? " · 附件 " + check.attachment : ""}</strong>
+        <span class="${badge(check)}">${esc(check.status)}</span>
+      </button>
+      <p>${esc(check.fact)}${check.due_date ? " · 截止 " + esc(check.due_date) : ""}</p>
+      ${expanded ? evidenceFields(check, project.id, detail.metrics.schedule.milestones || []) : ""}
+    </article>`;
+  }).join("");
   cardEl.innerHTML = `
-    <div class="fc-header-row">
-      <div>
-        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-          <h3 style="margin:0; font-size:15px;">全生命周期业务流程图</h3>
-          ${currentStage ? `
-            <span class="fc-current-banner ${currentBannerCls}">
-              <span class="fc-current-dot"></span>
-              <span>当前所在：0${currentStage.order} ${esc(currentStage.name)}（${esc(currentStage.status)}）</span>
-            </span>
-          ` : ""}
-          <span class="muted" style="margin:0;">已完成 <strong>${doneCnt} / ${totalApp}</strong> 适用环节（${pct}%）</span>
-        </div>
-      </div>
-      <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
-        ${summary.inversion_count ? `<span class="badge badge-红">流程倒挂 ${summary.inversion_count}</span>` : ""}
-        ${summary.evidence_gap_count ? `<span class="badge badge-黄">缺证据待核实 ${summary.evidence_gap_count}</span>` : ""}
-        ${summary.sla_alert_count ? `<span class="badge badge-橙">时限提醒 ${summary.sla_alert_count}</span>` : ""}
-      </div>
+    <div class="card-header"><h2>12 步项目生命周期</h2><time class="muted">截止 ${esc(lc.as_of_date)}</time></div>
+    <div class="lc-stage-grid" aria-label="生命周期步骤">
+      ${lc.stages.map((stage) => {
+        const priorMissing = stage.order < current.order && stage.missing_count;
+        return `<button type="button" class="lc-stage${stage.inversion_count ? " lc-stage-inversion" : priorMissing ? " lc-stage-missing" : ""}"
+          data-lc-stage="${esc(stage.key)}" aria-expanded="${active?.key === stage.key}"
+          ${stage.key === current.key ? 'aria-current="step"' : ""}>
+          <strong>${stage.order} · ${esc(stage.name)}</strong>
+          <small>${stage.inversion_count ? `<span class="badge badge-红">倒挂 ${stage.inversion_count}</span>` : ""}
+            ${priorMissing ? `<span class="badge badge-黄">前置缺 ${priorMissing}</span>`
+              : stage.missing_count ? `缺 ${stage.missing_count} 项` : esc(stage.status)}</small>
+        </button>`;
+      }).join("")}
     </div>
-
-    <div class="fc-canvas-wrap">
-      ${buildProcessFlowchartSvg(lc, state.selectedLifecycleStage)}
-    </div>
-
-    <div class="fc-footer-hint">
-      <div class="fc-legend">
-        <span class="fc-legend-item"><span class="fc-legend-swatch" style="background:#059669;"></span>已完成</span>
-        <span class="fc-legend-item"><span class="fc-legend-swatch" style="background:#1d4ed8;"></span>进行中 / 当前位置</span>
-        <span class="fc-legend-item"><span class="fc-legend-swatch" style="background:#d97706;"></span>缺证据待核实（≠未完成）</span>
-        <span class="fc-legend-item"><span class="fc-legend-swatch" style="background:#dc2626;"></span>流程倒挂 / 阻断</span>
-        <span class="fc-legend-item"><span class="fc-legend-swatch" style="background:#cbd5e1;"></span>未到期 / 不适用</span>
-      </div>
-      <span>点击图中任意环节，可查看制度条款、阻塞依据并登记三态证据核验</span>
-    </div>
-
-    ${activeStage ? `
-      <div class="lifecycle-stage-panel">
-        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap; margin-bottom:8px;">
-          <div>
-            <strong>0${activeStage.order} · ${esc(activeStage.name)}</strong>
-            <span class="badge ${activeStage.status === "已确认完成" ? "badge-ok" : (activeStage.status === "流程倒挂" || activeStage.status === "确认未完成") ? "badge-红" : activeStage.status === "缺少证据待核实" ? "badge-黄" : activeStage.status === "进行中" ? "badge-蓝" : "badge-status"}" style="margin-left:6px;">${esc(activeStage.status)}</span>
-            <span class="muted" style="margin-left:8px;">${esc(activeStage.policy_clause)} · 责任角色：${esc(activeStage.owner_role)}</span>
-          </div>
-          <button type="button" class="btn btn-ghost btn-sm" id="btn-close-lc-stage">收起</button>
-        </div>
-        <div style="font-size:12.5px; color:var(--text-secondary); margin-bottom:8px;">${esc(activeStage.status_note || "")}</div>
-        ${(activeStage.blocking_issues || []).length ? `<div class="banner banner-red" style="margin-bottom:10px;"><div><strong>当前阻塞 / 倒挂提醒：</strong>${activeStage.blocking_issues.map((b) => `<div>• ${esc(b)}</div>`).join("")}</div></div>` : ""}
-        ${(activeStage.evidences || []).length ? `
-          <div style="margin-bottom:10px; font-size:12.5px;">
-            <strong>已登记证据（${activeStage.evidences.length}）：</strong>
-            ${activeStage.evidences.map((ev) => `<span class="badge ${ev.verification_status === "已确认完成" ? "badge-ok" : ev.verification_status === "确认未完成" ? "badge-红" : "badge-黄"}" style="margin-left:4px;">${esc(ev.evidence_type)} · ${esc(ev.verification_status)}${ev.file_ref ? ` (${esc(ev.file_ref)})` : ""}</span>`).join("")}
-          </div>
-        ` : ""}
-        ${activeStage.applicable ? `
-          <form id="form-verify-evidence" class="form-grid" style="margin-top:8px;">
-            <div class="form-field"><label>证据类型</label>
-              <input name="evidence_type" required value="${esc((activeStage.required_evidence && activeStage.required_evidence[0]) || activeStage.name + "确认材料")}" />
-            </div>
-            <div class="form-field"><label>核验结论（三态）</label>
-              <select name="verification_status">
-                <option value="已确认完成">已确认完成</option>
-                <option value="缺少证据待核实">缺少证据待核实</option>
-                <option value="确认未完成">确认未完成</option>
-              </select>
-            </div>
-            <div class="form-field"><label>关联里程碑（可选）</label>
-              <select name="related_milestone">
-                <option value="">不绑定特定里程碑</option>
-                ${milestones.map((ms) => `<option value="${esc(ms.name)}">${esc(ms.name)}</option>`).join("")}
-              </select>
-            </div>
-            <div class="form-field"><label>凭证/OA单号或文件名</label><input name="file_ref" placeholder="如 OA-YS-20260625.pdf" /></div>
-            <div class="form-field"><label>核验说明</label><input name="note" placeholder="补充说明或核实结果" /></div>
-            <div class="form-field" style="justify-content:flex-end;"><button type="submit" class="btn btn-primary btn-sm">保存核验并重算</button></div>
-          </form>
-        ` : ""}
-      </div>
-    ` : ""}
+    ${active ? `<section class="lifecycle-stage-panel" id="lifecycle-stage-panel">
+      <h3>${active.order} · ${esc(active.name)}</h3>
+      <div class="meta-strip"><span>${esc(active.policy_clause)}</span><span>责任角色 ${esc(active.owner_role)}</span>
+        <span>交接 ${esc(active.handoff_department)}</span></div>
+      ${active.tracks.length ? active.tracks.map((track) => `<section class="lc-track"><h4>${esc(track.name)}</h4>
+        ${showChecks(active.checks.filter((check) => check.track === track.key))}</section>`).join("") : showChecks(active.checks)}
+      <p class="muted">${esc(lc.working_days_note)}</p>
+    </section>` : ""}
   `;
+  cardEl.querySelectorAll("[data-lc-stage]").forEach((btn) => btn.addEventListener("click", () => {
+    state.selectedLifecycleStage = active?.key === btn.dataset.lcStage ? null : btn.dataset.lcStage;
+    state.selectedLifecycleCheck = null;
+    renderLifecycleRail(cardEl, detail, reload);
+    cardEl.querySelector(`[data-lc-stage="${btn.dataset.lcStage}"]`)?.focus();
+  }));
+  cardEl.querySelectorAll("[data-lc-check]").forEach((btn) => btn.addEventListener("click", () => {
+    state.selectedLifecycleCheck = state.selectedLifecycleCheck === btn.dataset.lcCheck ? null : btn.dataset.lcCheck;
+    renderLifecycleRail(cardEl, detail, reload);
+    cardEl.querySelector(`[data-lc-check="${btn.dataset.lcCheck}"]`)?.focus();
+  }));
+  const form = cardEl.querySelector(".lc-evidence-form");
+  if (!form) return;
+  bindEvidenceForm(form, project.id, active.key, reload);
+}
 
-  const toggleStage = (k) => {
-    state.selectedLifecycleStage = state.selectedLifecycleStage === k ? null : k;
-    renderLifecycleRail(cardEl, detail, reload);
-  };
-  cardEl.querySelectorAll("[data-lc-stage]").forEach((node) => {
-    node.addEventListener("click", () => toggleStage(node.dataset.lcStage));
-    node.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        toggleStage(node.dataset.lcStage);
-      }
-    });
+function bindEvidenceForm(form, projectId, stageKey, reload) {
+  const fileInput = form.querySelector('input[type="file"]');
+  let pastedFile;
+  fileInput.addEventListener("change", () => {
+    pastedFile = null;
+    form.querySelector("output").textContent = fileInput.files[0]?.name || "";
   });
-  document.getElementById("btn-close-lc-stage")?.addEventListener("click", () => {
-    state.selectedLifecycleStage = null;
-    renderLifecycleRail(cardEl, detail, reload);
+  form.querySelector(".lc-paste").addEventListener("paste", (event) => {
+    const file = Array.from(event.clipboardData.files).find((item) => item.type.startsWith("image/"));
+    if (!file) return;
+    event.preventDefault();
+    pastedFile = file;
+    fileInput.value = "";
+    form.querySelector("output").textContent = file.name || "剪贴板截图";
   });
-  const formEv = document.getElementById("form-verify-evidence");
-  if (formEv && activeStage) {
-    formEv.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const fd = new FormData(formEv);
-      try {
-        await api(`/api/projects/${p.id}/evidences/verify`, {
-          method: "POST",
-          body: JSON.stringify({
-            stage_key: activeStage.key,
-            evidence_type: fd.get("evidence_type"),
-            verification_status: fd.get("verification_status"),
-            related_milestone: fd.get("related_milestone") || "",
-            file_ref: fd.get("file_ref") || "",
-            note: fd.get("note") || "",
-            evidence_date: todayStr(),
-            operator: getOperator(),
-          }),
+  const statusInput = form.elements.verification_status;
+  statusInput.addEventListener("change", () => {
+    form.elements.oa_ref.required = statusInput.value === "特批豁免";
+    form.elements.note.required = ["确认未完成", "特批豁免"].includes(statusInput.value);
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const fields = new FormData(form);
+    const status = statusInput.value;
+    const file = pastedFile || fileInput.files[0];
+    const payload = {
+      stage_key: stageKey, check_key: state.selectedLifecycleCheck, verification_status: status,
+      file_ref: fields.get("file_ref"), oa_ref: fields.get("oa_ref"), note: fields.get("note"),
+      evidence_date: fields.get("evidence_date"), related_milestone: fields.get("related_milestone"),
+      operator: getOperator(),
+    };
+    if (fields.get("reference_id")) payload.id = Number(fields.get("reference_id"));
+    if (status === "缺少证据待核实" && !file && !payload.file_ref && !payload.oa_ref && !payload.note) {
+      toast("请选择原件或填写凭据。", "info");
+      return;
+    }
+    const button = form.querySelector('button[type="submit"]');
+    button.disabled = true;
+    try {
+      if (file) {
+        if (file.size > 10 * 1024 * 1024) throw new Error("原件须不超过 10 MB。");
+        payload.attachment_name = file.name || "截图.png";
+        payload.attachment_base64 = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result.split(",", 2)[1]);
+          reader.onerror = () => reject(new Error("无法读取原件。"));
+          reader.readAsDataURL(file);
         });
-        toast("证据核验已保存，系统已重新计算生命线与风险状态");
-        await refreshProjectsCache();
-        reload();
-      } catch (err) { toast(err.message, "err"); }
-    });
-  }
+      }
+      await api(`/api/projects/${projectId}/evidences/verify`, { method: "POST", body: JSON.stringify(payload) });
+      await refreshProjectsCache();
+      await reload();
+      toast(status === "缺少证据待核实" ? "凭据已登记，等待人工核实" : "核实结果已保存，项目体检已重算");
+    } catch (error) {
+      toast(error.message, "err");
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
+function evidenceFields(check, projectId, milestones) {
+  const files = check.evidences.filter((item) => item.attachment_name || item.file_ref);
+  return `
+    ${check.evidences.length ? `<ul class="lc-evidence-list">${check.evidences.map((ev) => {
+      const link = `/api/projects/${projectId}/evidences/${ev.id}/file`;
+      return `<li><strong>${esc(ev.verification_status)}</strong> ${esc(ev.oa_ref || "")}
+        ${esc(ev.attachment_name || ev.file_ref || "")}
+        ${ev.attachment_name ? `<a href="${link}" target="_blank" rel="noopener">预览</a> <a href="${link}?download=true">下载</a>` : ""}
+        ${esc(ev.note || "")}<small class="muted">${esc(ev.verified_at || ev.created_at)} ${esc(ev.verified_by || "")}</small></li>`;
+    }).join("")}</ul>` : ""}
+    ${(check.applicable || check.key === "incident") ? `<form class="lc-evidence-form form-grid">
+      <label class="form-field">操作<select name="verification_status">
+        <option>缺少证据待核实</option><option>已确认完成</option><option>确认未完成</option><option>特批豁免</option>
+      </select></label>
+      <label class="form-field">原件 <input type="file" accept=".pdf,.png,.jpg,.jpeg,.gif,.webp">
+        <span class="lc-paste" tabindex="0">在此粘贴截图</span><output aria-live="polite"></output></label>
+      <label class="form-field">文件名引用<input name="file_ref"></label>
+      <label class="form-field">引用已登记证据<select name="reference_id">
+        <option value="">请选择</option>${files.map((ev) => `<option value="${ev.id}">#${ev.id} ${esc(ev.attachment_name || ev.file_ref)}</option>`).join("")}
+      </select></label>
+      <label class="form-field">原事实发生日<input type="date" name="evidence_date"></label>
+      <label class="form-field">相关里程碑<select name="related_milestone">
+        <option value="">请选择</option>${milestones.map((m) => `<option value="${esc(m.name)}">${esc(m.name)}</option>`).join("")}
+      </select></label>
+      <label class="form-field">外部审批单号<input name="oa_ref"></label>
+      <label class="form-field">核实说明<input name="note"></label>
+      <div><button type="submit" class="btn btn-primary btn-sm">保存并重算</button></div>
+    </form>` : ""}
+  `;
 }
 
 /** 渲染第三层 DeepSeek 情景推演结果面板 */
 function renderAiForecastResult(panelEl, project, aiData, reload) {
   if (!panelEl) return;
+  panelEl.hidden = !aiData;
   if (!aiData) {
-    panelEl.innerHTML = `
-      <div style="font-size:12.5px; color:var(--text-secondary); line-height:1.6;">
-        点击右上角「<strong>生成 DeepSeek 情景推演</strong>」，系统将把上方已核对的 6 维确定性趋势证据包与历史正反案例提交 DeepSeek，推演未来 30~90 天不干预后果，并生成<strong>项目经理 / 销售 / 财务</strong>分角色可执行动作（支持一键转为整改跟踪项）。
-      </div>
-    `;
+    panelEl.replaceChildren();
     return;
   }
 
@@ -437,7 +441,7 @@ function renderAiForecastResult(panelEl, project, aiData, reload) {
       <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
         <span style="font-weight:600; font-size:13.5px;">DeepSeek 情景推演与干预方案</span>
         <span class="badge ${verdictCls}">${esc(aiData.trajectory_verdict || "—")}</span>
-        <span class="muted" style="font-size:12px;">模型 ${esc(aiData.model || "deepseek")} · ${(aiData.latency_ms / 1000).toFixed(1)}s · 严格绑定证据包</span>
+        <span class="muted" style="font-size:12px;">模型 ${esc(aiData.model || "deepseek")} · ${(aiData.latency_ms / 1000).toFixed(1)}s</span>
       </div>
       ${rect ? `<button type="button" class="btn btn-primary btn-sm" id="btn-adopt-forecast-rect">采纳建议转为整改跟踪项</button>` : ""}
     </div>
@@ -514,314 +518,194 @@ function renderAiForecastResult(panelEl, project, aiData, reload) {
 }
 
 /** 视角 1：经营概况（核心 KPI -> 四算商业双轨漏斗 -> 当前异常 -> 未来 30~60 天趋势预判） */
-function renderOverviewPerspective(container, detail, forecast, reload, switchView) {
-  const p = detail.project;
+function renderFinanceCard(container, detail) {
   const m = detail.metrics;
-  const findings = detail.findings || [];
-  const gaps = detail.data_gaps || [];
-  const correlations = detail.correlations || [];
-  const lc = detail.latest_change || null;
-  const riskChangeMap = {};
-  if (lc && lc.risk_changes) {
-    lc.risk_changes.forEach((rc) => { riskChangeMap[rc.finding_key] = rc; });
+  const dp = m.dual_profit_view;
+  const signedMoney = (amount) => (amount > 0 ? "+" : "") + fmtMoney(amount);
+  const tabs = container.querySelectorAll("[data-finance-tab]");
+  const panel = container.querySelector("#finance-content");
+  const bridgeItems = [...dp.bridge_items].sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
+  const bridgeItem = (item) => `<li><span>${esc(item.item)}</span><strong>${signedMoney(item.amount)}</strong></li>`;
+  const steps = (items) => `<dl class="finance-steps">${items.map(([label, amount]) =>
+    `<div><dt>${label}</dt><dd>${amount == null ? "待补" : fmtMoney(amount)}</dd></div>`).join("")}</dl>`;
+  function show(key) {
+    tabs.forEach((tab) => tab.setAttribute("aria-pressed", String(tab.dataset.financeTab === key)));
+    panel.innerHTML = key === "profit" ? `
+      <dl class="finance-totals">
+        <div><dt>财务已入账利润</dt><dd>${fmtMoney(dp.financial_basis.profit)}</dd></div>
+        <div><dt>经营测算利润${dp.management_basis.eac_included ? "" : "（缺剩余成本）"}</dt><dd>${fmtMoney(dp.management_basis.profit)}</dd></div>
+        <div><dt>利润差额</dt><dd>${signedMoney(dp.profit_gap)}</dd></div>
+      </dl>
+      ${bridgeItems.length ? `<ul class="finance-differences">${bridgeItems.slice(0, 3).map(bridgeItem).join("")}</ul>` : ""}
+      ${bridgeItems.length > 3 ? `<details><summary>其他差额</summary><ul class="finance-differences">${bridgeItems.slice(3).map(bridgeItem).join("")}</ul></details>` : ""}
+    ` : `
+      <h3>成本四算</h3>
+      ${steps([["投标预算", m.bid_budget || null], ["立项目标成本", m.has_budget ? m.target_cost : null],
+        ["累计同期计划", m.period_plan.cum_planned_cost_to_date], ["累计实际成本", m.actual_cost]])}
+      <h3>商业回款</h3>
+      ${steps([["申报结算", m.commercial_funnel.submitted_settlement_amount], ["审定结算", m.commercial_funnel.approved_settlement_amount],
+        ["累计确收", m.commercial_funnel.recognized_revenue], ["累计开票", m.commercial_funnel.invoiced_amount],
+        ["到期应收", m.receivable.assessment_status === "evaluated" ? m.commercial_funnel.planned_receivable_to_date : null],
+        ["累计实收", m.commercial_funnel.received_amount]])}
+    `;
   }
+  show("profit");
+  tabs.forEach((tab) => tab.addEventListener("click", () => show(tab.dataset.financeTab)));
+  const costs = container.querySelector("#cost-structure");
+  costs.addEventListener("toggle", () => {
+    if (costs.open) renderCostStructureChart("chart-cost-structure", m);
+  });
+}
 
-  const fc = forecast || null;
-  const conf = (fc && fc.confidence) || null;
-  const verdictCls = fc ? (fc.trajectory_verdict === "加速恶化" ? "badge-红" : fc.trajectory_verdict === "隐性滑坡" ? "badge-橙" : fc.trajectory_verdict === "良性可控" ? "badge-ok" : "badge-status") : "badge-status";
-  const confCls = conf ? (conf.code === "high" ? "badge-ok" : conf.code === "medium" ? "badge-黄" : "badge-status") : "badge-status";
-  const dimStatusCls = (st) => st === "恶化" ? "badge-红" : st === "关注" ? "badge-黄" : st === "可控" ? "badge-ok" : "badge-status";
-  const cachedAi = state.aiForecastCache[p.id] || null;
-
-  const renderAnalogueItems = (items, emptyText) => {
-    if (!items || !items.length) return `<div class="muted" style="font-size:12.5px;">${emptyText}</div>`;
-    return items.map((it) => `
-      <div class="analogue-item">
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:3px;">
-          <button type="button" class="analogue-link" data-jump-project="${it.project_id}">[${esc(it.project_code)}] ${esc(it.name)}</button>
-          <span class="badge badge-status" style="flex-shrink:0;">相似度 ${it.similarity_score}分</span>
-        </div>
-        <div class="muted" style="font-size:11.5px; margin-bottom:3px;">${esc((it.match_reasons || []).join(" · "))} · ${esc(it.status)}</div>
-        <div style="color:var(--text-secondary); line-height:1.45;">${esc(it.retrospective_notes)}</div>
-        ${(it.profit_variance_reasons && it.profit_variance_reasons.length) ? `<div class="muted" style="font-size:11.5px; margin-top:3px;">决算归因：${esc(it.profit_variance_reasons.join("、"))}</div>` : ""}
-      </div>
-    `).join("");
-  };
-
-  const renderFunnelSteps = (steps) => steps.map(([label, amount, note, highlight], idx) => `
-    ${idx > 0 ? `<span class="funnel-arrow" aria-hidden="true">→</span>` : ""}
-    <div class="funnel-step">
-      <div class="funnel-step-label">${esc(label)}</div>
-      <div class="funnel-value ${highlight || ""}">${amount == null ? `<span class="muted" style="font-weight:500;">待补齐</span>` : fmtMoney(amount)}</div>
-      ${note ? `<div class="funnel-step-note" title="${esc(note)}">${esc(note)}</div>` : ""}
-    </div>
-  `).join("");
-
-  const costTrackSteps = [
-    ["投标预算", m.bid_budget || null, ""],
-    [`目标成本 v${detail.current_baseline?.version || "—"}`, m.has_budget ? m.target_cost : null, detail.current_baseline?.version > 1 ? `v1 ${fmtMoney(m.original_target_cost)}` : ""],
-    ["累计同期计划", m.period_plan.cum_planned_cost_to_date, m.period_plan.period_plan_variance_pct == null ? "" : `偏差 ${m.period_plan.period_plan_variance_pct}%`],
-    ["累计实际成本", m.actual_cost, m.eac_reliable ? `EAC ${fmtMoney(m.eac_cost)}` : "缺ETC未预测", m.actual_cost_alert_level === "红" ? "text-red" : m.actual_cost_alert_level === "橙" ? "text-orange" : ""],
-  ];
-
-  const commercialTrackSteps = [
-    ["申报结算", m.commercial_funnel.submitted_settlement_amount, ""],
-    ["审定结算", m.commercial_funnel.approved_settlement_amount, m.commercial_funnel.deduction_rate_pct == null ? "" : `审减 ${m.commercial_funnel.deduction_rate_pct}%`],
-    ["累计确收", m.commercial_funnel.recognized_revenue, ""],
-    ["累计开票", m.commercial_funnel.invoiced_amount, ""],
-    ["到期应收", m.receivable.assessment_status === "evaluated" ? m.commercial_funnel.planned_receivable_to_date : null, m.receivable.assessment_status === "evaluated" && m.commercial_funnel.total_overdue_amount > 0 ? `逾期 ${fmtMoney(m.commercial_funnel.total_overdue_amount)}` : "", m.commercial_funnel.total_overdue_amount > 0 ? "text-red" : ""],
-    ["累计实收", m.commercial_funnel.received_amount, `净现金流 ${fmtMoney(m.net_cash_flow)}`],
-  ];
-
-  const dp = m.dual_profit_view || null;
-  const dualProfitHtml = dp ? `
-    <div class="card">
-      <div class="card-header">
-        <div>
-          <h3>财务口径 vs 项目经营测算口径 · 利润差额桥</h3>
-          <div class="muted">并列展示财务已入账、业务已发生未入账与 ETC 估算，逐项解释利润差额来源</div>
-        </div>
-        <span class="badge ${dp.profit_gap < 0 ? "badge-红" : "badge-ok"}">双口径利润差额：${dp.profit_gap >= 0 ? "+" : ""}${fmtMoney(dp.profit_gap)}</span>
-      </div>
-      <div class="profit-bridge-grid">
-        <div class="profit-bridge-box">
-          <div class="profit-bridge-box-title">${esc(dp.financial_basis.label)}</div>
-          <div class="profit-bridge-box-val ${dp.financial_basis.profit < 0 ? "text-red" : ""}">${fmtMoney(dp.financial_basis.profit)}</div>
-          <div class="profit-bridge-box-sub">已入账收入 ${fmtMoney(dp.financial_basis.revenue)} − 已入账成本 ${fmtMoney(dp.financial_basis.cost)}</div>
-        </div>
-        <div class="profit-bridge-box">
-          <div class="profit-bridge-box-title">${esc(dp.management_basis.label)}</div>
-          <div class="profit-bridge-box-val ${dp.management_basis.profit < 0 ? "text-red" : ""}">${fmtMoney(dp.management_basis.profit)}</div>
-          <div class="profit-bridge-box-sub">合同/测算收入 ${fmtMoney(dp.management_basis.revenue)} − 全口径成本 ${fmtMoney(dp.management_basis.cost)}</div>
-        </div>
-        <div class="profit-bridge-box">
-          <div class="profit-bridge-box-title">成本三态拆分</div>
-          <div class="profit-bridge-box-val">${fmtMoney(dp.cost_states.incurred_unbooked_cost)}</div>
-          <div class="profit-bridge-box-sub">已发生未入账 · 已入账 ${fmtMoney(dp.cost_states.financial_booked_cost)} · ETC ${dp.cost_states.etc_cost == null ? "缺失" : fmtMoney(dp.cost_states.etc_cost)}</div>
-        </div>
-      </div>
-      ${(dp.bridge_items || []).length ? `
-        <div class="table-wrap"><table>
-          <thead><tr><th>差额调节项</th><th>口径类别</th><th class="num">对利润影响</th></tr></thead>
-          <tbody>${dp.bridge_items.map((it) => `<tr>
-            <td>${esc(it.item)}</td>
-            <td><span class="badge badge-status">${esc(it.direction)}</span></td>
-            <td class="num ${it.amount < 0 ? "text-red" : "text-green"}">${it.amount >= 0 ? "+" : ""}${fmtMoney(it.amount)}</td>
-          </tr>`).join("")}</tbody>
-        </table></div>
-      ` : `<div class="muted">财务已入账口径与经营测算口径当前一致，无未入账或估算差额。</div>`}
-    </div>
-  ` : "";
-
-  container.innerHTML = `
-    <!-- 核心经营 4 指标（高管 3 秒速览） -->
-    <div class="kpi-grid">
-      <div class="kpi-card">
-        <div class="kpi-label">合同额 / 累计确收</div>
-        <div class="kpi-value">${m.has_contract ? fmtMoney(m.contract_amount) : "待补齐"}</div>
-        <div class="kpi-sub">累计确收 ${fmtMoney(m.commercial_funnel.recognized_revenue)}</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">预计毛利率</div>
-        <div class="kpi-value ${m.margin_alert ? "text-red" : ""}">${m.estimated_margin_reliable ? `${m.estimated_margin_rate}%` : "未评估"}</div>
-        <div class="kpi-sub">控制线 ${m.target_margin_rate}% · ${esc(m.margin_status)}</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">逾期回款 / 净现金流</div>
-        <div class="kpi-value ${m.receivable.total_overdue_amount > 0 ? "text-red" : ""}">${fmtMoney(m.receivable.total_overdue_amount)}</div>
-        <div class="kpi-sub">实收 ${fmtMoney(m.commercial_funnel.received_amount)} · 净现金流 ${fmtMoney(m.net_cash_flow)}</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">进度与里程碑</div>
-        <div class="kpi-value ${m.schedule.alert_level === "红" ? "text-red" : m.schedule.alert_level === "橙" ? "text-orange" : ""}">${m.schedule.max_milestone_delay_days > 0 ? `延期 ${m.schedule.max_milestone_delay_days}天` : (m.schedule.assessment_status === "data_missing" ? "未评估" : `${m.schedule.delay_ratio_pct >= 0 ? "+" : ""}${m.schedule.delay_ratio_pct}%`)}</div>
-        <div class="kpi-sub">${esc(m.schedule.label)}</div>
-      </div>
-    </div>
-
-    ${dualProfitHtml}
-
-    <!-- 四算联动与商业漏斗（双轨流式布局，消除 10 卡嵌套噪音） -->
-    <div class="card">
-      <div class="card-header">
-        <h3>四算联动与商业漏斗</h3>
-        <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
-          ${[["成本", "cost_trust"], ["确收", "revenue_trust"], ["开票", "invoice_trust"], ["实收", "receipt_trust"]]
-            .filter(([, key]) => m.trust_summary[key]).map(([label, key]) => `
-              <span class="badge ${m.trust_summary[key] === "财资部确认" ? "badge-ok" : "badge-status"}">${label}·${esc(m.trust_summary[key])}</span>`).join("")}
-        </div>
-      </div>
-      <div class="funnel-tracks">
-        <div class="funnel-track">
-          <div class="funnel-track-label">成本四算<span class="muted" style="font-weight:400;">控本链路</span></div>
-          <div class="funnel-steps">${renderFunnelSteps(costTrackSteps)}</div>
-        </div>
-        <div class="funnel-track">
-          <div class="funnel-track-label">商业回款<span class="muted" style="font-weight:400;">收现漏斗</span></div>
-          <div class="funnel-steps">${renderFunnelSteps(commercialTrackSteps)}</div>
-        </div>
-      </div>
-      <div class="muted" style="margin-top:8px;">${esc(m.margin_calculation_basis)}</div>
-    </div>
-
-    ${gaps.length ? `
-      <div class="banner banner-yellow">
-        <div>
-          <strong>数据完整性提醒（缺失项未直接认定违规）：</strong>
-          ${gaps.map((g) => `<div style="margin-top:2px;">• <strong>${esc(g.field)}</strong>：${esc(g.message)}</div>`).join("")}
-        </div>
-      </div>
-    ` : ""}
-
-    <div class="card">
-      <div class="card-header">
-        <h3>当前经营异常（${findings.length} 项）</h3>
-        <span class="muted">默认展开重点异常，点击其余项可查看完整依据与制度条款</span>
-      </div>
-      ${findings.length === 0 ? `<div class="empty-state" style="padding:16px;">当前已评估维度未发现达到预警阈值的经营异常。</div>` : `
-        <div class="finding-list">
-          ${findings.map((f, idx) => {
-            const rc = riskChangeMap[f.finding_key] || null;
-            const impactText = f.impact_amount > 0 ? `涉及 ${fmtMoney(f.impact_amount)}` : (f.risk_type === "进度风险" ? `偏差 ${f.impact_metric_value}天` : "");
-            return `
-              <details class="finding-item" ${idx === 0 ? "open" : ""}>
-                <summary class="finding-summary">
-                  <div class="finding-summary-main">
-                    ${alertBadge(f.alert_level)}
-                    <strong>${esc(f.risk_type)}</strong>
-                    <span style="color:var(--border-strong);">｜</span>
-                    <span>${esc(f.title)}</span>
-                    ${impactText ? `<span style="color:var(--border-strong);">｜</span><span class="${f.alert_level === "红" ? "text-red" : ""}">${esc(impactText)}</span>` : ""}
-                    ${rc ? `<span class="badge badge-status">${esc(rc.status)}</span>` : ""}
-                  </div>
-                  <span class="finding-chevron">▶</span>
-                </summary>
-                <div class="finding-body">
-                  <div><span class="finding-row-label">异常事实与影响：</span>${esc(f.fact)} ${esc(f.impact)}</div>
-                  <div><span class="finding-row-label">计算依据：</span>${esc(f.calculation_basis)}</div>
-                  <div><span class="finding-row-label">制度依据：</span><code>${esc(f.policy_clause)}</code>（督办：${esc(f.supervision_level)}）</div>
-                  <div><span class="finding-row-label">数据来源：</span><span class="muted">${esc((f.source_refs || []).join("；"))}</span></div>
-                  <div><span class="finding-row-label">核查方向：</span>${esc((f.verify_actions || []).join("；"))}</div>
-                </div>
-              </details>
-            `;
-          }).join("")}
-        </div>
-      `}
-      ${correlations.length ? `
-        <div class="sub-panel" style="margin-top:12px;">
-          <h4>关联风险核查提示</h4>
-          ${correlations.map((c) => `<div style="font-size:12.5px; margin-bottom:6px;"><strong>${esc(c.pattern)}</strong>：${esc(c.verify_direction)} <span class="muted">（${esc(c.hypothesis_to_verify)}）</span></div>`).join("")}
-        </div>
-      ` : ""}
-    </div>
-
-    ${fc ? `
-      <div class="card forecast-card" id="card-trend-forecast">
-        <div class="card-header">
-          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-            <h3>未来 30~60 天趋势预判与历史镜鉴</h3>
-            <span class="badge ${verdictCls}">${esc(fc.trajectory_verdict)}（滑坡分 ${fc.slippage_score}）</span>
-            <span class="badge ${confCls}">${esc(conf.level)}</span>
-          </div>
-          <button type="button" class="btn btn-primary btn-sm" id="btn-run-ai-forecast">${cachedAi ? "重新生成 DeepSeek 推演" : "生成 DeepSeek 情景推演"}</button>
-        </div>
-
-        <div class="forecast-confidence-bar">
-          <strong>趋势置信度依据：</strong>${esc(conf.reason)}
-          ${(fc.not_extrapolated_dimensions && fc.not_extrapolated_dimensions.length) ? ` · <span style="color:var(--yellow-fg); font-weight:600;">暂不强外推维度：${esc(fc.not_extrapolated_dimensions.join("、"))}</span>` : ""}
-        </div>
-
-        <div class="forecast-dim-grid">
-          ${(fc.dimension_list || []).map((d) => `
-            <div class="forecast-dim-item ${d.status === "恶化" ? "is-bad" : d.status === "关注" ? "is-warn" : ""}">
-              <div class="forecast-dim-head">
-                <span class="forecast-dim-title">${esc(d.dimension)}</span>
-                <span class="badge ${dimStatusCls(d.status)}">${esc(d.status)}</span>
-              </div>
-              <div class="forecast-dim-summary">${esc(d.summary)}</div>
-            </div>
-          `).join("")}
-        </div>
-
-        <div class="grid-2" style="margin-bottom:14px;">
-          <div class="sub-panel" style="margin-top:0;">
-            <h4>历史同类反面教训（${(fc.historical_analogues.negative_lessons || []).length}）</h4>
-            ${renderAnalogueItems(fc.historical_analogues.negative_lessons, "历史库暂无同类反面案例")}
-          </div>
-          <div class="sub-panel" style="margin-top:0;">
-            <h4>历史同类正面标杆（${(fc.historical_analogues.positive_benchmarks || []).length}）</h4>
-            ${renderAnalogueItems(fc.historical_analogues.positive_benchmarks, "历史库暂无同类正面标杆")}
-          </div>
-        </div>
-
-        <div class="sub-panel" id="ai-forecast-panel" style="margin-top:0;"></div>
-      </div>
-    ` : ""}
-
-    <div class="grid-2">
-      <div class="card">
-        <div class="card-header">
-          <h3>成本与利润预测</h3>
-          <span class="muted">${m.eac_reliable ? "含剩余完工预测" : "缺 ETC，按已发生成本展示"}</span>
-        </div>
-        <div id="chart-single-forecast" class="chart-box-sm"></div>
-      </div>
-      <div class="card">
-        <div class="card-header">
-          <h3>成本分项预算偏差</h3>
-          <span class="muted">主要超支：${esc(m.top_overrun_category)}</span>
-        </div>
-        <div id="chart-cost-structure" class="chart-box-sm"></div>
-      </div>
-    </div>
-  `;
-
-  renderSingleProjectCharts("chart-single-forecast", "chart-cost-structure", m);
-
-  if (fc) {
-    const aiPanel = document.getElementById("ai-forecast-panel");
-    renderAiForecastResult(aiPanel, p, cachedAi, reload);
-
-    container.querySelectorAll("[data-jump-project]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.selectedProjectId = Number(btn.dataset.jumpProject);
-        state.detailTab = "overview";
-        switchView("detail", state.selectedProjectId);
-      });
-    });
-
-    const runBtn = document.getElementById("btn-run-ai-forecast");
-    if (runBtn) {
-      runBtn.addEventListener("click", async () => {
-        runBtn.disabled = true;
-        runBtn.textContent = "DeepSeek 推演中...";
-        if (aiPanel) {
-          aiPanel.innerHTML = `<div class="muted" style="font-size:12.5px;">正在结合 6 维确定性趋势与历史正反案例调用 DeepSeek 进行情景推演，请稍候...</div>`;
-        }
-        try {
-          const res = await api(`/api/ai/trend-forecast/${p.id}`, { method: "POST" });
-          state.aiForecastCache[p.id] = res;
-          renderAiForecastResult(aiPanel, p, res, reload);
-          runBtn.textContent = "重新生成 DeepSeek 推演";
-        } catch (err) {
-          toast(err.message, "err");
-          renderAiForecastResult(aiPanel, p, state.aiForecastCache[p.id] || null, reload);
-          runBtn.textContent = cachedAi ? "重新生成 DeepSeek 推演" : "生成 DeepSeek 情景推演";
-        } finally {
-          runBtn.disabled = false;
-        }
-      });
-    }
-
-    if (state.detailFocusForecast) {
-      state.detailFocusForecast = false;
-      const card = document.getElementById("card-trend-forecast");
-      if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
+async function renderAiDiagnosis(panel, projectId, button) {
+  if (!panel || button.disabled) return;
+  panel.hidden = false;
+  panel.innerHTML = '<p class="muted" role="status">正在生成核查建议…</p>';
+  panel.scrollIntoView({ block: "nearest" });
+  button.disabled = true;
+  try {
+    const advice = await api(`/api/ai/anomaly-advice/${projectId}`, { method: "POST" });
+    panel.innerHTML = `<h3>AI 核查建议</h3><div class="md-body">${renderMarkdown(advice.content)}</div>
+      ${advice.verify_checklist?.length ? `<ul>${advice.verify_checklist.map((item) => "<li>" + esc(item) + "</li>").join("")}</ul>` : ""}
+      ${advice.suggested_rectification ? '<button type="button" class="btn btn-secondary btn-sm">回填风险跟踪记录</button>' : ""}`;
+    panel.querySelector("button")?.addEventListener("click", () =>
+      openAnomalyDrawer(projectId, { draft: advice.suggested_rectification }));
+  } catch (error) {
+    panel.innerHTML = `<p class="text-red" role="alert">${esc(error.message)}</p>`;
+  } finally {
+    button.disabled = false;
   }
 }
 
-/** 视角 2：变化复核（相比上次，项目经营发生了什么变化？） */
+function renderOverviewPerspective(container, detail, forecast, reload, switchView) {
+  const { project, metrics: m, data_gaps: gaps } = detail;
+  const findings = operatingFindings(detail.findings);
+  const riskCount = 4;
+  const hasTasks = m.schedule.milestones.some((node) => node.tasks?.length);
+  const forecastReasons = forecast?.dimension_list
+    .filter((dimension) => ["恶化", "关注"].includes(dimension.status))
+    .slice(0, 2).map((dimension) => dimension.dimension).join("、");
+  const metric = (label, value, note, color = "") =>
+    `<div class="kpi-card"><span class="kpi-label">${label}</span><strong class="kpi-value ${color}">${value}</strong>
+      <span class="kpi-sub">${note}</span></div>`;
+  const cases = (items) => items.length ? items.map((item) => `
+    <article class="analogue-item">
+      <button type="button" class="analogue-link" data-jump-project="${item.project_id}">${esc(item.name)}</button>
+      <span class="muted">相似度 ${item.similarity_score} 分 · ${esc(item.status)}</span>
+      <p>${esc(item.retrospective_notes)}</p>
+    </article>`).join("") : '<p class="muted">暂无同类案例。</p>';
+  container.innerHTML = `
+    <div class="kpi-grid">
+      ${metric("合同额", m.has_contract ? fmtMoney(m.contract_amount) : "待补", "累计确收 " + fmtMoney(m.recognized_revenue))}
+      ${metric("预计毛利率", m.estimated_margin_reliable ? m.estimated_margin_rate + "%" : "待评估",
+        "控制线 " + m.target_margin_rate + "%", m.margin_alert ? "text-red" : "")}
+      ${metric("满月逾期回款", m.receivable.assessment_status === "data_missing" ? "待评估" : fmtMoney(m.receivable.total_overdue_amount),
+        "净现金流 " + fmtMoney(m.net_cash_flow), m.receivable.total_overdue_amount > 0 ? "text-red" : "")}
+      ${metric("实际成本", fmtMoney(m.actual_cost), "预计完工成本 " + (m.eac_reliable ? fmtMoney(m.eac_cost) : "待评估"))}
+    </div>
+
+    <section class="card" aria-labelledby="project-gantt-title">
+      <div class="card-header">
+        <h2 id="project-gantt-title">项目进度与回款</h2>
+        ${hasTasks ? `<div class="seg-tabs" aria-label="进度图范围">
+          <button type="button" class="seg-tab" data-gantt-mode="milestones" aria-pressed="true">仅看里程碑</button>
+          <button type="button" class="seg-tab" data-gantt-mode="tasks" aria-pressed="false">展开子任务</button>
+        </div>` : ""}
+      </div>
+      <ul id="gantt-legend" class="gantt-legend" aria-label="甘特图图例">
+        <li><i class="gantt-plan"></i>计划</li><li><i class="gantt-active"></i>进行中</li><li><i class="gantt-done"></i>已完成</li>
+        <li><i class="gantt-late"></i>延期</li><li><i class="gantt-payment"></i>回款节点</li><li><i class="gantt-cutoff"></i>截止日</li>
+      </ul>
+      <div id="chart-project-gantt" class="gantt-chart"></div>
+    </section>
+
+    <section class="card" aria-labelledby="finance-title">
+      <div class="card-header"><h2 id="finance-title">财务对账</h2>
+        <div class="seg-tabs" aria-label="财务对账口径">
+          <button type="button" class="seg-tab" data-finance-tab="profit" aria-controls="finance-content">利润差额</button>
+          <button type="button" class="seg-tab" data-finance-tab="funnel" aria-controls="finance-content">四算与商业漏斗</button>
+        </div>
+      </div>
+      <div id="finance-content"></div>
+      <details id="cost-structure" class="compact-disclosure"><summary>分项预算偏差</summary>
+        <div id="chart-cost-structure" class="chart-box-sm"></div></details>
+    </section>
+
+    <section class="card" aria-labelledby="project-findings-title">
+      <div class="card-header"><h2 id="project-findings-title">当前经营异常（${findings.length}）</h2></div>
+      ${renderOperatingFindings(findings.slice(0, riskCount))}
+      ${findings.length > riskCount ? `<details class="compact-disclosure"><summary>查看其余 ${findings.length - riskCount} 项</summary>
+        ${renderOperatingFindings(findings.slice(riskCount))}</details>` : ""}
+      ${gaps.length ? `<details class="compact-disclosure data-hints"><summary>数据提示 · 缺 ${gaps.length} 项</summary>
+        <ul>${gaps.map((gap) => `<li><strong>${esc(gap.field)}</strong> ${esc(gap.message)}</li>`).join("")}</ul></details>` : ""}
+      <div id="ai-diagnosis" class="sub-panel" hidden></div>
+    </section>
+
+    ${forecast ? `<section class="card" id="card-trend-forecast">
+      <div class="trend-summary">
+        <h2>30–60 天趋势</h2>
+        <p><strong>${esc(forecast.trajectory_verdict)}（${forecast.slippage_score} 分）</strong>
+           ${forecastReasons ? ` · ${esc(forecastReasons)}` : ""}</p>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-run-ai-forecast">DeepSeek 推演</button>
+      </div>
+      <details class="compact-disclosure" id="trend-details"><summary>六维详情与历史案例</summary>
+        <p class="muted">${esc(forecast.confidence.reason)}</p>
+        <div class="forecast-dim-grid">${forecast.dimension_list.map((dimension) => `<div class="forecast-dim-item">
+          <strong>${esc(dimension.dimension)} · ${esc(dimension.status)}</strong>
+          <p>${esc(dimension.summary)}</p></div>`).join("")}</div>
+        <div class="grid-2">
+          <div><h3>历史标杆</h3>${cases(forecast.historical_analogues.positive_benchmarks)}</div>
+          <div><h3>历史教训</h3>${cases(forecast.historical_analogues.negative_lessons)}</div>
+        </div>
+      </details>
+      <div class="sub-panel" id="ai-forecast-panel" hidden></div>
+    </section>` : ""}
+  `;
+
+  const ganttModes = container.querySelectorAll("[data-gantt-mode]");
+  function renderGantt(showTasks) {
+    const drawn = renderProjectGanttChart("chart-project-gantt", project, m, showTasks);
+    container.querySelector("#gantt-legend").hidden = !drawn;
+    ganttModes.forEach((button) => {
+      button.setAttribute("aria-pressed", String((button.dataset.ganttMode === "tasks") === showTasks));
+    });
+  }
+  renderGantt(false);
+  ganttModes.forEach((button) => button.addEventListener("click", () => renderGantt(button.dataset.ganttMode === "tasks")));
+  renderFinanceCard(container, detail);
+
+  if (!forecast) {
+    state.detailFocusForecast = false;
+    return;
+  }
+  const aiPanel = container.querySelector("#ai-forecast-panel");
+  renderAiForecastResult(aiPanel, project, state.aiForecastCache[project.id], reload);
+  container.querySelectorAll("[data-jump-project]").forEach((button) => {
+    button.addEventListener("click", () => switchView("detail", Number(button.dataset.jumpProject)));
+  });
+  const run = container.querySelector("#btn-run-ai-forecast");
+  run.addEventListener("click", async () => {
+    run.disabled = true;
+    aiPanel.hidden = false;
+    aiPanel.innerHTML = '<p class="muted" role="status">正在生成趋势推演…</p>';
+    try {
+      const result = await api(`/api/ai/trend-forecast/${project.id}`, { method: "POST" });
+      state.aiForecastCache[project.id] = result;
+      renderAiForecastResult(aiPanel, project, result, reload);
+    } catch (error) {
+      aiPanel.innerHTML = `<p class="text-red" role="alert">${esc(error.message)}</p>`;
+    } finally {
+      run.disabled = false;
+    }
+  });
+  if (state.detailFocusForecast) {
+    state.detailFocusForecast = false;
+    container.querySelector("#card-trend-forecast").scrollIntoView({ block: "start" });
+  }
+}
+
+
+
 function renderChangesPerspective(container, detail, reload) {
   const p = detail.project;
   const m = detail.metrics;
@@ -840,7 +724,7 @@ function renderChangesPerspective(container, detail, reload) {
       <div class="card">
         <div class="card-header">
           <div>
-            <h3>两期经营变化对比</h3>
+            <h2>两期经营变化对比</h2>
             <div class="muted">保留原始基线 v1 与当前批准基线对照，区分真实经营改善与基线调整</div>
           </div>
           <div class="filter-bar" style="margin-bottom:0;">
@@ -887,7 +771,7 @@ function renderChangesPerspective(container, detail, reload) {
             </table>
           </div>
 
-          <h4 style="margin:0 0 8px; font-size:13.5px;">风险项演变明细</h4>
+          <h3 style="margin:0 0 8px; font-size:13.5px;">风险项演变明细</h3>
           <div class="table-wrap">
             <table>
               <thead><tr><th>风险项</th><th>上期</th><th>本期</th><th>演变状态</th><th>说明</th></tr></thead>
@@ -908,7 +792,7 @@ function renderChangesPerspective(container, detail, reload) {
 
       <div class="card">
         <div class="card-header">
-          <h3>历史经营快照记录（共 ${snapshots.length} 期）</h3>
+          <h2>历史经营快照记录（共 ${snapshots.length} 期）</h2>
           <span class="muted">按数据截止日固化，历史时点不受未来数据污染</span>
         </div>
         <div class="table-wrap">
@@ -987,7 +871,6 @@ function renderEvidencePerspective(container, detail, bl, reload, switchView) {
   const unaligned = bl?.source_meta?.unaligned_tasks || [];
   const labor = m.labor_crosscheck;
   const laborRows = detail.labor_allocations;
-  const riskRecords = detail.changes_and_risks.filter((record) => record.record_type === "风险预警");
   const costCats = (state.meta.standard_cost_items || []).map((x) => x.name);
 
   const monthlyPlan = m.period_plan.calendar_periods;
@@ -997,7 +880,7 @@ function renderEvidencePerspective(container, detail, bl, reload, switchView) {
   container.innerHTML = `
     <div class="grid-2">
       <div class="card">
-        <div class="card-header"><h3>分期成本计划与当期实际</h3></div>
+        <div class="card-header"><h2>分期成本计划与当期实际</h2></div>
         ${months.length ? `<div class="table-wrap"><table>
           <thead><tr><th>期间</th><th>分期计划</th><th>填报本期计划</th><th>本期实际</th></tr></thead>
           <tbody>${months.map((month) => `<tr>
@@ -1008,7 +891,7 @@ function renderEvidencePerspective(container, detail, bl, reload, switchView) {
           </tr>`).join("")}</tbody></table></div>` : `<p class="muted">缺少可评估的分期计划或本期成本台账。</p>`}
       </div>
       <div class="card">
-        <div class="card-header"><h3>过程结算明细</h3></div>
+        <div class="card-header"><h2>过程结算明细</h2></div>
         ${detail.process_settlements.length ? `<div class="table-wrap"><table>
           <thead><tr><th>阶段</th><th>期间 / 日期</th><th>申报</th><th>审定</th><th>审减</th><th>可信等级</th></tr></thead>
           <tbody>${detail.process_settlements.map((row) => `<tr>
@@ -1022,7 +905,7 @@ function renderEvidencePerspective(container, detail, bl, reload, switchView) {
     <div class="grid-2">
       <div class="card">
         <div class="card-header">
-          <h3>关键里程碑明细</h3>
+          <h2>关键里程碑明细</h2>
           <span class="muted">延期 ${m.schedule.delayed_milestones_count || 0} 项 · 最长 ${m.schedule.max_milestone_delay_days || 0} 天</span>
         </div>
         <div class="table-wrap">
@@ -1053,7 +936,7 @@ function renderEvidencePerspective(container, detail, bl, reload, switchView) {
 
       <div class="card">
         <div class="card-header">
-          <h3>回款计划与核销明细</h3>
+          <h2>回款计划与核销明细</h2>
           <span class="muted">匹配方式：${esc(m.receivable.allocation_mode || "—")}</span>
         </div>
         <div class="table-wrap">
@@ -1076,7 +959,7 @@ function renderEvidencePerspective(container, detail, bl, reload, switchView) {
     </div>
 
     <div class="card">
-      <div class="card-header"><h3>人工成本与工时交叉核查</h3></div>
+      <div class="card-header"><h2>人工成本与工时交叉核查</h2></div>
       ${laborRows.length ? `
         <div class="meta-strip">
           <span>累计投入 <strong>${labor.used_person_days}</strong> 人天</span>
@@ -1104,14 +987,8 @@ function renderEvidencePerspective(container, detail, bl, reload, switchView) {
         </details>` : `<p class="muted">暂无附件 9 或附件 12 数据。</p>`}
     </div>
 
-    <!-- Phase 3：非结构化材料 AI 线索抽取与人工复核闭环 -->
-    <div class="card">
-      <div class="card-header">
-        <div>
-          <h3>非结构化材料线索抽取与人工复核（${(detail.clues || []).length}）</h3>
-          <div class="muted">粘贴合同、补充协议、经营会纪要或验收材料正文，由 AI 抽取「待核实线索」，人工确认后再转入整改或证据</div>
-        </div>
-      </div>
+    <details class="card">
+      <summary>单项目文本线索与人工复核（${(detail.clues || []).length}）</summary>
       <form id="form-extract-clues" class="sub-panel" style="margin-top:0; margin-bottom:12px;">
         <div class="form-grid" style="margin-bottom:8px;">
           <div class="form-field"><label>材料类型</label>
@@ -1152,26 +1029,11 @@ function renderEvidencePerspective(container, detail, bl, reload, switchView) {
           </td>
         </tr>`).join("")}</tbody>
       </table></div>` : `<p class="muted">暂无抽取或登记的非结构化线索。</p>`}
-    </div>
-
-    <div class="card">
-      <div class="card-header"><h3>风险跟踪复核记录（附件 18）</h3></div>
-      ${riskRecords.length ? `<div class="table-wrap"><table>
-        <thead><tr><th>风险与措施</th><th>复核期限</th><th>措施完成情况</th><th>风险控制结果</th><th>操作</th></tr></thead>
-        <tbody>${riskRecords.map((record) => `<tr data-risk-review="${record.id}">
-          <td><strong>${esc(record.title)}</strong><div class="muted">${esc(record.rectification_plan || record.category)}</div></td>
-          <td>${esc(record.due_date || "—")}</td>
-          <td><select data-measure-status aria-label="${esc(record.title)} 措施完成情况">${state.meta.risk_measure_statuses
-            .map((value) => `<option value="${esc(value)}" ${value === record.measure_status ? "selected" : ""}>${esc(value)}</option>`).join("")}</select></td>
-          <td><input data-control-result aria-label="${esc(record.title)} 风险控制结果" value="${esc(record.control_result)}" placeholder="填写复核结论"></td>
-          <td><button type="button" class="btn btn-secondary btn-sm" data-save-risk-review>保存复核</button></td>
-        </tr>`).join("")}</tbody>
-      </table></div>` : `<p class="muted">暂无复核记录，可在异常抽屉登记。</p>`}
-    </div>
+    </details>
 
     <div class="card">
       <div class="card-header">
-        <h3>预算基线版本（原始基线 v1 vs 当前批准基线）</h3>
+        <h2>预算基线版本（原始基线 v1 vs 当前批准基线）</h2>
         <span class="muted">共 ${detail.baselines.length} 个版本</span>
       </div>
       <div class="table-wrap">
@@ -1209,7 +1071,7 @@ function renderEvidencePerspective(container, detail, bl, reload, switchView) {
           </summary>
           <form id="form-profile-fields" style="margin-top:12px;">
             <div class="sub-panel" style="margin-top:0; margin-bottom:12px;">
-              <h4>项目基础主档信息</h4>
+              <h3>项目基础主档信息</h3>
               <div class="form-grid">
                 <div class="form-field"><label>项目名称 *</label><input name="name" required value="${esc(p.name || "")}" ${isSealed ? "disabled" : ""} /></div>
                 <div class="form-field"><label>甲方单位</label><input name="customer_name" value="${esc(p.customer_name || "")}" ${isSealed ? "disabled" : ""} /></div>
@@ -1259,7 +1121,7 @@ function renderEvidencePerspective(container, detail, bl, reload, switchView) {
       return `
         <div class="card">
           <div class="card-header">
-            <h3>已批变更登记（附件 10）</h3>
+            <h2>已批变更登记（附件 10）</h2>
             <span class="muted">共 ${changeList.length} 条变更 · 登记预算或工期调整后生成新版基线</span>
           </div>
           <div class="table-wrap" style="margin-bottom:${canCreateChange ? "12px" : "0"};">
@@ -1307,7 +1169,7 @@ function renderEvidencePerspective(container, detail, bl, reload, switchView) {
 
     <div class="card">
       <div class="card-header">
-        <h3>成本与收支记录（含原始 Excel 来源定位）</h3>
+        <h2>成本与收支记录（含原始 Excel 来源定位）</h2>
         <span class="muted">共 ${detail.ledgers.length} 条记录</span>
       </div>
       <div class="table-wrap">
@@ -1432,25 +1294,6 @@ function renderEvidencePerspective(container, detail, bl, reload, switchView) {
         });
         toast("线索复核已保存，项目风险与生命线已重算");
         await refreshProjectsCache();
-        reload();
-      } catch (err) { toast(err.message, "err"); }
-    });
-  });
-
-  container.querySelectorAll("[data-save-risk-review]").forEach((button) => {
-    button.addEventListener("click", async () => {
-      const row = button.closest("[data-risk-review]");
-      try {
-        await api(`/api/changes/${row.dataset.riskReview}/handle`, {
-          method: "POST",
-          body: JSON.stringify({
-            measure_status: row.querySelector("[data-measure-status]").value,
-            control_result: row.querySelector("[data-control-result]").value,
-            operator: getOperator(),
-            reason: "更新附件 18 风险跟踪复核",
-          }),
-        });
-        toast("复核记录已保存");
         reload();
       } catch (err) { toast(err.message, "err"); }
     });

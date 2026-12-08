@@ -22,7 +22,7 @@ class ExcelParseRequest(BaseModel):
 class SheetConfigInput(BaseModel):
     sheet_name: str
     role: Literal["project_summary", "budget_cost", "cost_plan", "milestones", "revenue_ledger",
-                  "process_settlement", "payment_plan", "labor_allocation", "ledger", "ignore"] = "ignore"
+                  "process_settlement", "payment_plan", "labor_allocation", "ledger", "contracts", "ignore"] = "ignore"
     amount_unit: Optional[Literal["元", "万元"]] = None
     mapping: Dict[str, str] = Field(default_factory=dict)
 
@@ -93,7 +93,8 @@ def download_import_batch_file(request: Request, batch_id: int):
     encoded = quote(filename)
     return Response(
         content=content_bytes,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        media_type=("text/csv" if filename.lower().endswith(".csv") else
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{encoded}"},
     )
 
@@ -111,29 +112,11 @@ def parse_excel(request: Request, body: ExcelParseRequest):
     )
 
 
+@router.post("/preview")
+def preview_import(request: Request, body: ExcelConfirmRequest):
+    return request.app.state.container.imports.recalculate_preview(**body.model_dump())
+
+
 @router.post("/confirm")
 def confirm_excel_import(request: Request, body: ExcelConfirmRequest):
-    cfgs = (
-        [
-            c.model_dump()
-            for c in body.sheet_configs
-        ]
-        if body.sheet_configs is not None
-        else None
-    )
-    return request.app.state.container.imports.confirm_import(
-        draft_token=body.draft_token,
-        data_as_of=body.data_as_of,
-        amount_unit=body.amount_unit,
-        amount_scope=body.amount_scope,
-        sheet_configs=cfgs,
-        edited_sheets=body.edited_sheets,
-        operator=body.operator,
-        note=body.note,
-        data_source_trust=body.data_source_trust,
-        baseline_change_approved=body.baseline_change_approved,
-        baseline_change_basis=body.baseline_change_basis,
-        labor_dual_signed=body.labor_dual_signed,
-        task_assignments=body.task_assignments,
-        business_type_overrides=body.business_type_overrides,
-    )
+    return request.app.state.container.imports.confirm_import(**body.model_dump())

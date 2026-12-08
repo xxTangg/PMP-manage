@@ -135,7 +135,8 @@ class TestPhase3CluesAndReview(unittest.TestCase):
         fin_stage = next(
             s for s in r2["project_detail"]["process_lifecycle"]["stages"] if s["key"] == "final_acceptance"
         )
-        self.assertEqual(fin_stage["status"], "已确认完成")
+        self.assertEqual(fin_stage["evidences"][0]["check_key"], "final_acceptance")
+        self.assertEqual(fin_stage["evidences"][0]["verification_status"], "缺少证据待核实")
 
         # 3. 驳回线索 3 -> 不新增风险或证据
         r3 = self.commands.review_clue(c3["id"], "已驳回", "陈经理", "非本项目事项")
@@ -153,8 +154,8 @@ class TestPhase3CluesAndReview(unittest.TestCase):
             "suggested_due_date": "2026-07-10",
         })
         self.assertEqual(clue["review_status"], "待核实")
-        detail = self.queries.get_project_detail(self.pid, as_of=date(2026, 7, 1))
-        self.assertEqual(len(detail["clues"]), 1)
+        self.assertEqual(len(self.queries.get_project_detail(self.pid)["clues"]), 1)
+        self.assertEqual(len(self.queries.get_project_detail(self.pid, as_of=date(2026, 7, 1))["clues"]), 0)
 
 
 if __name__ == "__main__":

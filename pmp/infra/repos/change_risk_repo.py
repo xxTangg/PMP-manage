@@ -39,6 +39,7 @@ class ChangeRiskRepo:
             finding_key=row["finding_key"] if "finding_key" in keys else "",
             operator=row["operator"],
             approver=row["approver"],
+            occurred_date=row["occurred_date"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )
@@ -76,8 +77,8 @@ class ChangeRiskRepo:
                 impact_budget_delta, impact_days_delta, alert_level, approval_status,
                 rectification_plan, measure_status, control_result, owner, due_date, progress_pct,
                 co_departments_json, oa_ref, finding_key,
-                operator, approver, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                operator, approver, occurred_date, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 rec.project_id,
@@ -101,6 +102,7 @@ class ChangeRiskRepo:
                 rec.finding_key.strip(),
                 operator,
                 rec.approver,
+                rec.occurred_date,
                 ts,
                 ts,
             ),

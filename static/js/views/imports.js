@@ -1,7 +1,7 @@
 /** 视图：Excel 经营数据接入与在线表格编辑（支持 Ctrl+V 粘贴 / 上传 .xlsx / 载入已有项目微调 -> 核对与原地纠错 -> 生成体检快照） */
 
 import { alertBadge, api, esc, getOperator, refreshProjectsCache, toast } from "../api.js?v=2.5.0";
-import { state } from "../state.js?v=2.5.0";
+import { state } from "../state.js?v=2.10.1";
 import { mountSheetEditor } from "../sheet_editor.js?v=2.5.0";
 
 const ROLE_LABELS = {
@@ -12,15 +12,24 @@ const ROLE_LABELS = {
   process_settlement: "过程结算台账",
   labor_allocation: "人工分摊与工时核查",
   ledger: "收支/成本/回款流水",
+  contracts: "合同与补充协议",
   milestones: "关键里程碑计划",
   payment_plan: "回款计划与实收",
   ignore: "忽略此工作表",
 };
 
+const contractRef = ["contract_no", "合同编号"];
+const accounting = ["accounting_status", "入账状态"];
 const ROLE_FIELDS = {
+  contracts: [
+    ["project_code", "项目编号"], ["project_name", "项目名称"], contractRef, ["contract_type", "合同类型"],
+    ["title", "合同名称"], ["counterparty", "对方单位"], ["amount", "合同金额"],
+    ["amount_excl_tax", "不含税金额"], ["signed_date", "签署日期"], ["effective_date", "生效日期"],
+    ["status", "合同状态"], ["payment_terms_summary", "付款条件"], ["oa_ref", "外部单号"],
+  ],
   project_summary: [
     ["bid_budget", "投标预算"], ["contract_amount_excl_tax", "不含税合同金额"],
-    ["contract_signed_date", "合同签订日"], ["start_date", "计划开工日"],
+    ["contract_signed_date", "合同签订日"], ["formal_initiation_date", "正式立项日期"], ["start_date", "开工日"],
     ["end_date", "计划完工日"], ["planned_months", "计划工期(月)"],
     ["project_code", "项目编号"], ["name", "项目名称"], ["customer_name", "甲方单位"],
     ["business_type", "业务类型"], ["branch", "分支机构"], ["project_manager", "项目经理"],
@@ -34,7 +43,7 @@ const ROLE_FIELDS = {
     ["period_plan_amount", "本期计划"], ["period_actual_amount", "本期实际"],
     ["cumulative_actual_amount", "累计实际"],
     ["project_code", "项目编号"], ["project_name", "项目名称"],
-    ["category", "成本科目"], ["budget_amount", "目标预算"], ["actual_amount", "实际成本"],
+    ["category", "成本科目"], ["budget_amount", "目标预算"], ["actual_amount", "实际成本"], accounting, contractRef, ["occurred_date", "发生日期"],
   ],
   cost_plan: [
     ["category", "成本科目"], ["target_cost", "目标成本"],
@@ -44,7 +53,7 @@ const ROLE_FIELDS = {
     ["stage", "阶段/里程碑"], ["recognition_method", "确收方式"],
     ["contract_item_amount", "合同该项金额"], ["period_recognized", "本期应确认"],
     ["cumulative_recognized", "累计已确认"], ["recognition_pct", "确认进度"],
-    ["remark", "备注"],
+    ["remark", "备注"], accounting, contractRef,
     ["project_code", "项目编号"], ["project_name", "项目名称"],
   ],
   process_settlement: [
@@ -59,12 +68,12 @@ const ROLE_FIELDS = {
     ["role_name", "岗位"], ["staff_type", "用工类型"], ["allocation_month", "分摊年月"],
     ["fill_date", "填报日期"], ["work_content", "工作内容"], ["hours", "投入工时"],
     ["person_days", "投入人天"], ["monthly_labor_cost", "月人工成本"], ["allocation_ratio_pct", "分摊比例"],
-    ["allocated_amount", "分摊金额"], ["dual_signed", "双签状态"],
+    ["allocated_amount", "分摊金额"], ["dual_signed", "双签状态"], ["submission_date", "报送日期"],
   ],
   ledger: [
     ["project_code", "项目编号"], ["project_name", "项目名称"], ["entry_type", "台账类型"],
     ["category", "科目"], ["amount", "金额"], ["occurred_date", "发生日期"],
-    ["payment_milestone", "对应回款节点"], ["description", "摘要"],
+    ["payment_milestone", "对应回款节点"], ["description", "摘要"], accounting, contractRef,
   ],
   milestones: [
     ["stage", "阶段"], ["task_name", "任务名称"], ["owner", "责任人"],
@@ -77,7 +86,8 @@ const ROLE_FIELDS = {
   payment_plan: [
     ["invoiced_amount", "含税开票金额"], ["invoice_date", "开票日期"],
     ["payment_status", "回款状态"], ["overdue_reason", "逾期说明"],
-    ["collection_measures", "措施"],
+    ["collection_measures", "措施"], ["payment_condition", "付款条件"], ["precondition_milestone", "前置里程碑"],
+    contractRef, accounting,
     ["project_code", "项目编号"], ["project_name", "项目名称"], ["name", "回款节点"],
     ["planned_date", "计划回款日"], ["amount", "计划回款金额"],
     ["received_amount", "实际回款金额"], ["received_date", "实际回款日"],
@@ -147,7 +157,7 @@ export async function renderImportsView(switchView) {
 
   el.innerHTML = `
     <div class="meta-strip">
-      <span>操作路径：<strong>1. 直接粘贴 / 在线改表或上传 .xlsx</strong> → <strong>2. 核对口径与原地纠错</strong> → <strong>3. 生成体检并留存快照</strong></span>
+      <span>操作路径：<strong>1. 直接粘贴 / 在线改表或上传 .xlsx / .csv</strong> → <strong>2. 核对口径与原地纠错</strong> → <strong>3. 生成体检并留存快照</strong></span>
       <span>安全提示：请仅录入脱敏经营数据，严禁上传盖章扫描件。</span>
     </div>
 
@@ -161,13 +171,13 @@ export async function renderImportsView(switchView) {
     <div class="card">
       <div class="card-header">
         <div>
-          <h3>数据接入工作台（在线粘贴编辑 / 上传 Excel）</h3>
-          <div class="muted">支持从 Excel / WPS / 飞书直接 Ctrl+C → Ctrl+V 粘贴一整块数据，也支持上传 .xlsx 文件并原地修改</div>
+          <h2>数据接入工作台（在线粘贴编辑 / 上传 Excel）</h2>
+          <div class="muted">支持从 Excel / WPS / 飞书直接 Ctrl+C → Ctrl+V 粘贴一整块数据，也支持上传 .xlsx / .csv 文件并原地修改</div>
         </div>
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
           <div class="seg-tabs">
             <button type="button" class="seg-tab ${inputMode === "grid" ? "active" : ""}" data-import-mode="grid">在线粘贴 / 表格编辑</button>
-            <button type="button" class="seg-tab ${inputMode === "upload" ? "active" : ""}" data-import-mode="upload">上传 .xlsx 文件</button>
+            <button type="button" class="seg-tab ${inputMode === "upload" ? "active" : ""}" data-import-mode="upload">上传 .xlsx / .csv 文件</button>
           </div>
           <a class="btn btn-secondary btn-sm" href="/api/imports/template" download>下载标准样例 .xlsx</a>
         </div>
@@ -189,7 +199,7 @@ export async function renderImportsView(switchView) {
         <div id="online-sheet-editor-host"></div>
       ` : `
         <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-          <input type="file" id="inp-excel-file" accept=".xlsx" />
+          <input type="file" id="inp-excel-file" accept=".xlsx,.csv" />
           <button class="btn btn-primary" id="btn-parse-excel">解析并识别字段</button>
         </div>
       `}
@@ -200,8 +210,8 @@ export async function renderImportsView(switchView) {
 
     <div class="card">
       <div class="card-header">
-        <h3>历史导入批次留痕</h3>
-        <span class="muted">共 ${batches.length} 条记录 · 在线编辑与文件上传均自动归档标准 .xlsx 原件</span>
+        <h2>历史导入批次留痕</h2>
+        <span class="muted">共 ${batches.length} 条记录 · 已归档上传文件或在线表格</span>
       </div>
       <div class="table-wrap">
         <table>
@@ -368,7 +378,7 @@ export async function renderImportsView(switchView) {
       const fileInp = document.getElementById("inp-excel-file");
       const file = fileInp && fileInp.files && fileInp.files[0];
       if (!file) {
-        toast("请先选择一个 .xlsx 文件", "info");
+        toast("请先选择 .xlsx 或 .csv 文件", "info");
         return;
       }
       try {
@@ -453,8 +463,11 @@ export async function renderImportsView(switchView) {
         .filter(([, value, suggested]) => value && value !== suggested));
       const taskAssignments = Object.fromEntries(currentDraft.progress_task_previews
         .map(({ key }) => [key, fd.get(`task:${key}`)]).filter(([, value]) => value !== null && value !== "__auto__"));
+      const previewOnly = e.submitter?.dataset.preview === "true";
+      const submitter = e.submitter;
+      if (submitter) submitter.disabled = true;
       try {
-        lastImportResult = await api("/api/imports/confirm", {
+        const result = await api(previewOnly ? "/api/imports/preview" : "/api/imports/confirm", {
           method: "POST",
           body: JSON.stringify({
             draft_token: currentDraft.draft_token,
@@ -473,6 +486,16 @@ export async function renderImportsView(switchView) {
             note: fd.get("note") || "",
           }),
         });
+        if (previewOnly) {
+          currentDraft.formValues = Object.fromEntries(fd);
+          currentDraft.lifecycle_previews = result.lifecycle_previews;
+          currentDraft.missing_warnings = result.warnings;
+          for (const sheet of currentDraft.sheets) sheet.attachment_hint = result.attachment_hints[sheet.sheet_name];
+          await renderImportsView(switchView);
+          document.getElementById("lifecycle-import-preview")?.scrollIntoView({block: "start"});
+          return;
+        }
+        lastImportResult = result;
         currentDraft = null;
         draftEditedSheets = {};
         await refreshProjectsCache();
@@ -480,6 +503,8 @@ export async function renderImportsView(switchView) {
         renderImportsView(switchView);
       } catch (err) {
         toast(err.message, "err");
+      } finally {
+        if (submitter) submitter.disabled = false;
       }
     });
   }
@@ -493,7 +518,7 @@ function renderDraftConfirmCard(draft) {
   return `
     <div id="card-confirm-import" class="card" style="border-color:var(--primary);">
       <div class="card-header">
-        <h3>确认数据口径与字段映射：${esc(draft.filename)}</h3>
+        <h2>确认数据口径与字段映射：${esc(draft.filename)}</h2>
         <span class="badge ${draft.reused_mapping_profile ? "badge-ok" : "badge-status"}">${draft.reused_mapping_profile ? "已自动复用上次映射" : "首次自动识别"}</span>
       </div>
 
@@ -505,6 +530,14 @@ function renderDraftConfirmCard(draft) {
         </div>
       ` : ""}
 
+      ${draft.lifecycle_previews.length ? `<details id="lifecycle-import-preview" class="sub-panel" open>
+        <summary>生命周期补齐预览</summary>
+        ${draft.lifecycle_previews.map((project) => `<div class="lc-check">
+          <strong>${esc(project.project_name)}</strong> · 预计剩余前置缺项 ${project.prerequisite_missing_count}
+          ${project.completed_steps.map((step) => `<div>第 ${step.order} 步 ${esc(step.name)} · ${esc(step.checks.join("、"))}</div>`).join("")}
+          ${project.remaining_gaps.length ? `<p class="muted">${esc(project.remaining_gaps.map((check) => check.title).join("、"))}</p>` : ""}
+        </div>`).join("")}
+      </details>` : ""}
       <form id="form-confirm-import">
         <div class="form-grid" style="margin-bottom:14px;">
           <div class="form-field"><label>数据统计截止日 *</label><input name="data_as_of" type="date" required value="${esc(draft.data_as_of)}" /></div>
@@ -535,7 +568,7 @@ function renderDraftConfirmCard(draft) {
           </div>` : ""}
         ${draft.business_type_previews.some((project) => project.message) ? `
           <div class="sub-panel" style="margin:0 0 12px;">
-            <h4>核对业务类型</h4>
+            <h3>核对业务类型</h3>
             <div class="form-grid">
               ${draft.business_type_previews.filter((project) => project.message).map((project) => `
                 <div class="form-field">
@@ -662,6 +695,7 @@ function renderDraftConfirmCard(draft) {
           })()}
         </div>
 
+        <button class="btn btn-secondary" type="submit" data-preview="true">重算导入预览</button>
         <button class="btn btn-primary" type="submit">确认导入并生成项目经营体检</button>
       </form>
     </div>
@@ -672,18 +706,18 @@ function renderImportResultCard(res) {
   return `
     <div class="card" style="border-color:#15803d;">
       <div class="card-header">
-        <h3>导入完成（批次 #${res.import_batch_id} · 截止 ${esc(res.data_as_of)}）</h3>
+        <h2>导入完成（批次 #${res.import_batch_id} · 截止 ${esc(res.data_as_of)}）</h2>
         <span class="badge badge-ok">新建 ${res.created_count} / 更新 ${res.updated_count} · ${esc(res.data_source_trust)}</span>
       </div>
       ${res.warnings.length ? `<div class="banner banner-yellow"><ul>${res.warnings.map((message) => `<li>${esc(message)}</li>`).join("")}</ul></div>` : ""}
       <div class="table-wrap">
         <table>
-          <thead><tr><th>项目名称 / 编号</th><th>最新风险等级</th><th>异常 / 缺失</th><th>较上期变化</th><th>操作</th></tr></thead>
+          <thead><tr><th>项目名称 / 编号</th><th>最新风险等级</th><th>当前位置与缺项</th><th>较上期变化</th><th>操作</th></tr></thead>
           <tbody>
             ${(res.projects || []).map((p) => `<tr>
               <td><strong>${esc(p.project_name || ("项目 #" + p.project_id))}</strong><div class="muted">${esc(p.project_code || ("#" + p.project_id))}</div></td>
               <td>${alertBadge(p.overall_alert_level)}</td>
-              <td>${p.findings_count} 异常 / ${p.data_gaps_count} 缺失</td>
+              <td>${p.lifecycle.current_stage.order} · ${esc(p.lifecycle.current_stage.name)}<div class="muted">前置缺 ${p.lifecycle.prerequisite_missing_count} 项</div></td>
               <td><strong>${esc(p.comparison ? p.comparison.overall_trend : "首期快照已留存")}</strong></td>
               <td><button class="btn btn-primary btn-sm" data-jump-project="${p.project_id}">查看体检与变化</button></td>
             </tr>`).join("")}

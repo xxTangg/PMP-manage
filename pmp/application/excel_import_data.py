@@ -7,7 +7,6 @@ import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
-from pathlib import Path
 from typing import Any
 
 from pmp.application.excel_tables import (
@@ -53,6 +52,7 @@ class ProjectImport:
     payments: dict = field(default_factory=dict)
     settlements: list = field(default_factory=list)
     ledgers: list = field(default_factory=list)
+    contracts: list[dict] = field(default_factory=list)
 
     def collect_ledgers(self, default_date: str, default_scope: str) -> tuple[list[dict], list[str]]:
         ledgers = [row.copy() for row in self.ledgers]
@@ -89,12 +89,12 @@ class ProjectImport:
 
 
 def _ledger(role: str, kind: str, category: str, amount: float, day: str, cutoff: str,
-            source: str, scope: str, node: str = "", description: str = "") -> dict:
+            source: str, scope: str, node: str = "", description: str = "", date_is_actual: bool = False) -> dict:
     return {
         "role": role, "entry_type": kind, "category": category, "amount": amount,
         "occurred_date": day, "batch_as_of": cutoff if scope == "cumulative" else "",
         "amount_scope": scope, "source_ref": source, "payment_milestone": node,
-        "description": description,
+        "description": description, "date_is_actual": date_is_actual,
     }
 
 
@@ -109,7 +109,10 @@ def collect_projects(tables: list[dict], filename: str, data_as_of: str, default
     def bucket_for(code: str, name: str) -> ProjectImport:
         project = next((item for item in projects if code and item.code == code), None)
         if project is None:
-            project = next((item for item in projects if name and item.name == name and not (code and item.code)), None)
+            matches = [item for item in projects if name and item.name == name and not (code and item.code)]
+            if len(matches) > 1:
+                raise ValueError(f"同批次存在多个项目名称「{name}」，请填写对应的项目编号。")
+            project = matches[0] if matches else None
         if project is None and not code and not name:
             if len(projects) > 1:
                 raise ValueError("工作表缺少项目编号或名称，无法归属到同簿中的多个项目。")
@@ -122,6 +125,7 @@ def collect_projects(tables: list[dict], filename: str, data_as_of: str, default
         return project
 
     for table in sorted(tables, key=lambda item: item["role"] != "project_summary"):
+        seen_milestones = defaultdict(int)
         role, mapping, meta = table["role"], table["mapping"], table["sheet_meta"]
         if role == "ignore":
             continue
@@ -155,7 +159,7 @@ def collect_projects(tables: list[dict], filename: str, data_as_of: str, default
                 summary_fields.update({k: v for k, v in fields.items() if v not in ("", None)})
             else:
                 identifier = {"budget_cost": "category", "cost_plan": "category", "revenue_ledger": "stage",
-                              "process_settlement": "stage_name", "payment_plan": "name"}.get(role)
+                              "process_settlement": "stage_name", "payment_plan": "name", "contracts": "contract_no"}.get(role)
                 if identifier:
                     label = _text(fields.get(identifier))
                     if not label or _is_total(label):
@@ -169,7 +173,7 @@ def collect_projects(tables: list[dict], filename: str, data_as_of: str, default
             for key in SUMMARY_TEXT:
                 if _text(summary_fields.get(key)):
                     profile[key] = _text(summary_fields[key])
-            for key in ("contract_signed_date", "start_date", "end_date"):
+            for key in ("contract_signed_date", "formal_initiation_date", "start_date", "end_date"):
                 if day := _stat_date(summary_fields.get(key)):
                     profile[key] = day
             for key in SUMMARY_MONEY:
@@ -183,10 +187,17 @@ def collect_projects(tables: list[dict], filename: str, data_as_of: str, default
                 continue
             for key, value in profile.items():
                 project.summary.setdefault(key, value)
+            if role == "contracts" and not fields.get("contract_type") and "补充协议" in table["sheet_name"]:
+                fields["contract_type"] = "补充协议"
             is_cost_ledger = role == "budget_cost" and cost_ledger_attachment(mapping, table["sheet_name"])
+            if role == "milestones" and "task_name" not in fields:
+                milestone = (id(project), _text(fields.get("name") or fields.get("stage")))
+                seen_milestones[milestone] += 1
+                fields["occurrence"] = seen_milestones[milestone]
             _collect_detail(project, role, fields, source, cutoff, scope, mul, is_cost_ledger)
     for project in projects:
-        project.name = project.name or project.code or Path(filename).stem
+        if not (project.code or project.name):
+            raise ValueError("表格缺少项目编号或名称，请补充归属后重试。")
     return projects
 
 
@@ -207,7 +218,7 @@ def _labor_row(fields: dict, day: str, attachment: int, source: str, multiplier:
         monthly_labor_cost=monthly_labor_cost or 0.0, allocation_ratio_pct=ratio or 0.0,
         allocated_amount=allocated or 0.0,
         dual_signed=_text(fields.get("dual_signed")).lower() in ("是", "1", "true", "双签", "已双签", "已完成", "已完成双签"),
-        source_ref=source,
+        source_ref=source, submission_date=_stat_date(fields.get("submission_date")),
     )
 
 
@@ -221,6 +232,30 @@ def _collect_detail(project: ProjectImport, role: str, fields: dict, source: str
 
     def day(key: str) -> str:
         return _stat_date(fields.get(key))
+
+    accounting_status = {
+        "已入账": "财务已入账", "财务已入账": "财务已入账",
+        "已发生未入账": "已发生未入账", "已结算未入账": "已结算未入账", "暂估": "暂估",
+    }.get(text("accounting_status"), "")
+    if text("accounting_status") and not accounting_status:
+        raise ValueError(f"{source} 无法识别入账状态「{text('accounting_status')}」。")
+
+    def add_ledger(*args, **kwargs):
+        project.ledgers.append({**_ledger(*args, **kwargs), "accounting_status": accounting_status,
+                                "contract_no": text("contract_no")})
+
+    if role == "contracts":
+        contract_type = text("contract_type") or "主合同"
+        if contract_type not in ("主合同", "补充协议", "分包合同"):
+            raise ValueError(f"{source} 无法识别合同类型「{contract_type}」。")
+        project.contracts.append({
+            "contract_no": text("contract_no"), "contract_type": contract_type, "title": text("title"),
+            "counterparty": text("counterparty"), "amount": money("amount") or 0.0,
+            "amount_excl_tax": money("amount_excl_tax") or 0.0, "signed_date": day("signed_date"),
+            "effective_date": day("effective_date"), "status": text("status") or "已生效",
+            "payment_terms_summary": text("payment_terms_summary"), "oa_ref": text("oa_ref"), "source_ref": source,
+        })
+        return
 
     if role in ("budget_cost", "cost_plan"):
         category, summary = normalize_cost_category(text("category"))
@@ -243,10 +278,10 @@ def _collect_detail(project: ProjectImport, role: str, fields: dict, source: str
         for key, entry_scope in (("cumulative_actual_amount", "cumulative"), ("period_actual_amount", "period"),
                                  ("actual_amount", scope)):
             if (amount := money(key)) is not None:
-                project.ledgers.append(_ledger(
-                    role, "实际成本", category, amount, cutoff, cutoff, source, entry_scope,
-                    description=COST_LEDGER_EVIDENCE if is_cost_ledger else "",
-                ))
+                add_ledger(
+                    role, "实际成本", category, amount, day("occurred_date") or cutoff, cutoff, source, entry_scope,
+                    description=COST_LEDGER_EVIDENCE if is_cost_ledger else "", date_is_actual=bool(day("occurred_date")),
+                )
                 break
         for key, label in (("period_plan_amount", "planned"), ("period_actual_amount", "actual")):
             if (amount := money(key)) is not None:
@@ -269,8 +304,8 @@ def _collect_detail(project: ProjectImport, role: str, fields: dict, source: str
         if kind == "回款到账":
             marker = UNDATED_RECEIPT if not occurred_date else DATED_CUMULATIVE_RECEIPT if entry_scope == "cumulative" else ""
             description = " ".join(part for part in (marker, description) if part)
-        project.ledgers.append(_ledger(role, kind, category, money("amount"), occurred_date or cutoff,
-                                       cutoff, source, entry_scope, text("payment_milestone"), description))
+        add_ledger(role, kind, category, money("amount"), occurred_date or cutoff,
+                   cutoff, source, entry_scope, text("payment_milestone"), description, bool(occurred_date))
         return
 
     if role == "milestones":
@@ -281,7 +316,7 @@ def _collect_detail(project: ProjectImport, role: str, fields: dict, source: str
             project.progress_tasks.append(node)
         else:
             name = text("name") or text("stage")
-            node = project.milestones.setdefault(name, {"name": name})
+            node = project.milestones.setdefault((name, fields["occurrence"]), {"name": name})
         for key in ("stage", "owner", "status"):
             if text(key):
                 node[key] = text(key)
@@ -302,7 +337,7 @@ def _collect_detail(project: ProjectImport, role: str, fields: dict, source: str
     if role == "payment_plan":
         name = text("name")
         node = project.payments.setdefault(name, {"name": name})
-        for key in ("overdue_reason", "collection_measures", "payment_status"):
+        for key in ("overdue_reason", "collection_measures", "payment_status", "payment_condition", "precondition_milestone", "contract_no"):
             if key in fields:
                 node[key] = text(key)
         for key in ("planned_date", "invoice_date", "received_date"):
@@ -319,9 +354,10 @@ def _collect_detail(project: ProjectImport, role: str, fields: dict, source: str
             ("invoiced_amount", "开票记录", "合同开票", "invoice_date"),
         ):
             if (amount := money(key)) is not None:
-                project.ledgers.append(_ledger(role, kind, category, amount, day(date_key) or cutoff,
+                add_ledger(role, kind, category, amount, day(date_key) or cutoff,
                                                cutoff, source, "cumulative", name,
-                                               DATED_CUMULATIVE_RECEIPT if kind == "回款到账" and day(date_key) else ""))
+                                               DATED_CUMULATIVE_RECEIPT if kind == "回款到账" and day(date_key) else "",
+                                               bool(day(date_key)))
         node["source_ref"] = source
         return
 
@@ -333,9 +369,9 @@ def _collect_detail(project: ProjectImport, role: str, fields: dict, source: str
         amount = cumulative if cumulative is not None else money("period_recognized")
         if amount is not None:
             details = [text("recognition_method"), text("recognition_pct"), text("remark")]
-            project.ledgers.append(_ledger(role, "收入确认", "阶段结算", amount, cutoff, cutoff, source,
+            add_ledger(role, "收入确认", "阶段结算", amount, cutoff, cutoff, source,
                                            "cumulative" if cumulative is not None else "period", stage,
-                                           " / ".join(item for item in details if item)))
+                                           " / ".join(item for item in details if item))
         return
 
     if role == "process_settlement":
@@ -371,8 +407,13 @@ def proposed_baseline(
         elif "planned_months" in summary:
             days = round(summary["planned_months"] * 30)
 
-    def merge(old: list[dict], new: dict) -> list[dict]:
-        nodes = {node["name"]: node for node in old}
+    def merge(old: list[dict], new: dict, count_names: bool = False) -> list[dict]:
+        counts = defaultdict(int)
+        nodes = {}
+        for node in old:
+            name = node["name"]
+            counts[name] += 1
+            nodes[(name, counts[name]) if count_names else name] = node
         for name, updates in new.items():
             previous = nodes.get(name, {})
             if updates.get("attachment_15") and previous.get("amount") is not None:
@@ -390,7 +431,7 @@ def proposed_baseline(
         actual_elapsed_days=int(summary.get("actual_elapsed_days", initial.actual_elapsed_days)),
         etc_cost=summary.get("etc_cost", initial.etc_cost),
         cost_plan_periods=data.cost_periods or initial.cost_plan_periods,
-        milestones=merge(initial.milestones, data.milestones),
+        milestones=merge(initial.milestones, data.milestones, count_names=True),
         payment_plan=merge(initial.payment_plan, data.payments),
         source_meta={**initial.source_meta, **source_meta, "period_cost_reports": reports},
     )

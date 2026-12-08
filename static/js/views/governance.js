@@ -1,6 +1,6 @@
 /** 视图 6：制度口径与管理字段配置（双层字段治理中心） */
 
-import { state } from "../state.js?v=2.5.0";
+import { state } from "../state.js?v=2.10.1";
 import { api, esc, toast } from "../api.js?v=2.5.0";
 
 export async function renderGovernanceView() {
@@ -14,7 +14,7 @@ export async function renderGovernanceView() {
     <div class="grid-2">
       <div class="card">
         <div class="card-header">
-          <h3>已内置的制度硬规则口径（v${esc(gov.rule_version)}，${esc(gov.policy_name)}）</h3>
+          <h2>已内置的制度硬规则口径（v${esc(gov.rule_version)}，${esc(gov.policy_name)}）</h2>
         </div>
         <div class="table-wrap">
           <table>
@@ -43,7 +43,7 @@ export async function renderGovernanceView() {
       </div>
 
       <div class="card">
-        <div class="card-header"><h3>9 类业务默认毛利控制线 & 11 项标准成本科目</h3></div>
+        <div class="card-header"><h2>9 类业务默认毛利控制线 & 11 项标准成本科目</h2></div>
         <div class="table-wrap" style="margin-bottom:12px;">
           <table>
             <thead><tr><th>业务类型（第2/3条）</th><th>默认毛利控制线</th></tr></thead>
@@ -83,7 +83,7 @@ export async function renderGovernanceView() {
       </div>
 
       <form id="form-new-field" class="sub-panel">
-        <h4>+ 新增自定义管理字段</h4>
+        <h3>+ 新增自定义管理字段</h3>
         <div class="form-grid">
           <div class="form-field"><label>字段英文标识 *</label><input name="field_key" required placeholder="例如：client_industry" /></div>
           <div class="form-field"><label>字段中文名称 *</label><input name="label" required placeholder="例如：客户所属行业" /></div>

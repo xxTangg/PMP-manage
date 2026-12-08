@@ -1,4 +1,4 @@
-"""SQLite 数据库连接、Schema 初始化与平滑列迁移（含 field_definitions 表）。"""
+"""SQLite 连接与 12 步生命周期数据库结构。"""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from typing import Iterator
 
 DEFAULT_DB_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-    "pmp_mvp.db",
+    "data", "pmp_lifecycle.db",
 )
 
 
@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS projects (
     contract_amount_excl_tax REAL NOT NULL DEFAULT 0,
     bid_budget REAL NOT NULL DEFAULT 0,
     contract_signed_date TEXT NOT NULL DEFAULT '',
+    formal_initiation_date TEXT NOT NULL DEFAULT '',
     target_margin_rate REAL NOT NULL DEFAULT 20.0,
     project_manager TEXT NOT NULL,
     sales_owner TEXT NOT NULL DEFAULT '',
@@ -51,6 +52,8 @@ CREATE TABLE IF NOT EXISTS projects (
     satisfaction_score REAL,
     custom_fields_json TEXT NOT NULL DEFAULT '{}',
     status TEXT NOT NULL DEFAULT '商机筹备',
+    data_as_of TEXT NOT NULL DEFAULT '',
+    last_import_batch_id INTEGER,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -102,6 +105,15 @@ CREATE TABLE IF NOT EXISTS timesheet_entries (
 );
 
 CREATE TABLE IF NOT EXISTS cost_and_cash_ledger (
+    date_is_actual INTEGER NOT NULL DEFAULT 1,
+    milestone_id TEXT NOT NULL DEFAULT '',
+    contract_id INTEGER,
+    accounting_status TEXT NOT NULL DEFAULT '',
+    void_reason TEXT NOT NULL DEFAULT '',
+    is_voided INTEGER NOT NULL DEFAULT 0,
+    source_ref TEXT NOT NULL DEFAULT '',
+    amount_scope TEXT NOT NULL DEFAULT 'transaction',
+    import_batch_id INTEGER,
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     project_id INTEGER NOT NULL,
     entry_type TEXT NOT NULL,
@@ -123,6 +135,7 @@ CREATE TABLE IF NOT EXISTS labor_allocations (
     project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     allocation_month TEXT NOT NULL,
     source_attachment INTEGER NOT NULL CHECK (source_attachment IN (9, 12)),
+    submission_date TEXT NOT NULL DEFAULT '',
     employee_name TEXT NOT NULL DEFAULT '',
     role_name TEXT NOT NULL DEFAULT '',
     staff_type TEXT NOT NULL DEFAULT '自有人员',
@@ -157,6 +170,12 @@ CREATE TABLE IF NOT EXISTS process_settlements (
 );
 
 CREATE TABLE IF NOT EXISTS change_and_risk_records (
+    finding_key TEXT NOT NULL DEFAULT '',
+    oa_ref TEXT NOT NULL DEFAULT '',
+    co_departments_json TEXT NOT NULL DEFAULT '[]',
+    void_reason TEXT NOT NULL DEFAULT '',
+    is_voided INTEGER NOT NULL DEFAULT 0,
+    occurred_date TEXT NOT NULL DEFAULT '',
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     project_id INTEGER NOT NULL,
     record_type TEXT NOT NULL,
@@ -189,6 +208,8 @@ CREATE TABLE IF NOT EXISTS settlement_and_closeout (
     final_acceptance_status TEXT NOT NULL DEFAULT '未开始',
     final_acceptance_date TEXT NOT NULL DEFAULT '',
     settlement_status TEXT NOT NULL DEFAULT '未开始',
+    settlement_completed_date TEXT NOT NULL DEFAULT '',
+    archive_completed_date TEXT NOT NULL DEFAULT '',
     final_revenue REAL NOT NULL DEFAULT 0,
     final_cost REAL NOT NULL DEFAULT 0,
     final_profit REAL NOT NULL DEFAULT 0,
@@ -198,6 +219,7 @@ CREATE TABLE IF NOT EXISTS settlement_and_closeout (
     archive_completed INTEGER NOT NULL DEFAULT 0,
     profit_variance_reasons_json TEXT NOT NULL DEFAULT '[]',
     retrospective_notes TEXT NOT NULL DEFAULT '',
+    typical_project INTEGER NOT NULL DEFAULT 0,
     abnormal_close_approved INTEGER NOT NULL DEFAULT 0,
     abnormal_close_reason TEXT NOT NULL DEFAULT '',
     closed_at TEXT NOT NULL DEFAULT '',
@@ -262,6 +284,8 @@ CREATE TABLE IF NOT EXISTS mapping_profiles (
 );
 
 CREATE TABLE IF NOT EXISTS project_snapshots (
+    baseline_json TEXT NOT NULL DEFAULT '{}',
+    project_status TEXT NOT NULL DEFAULT '',
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     project_id INTEGER NOT NULL,
     import_batch_id INTEGER,
@@ -311,6 +335,9 @@ CREATE TABLE IF NOT EXISTS evidence_items (
     project_id INTEGER NOT NULL,
     stage_key TEXT NOT NULL,
     evidence_type TEXT NOT NULL,
+    check_key TEXT NOT NULL,
+    attachment_token TEXT NOT NULL DEFAULT '',
+    attachment_name TEXT NOT NULL DEFAULT '',
     title TEXT NOT NULL DEFAULT '',
     verification_status TEXT NOT NULL DEFAULT '缺少证据待核实',
     evidence_date TEXT NOT NULL DEFAULT '',
@@ -364,6 +391,8 @@ CREATE TABLE IF NOT EXISTS extracted_clues (
 CREATE INDEX IF NOT EXISTS idx_audit_project ON audit_logs(project_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_snapshot_project ON project_snapshots(project_id, snapshot_date, id);
 CREATE INDEX IF NOT EXISTS idx_contracts_project ON contracts(project_id, contract_type);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_contract_number ON contracts(project_id, contract_no) WHERE contract_no <> '';
+PRAGMA user_version = 280;
 CREATE INDEX IF NOT EXISTS idx_evidence_project ON evidence_items(project_id, stage_key);
 CREATE INDEX IF NOT EXISTS idx_links_project ON entity_links(project_id, src_type, dst_type);
 CREATE INDEX IF NOT EXISTS idx_clues_project ON extracted_clues(project_id, review_status);
@@ -406,59 +435,11 @@ class Database:
         finally:
             conn.close()
 
-    def _ensure_column(self, conn: sqlite3.Connection, table: str, column: str, col_def: str) -> None:
-        cols = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
-        if column not in cols:
-            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_def}")
-
     def init_schema(self) -> None:
         with self.transaction() as conn:
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+            if version != 280 and conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'projects'"
+            ).fetchone():
+                raise ValueError("数据库使用旧版结构，请为 12 步生命周期指定新的 SQLite 文件。")
             conn.executescript(SCHEMA_SQL)
-            for col, col_def in [
-                ("opportunity_code", "TEXT NOT NULL DEFAULT ''"),
-                ("contract_no", "TEXT NOT NULL DEFAULT ''"),
-                ("initiation_basis", "TEXT NOT NULL DEFAULT ''"),
-                ("customer_name", "TEXT NOT NULL DEFAULT ''"),
-                ("sales_owner", "TEXT NOT NULL DEFAULT ''"),
-                ("tech_owner", "TEXT NOT NULL DEFAULT ''"),
-                ("contract_amount_excl_tax", "REAL NOT NULL DEFAULT 0"),
-                ("start_date", "TEXT NOT NULL DEFAULT ''"),
-                ("end_date", "TEXT NOT NULL DEFAULT ''"),
-                ("is_confidential", "INTEGER NOT NULL DEFAULT 0"),
-                ("confidential_approved", "INTEGER NOT NULL DEFAULT 0"),
-                ("low_margin_approved", "INTEGER NOT NULL DEFAULT 0"),
-                ("satisfaction_score", "REAL"),
-                ("custom_fields_json", "TEXT NOT NULL DEFAULT '{}'"),
-                ("data_as_of", "TEXT NOT NULL DEFAULT ''"),
-                ("last_import_batch_id", "INTEGER"),
-                ("bid_budget", "REAL NOT NULL DEFAULT 0"),
-                ("contract_signed_date", "TEXT NOT NULL DEFAULT ''"),
-            ]:
-                self._ensure_column(conn, "projects", col, col_def)
-            self._ensure_column(conn, "baseline_plans", "etc_cost", "REAL")
-            self._ensure_column(conn, "baseline_plans", "cost_items_json", "TEXT NOT NULL DEFAULT '{}'")
-            self._ensure_column(conn, "baseline_plans", "source_meta_json", "TEXT NOT NULL DEFAULT '{}'")
-            self._ensure_column(conn, "baseline_plans", "cost_plan_periods_json", "TEXT NOT NULL DEFAULT '{}'")
-            self._ensure_column(conn, "baseline_plans", "approval_status", "TEXT NOT NULL DEFAULT '已批准'")
-            self._ensure_column(conn, "baseline_plans", "linked_change_id", "INTEGER")
-            self._ensure_column(conn, "baseline_plans", "unapproved_drift_json", "TEXT NOT NULL DEFAULT '{}'")
-            self._ensure_column(conn, "timesheet_entries", "staff_type", "TEXT NOT NULL DEFAULT '自有人员'")
-            self._ensure_column(conn, "settlement_and_closeout", "profit_variance_reasons_json", "TEXT NOT NULL DEFAULT '[]'")
-            self._ensure_column(conn, "cost_and_cash_ledger", "import_batch_id", "INTEGER")
-            self._ensure_column(conn, "cost_and_cash_ledger", "amount_scope", "TEXT NOT NULL DEFAULT 'transaction'")
-            self._ensure_column(conn, "cost_and_cash_ledger", "source_ref", "TEXT NOT NULL DEFAULT ''")
-            self._ensure_column(conn, "cost_and_cash_ledger", "is_voided", "INTEGER NOT NULL DEFAULT 0")
-            self._ensure_column(conn, "cost_and_cash_ledger", "void_reason", "TEXT NOT NULL DEFAULT ''")
-            self._ensure_column(conn, "cost_and_cash_ledger", "data_source_trust", "TEXT NOT NULL DEFAULT '填报数据'")
-            self._ensure_column(conn, "cost_and_cash_ledger", "accounting_status", "TEXT NOT NULL DEFAULT ''")
-            self._ensure_column(conn, "cost_and_cash_ledger", "contract_id", "INTEGER")
-            self._ensure_column(conn, "cost_and_cash_ledger", "milestone_id", "TEXT NOT NULL DEFAULT ''")
-            self._ensure_column(conn, "cost_and_cash_ledger", "batch_as_of", "TEXT NOT NULL DEFAULT ''")
-            self._ensure_column(conn, "import_batches", "data_source_trust", "TEXT NOT NULL DEFAULT '填报数据'")
-            self._ensure_column(conn, "change_and_risk_records", "is_voided", "INTEGER NOT NULL DEFAULT 0")
-            self._ensure_column(conn, "change_and_risk_records", "void_reason", "TEXT NOT NULL DEFAULT ''")
-            self._ensure_column(conn, "change_and_risk_records", "measure_status", "TEXT NOT NULL DEFAULT '推进中'")
-            self._ensure_column(conn, "change_and_risk_records", "control_result", "TEXT NOT NULL DEFAULT ''")
-            self._ensure_column(conn, "change_and_risk_records", "co_departments_json", "TEXT NOT NULL DEFAULT '[]'")
-            self._ensure_column(conn, "change_and_risk_records", "oa_ref", "TEXT NOT NULL DEFAULT ''")
-            self._ensure_column(conn, "change_and_risk_records", "finding_key", "TEXT NOT NULL DEFAULT ''")

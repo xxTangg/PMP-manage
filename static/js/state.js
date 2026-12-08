@@ -27,8 +27,8 @@ export const VIEW_META = {
   dashboard: ["经营关注事项", "主动发现流程倒挂、证据缺口与经营风险，按影响优先级跟踪处置"],
   imports: ["上传 / 更新 Excel", "上传项目经营台账，确认字段口径后自动生成体检与快照"],
   projects: ["项目台账", "按业务类型、规模、状态与风险等级筛选项目"],
-  detail: ["项目全生命周期", "9 阶段制度生命线 · 双口径利润桥 · 变化复核 · 证据核验"],
-  impact: ["风险关联分析", "沿合同、里程碑、回款与成本依赖链追踪影响，区分硬依赖与待核查关联"],
+  detail: ["项目全生命周期", "12 步制度核查 · 前置缺项 · 证据与特批"],
+  impact: ["关联诊断", "看清公司共性漏洞，查明单项目卡点与责任人"],
   timesheet: ["工时补录（可选）", "补充零星工时及审核状态"],
   settlement: ["决算复盘", "项目验收、决算与归档（辅助功能）"],
   governance: ["制度口径参考", "《销售项目管理办法》规则阈值与管理字段说明"],
@@ -40,12 +40,20 @@ export const state = {
   selectedProjectId: null,
   drawerProjectId: null,
   detailTab: "overview", // overview(经营概况) | changes(变化复核) | evidence(数据依据)
+  selectedLifecycleCheck: null,
+  dashboardLifecycleStage: "",
   selectedLifecycleStage: null, // 当前展开查看/核验证据的生命线节点 key
-  dashboardMainTab: "focus", // focus(经营关注事项) | analytics(经营分析图表)
+  dashboardMainTab: "analytics", // analytics(经营分析图表与对标) | focus(经营关注事项)
   dashboardChartTab: "risk_receivable", // risk_receivable | cost_trend
   dashboardFocusFilter: "all", // all | red | inversion | evidence_gap | worsened | data_gap
   dashboardFocusBranch: "",
   dashboardFocusSort: "composite", // composite | overdue | cost | delay
+  impactTab: "portfolio", // portfolio(公司共性问题) | project(单项目卡点溯源)
+  impactPortfolioDim: "cost", // cost | manager | gaps | customer
+  impactProjectFilter: "all", // all | confirmed
+  impactBreadcrumb: null, // { dim, dimLabel, scrollY }
+  impactPortfolioCache: null,
+  impactChartTab: "cost", // cost(共性超支科目) | gaps(制度断层共现)
   importTargetProject: null, // { id, project_code, name } 从单项目体检跳转导入时的定向上下文
   detailFocusForecast: false, // 从经营总览潜在滑坡预警一键下钻时自动定位到趋势预判卡
   aiForecastCache: {}, // 按 project_id 缓存本次会话已生成的 DeepSeek 情景推演结果

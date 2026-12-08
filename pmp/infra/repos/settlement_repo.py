@@ -25,6 +25,8 @@ class SettlementRepo:
             final_acceptance_status=row["final_acceptance_status"],
             final_acceptance_date=row["final_acceptance_date"],
             settlement_status=row["settlement_status"],
+            settlement_completed_date=row["settlement_completed_date"],
+            archive_completed_date=row["archive_completed_date"],
             final_revenue=row["final_revenue"],
             final_cost=row["final_cost"],
             final_profit=row["final_profit"],
@@ -36,6 +38,7 @@ class SettlementRepo:
             if "profit_variance_reasons_json" in keys
             else [],
             retrospective_notes=row["retrospective_notes"],
+            typical_project=bool(row["typical_project"]),
             abnormal_close_approved=bool(row["abnormal_close_approved"]),
             abnormal_close_reason=row["abnormal_close_reason"],
             closed_at=row["closed_at"],
@@ -89,10 +92,10 @@ class SettlementRepo:
             UPDATE settlement_and_closeout
             SET pre_acceptance_status = ?, pre_acceptance_date = ?,
                 final_acceptance_status = ?, final_acceptance_date = ?,
-                settlement_status = ?, final_revenue = ?, final_cost = ?,
+                settlement_status = ?, settlement_completed_date = ?, archive_completed_date = ?, final_revenue = ?, final_cost = ?,
                 final_profit = ?, final_margin_rate = ?, receivable_cleared = ?,
                 archive_checklist_json = ?, archive_completed = ?,
-                profit_variance_reasons_json = ?, retrospective_notes = ?,
+                profit_variance_reasons_json = ?, retrospective_notes = ?, typical_project = ?,
                 abnormal_close_approved = ?, abnormal_close_reason = ?,
                 closed_at = ?, updated_by = ?, updated_at = ?
             WHERE project_id = ?
@@ -103,6 +106,8 @@ class SettlementRepo:
                 updates.get("final_acceptance_status", before["final_acceptance_status"]),
                 updates.get("final_acceptance_date", before["final_acceptance_date"]),
                 updates.get("settlement_status", before["settlement_status"]),
+                updates.get("settlement_completed_date", before["settlement_completed_date"]),
+                updates.get("archive_completed_date", before["archive_completed_date"]),
                 final_revenue,
                 final_cost,
                 final_profit,
@@ -112,6 +117,7 @@ class SettlementRepo:
                 int(archive_completed),
                 json.dumps(reasons or [], ensure_ascii=False),
                 updates.get("retrospective_notes", before["retrospective_notes"]),
+                int(updates.get("typical_project", before["typical_project"])),
                 int(bool(updates.get("abnormal_close_approved", before["abnormal_close_approved"]))),
                 updates.get("abnormal_close_reason", before["abnormal_close_reason"]),
                 updates.get("closed_at", before["closed_at"]),

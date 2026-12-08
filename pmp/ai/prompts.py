@@ -114,7 +114,7 @@ CLUE_EXTRACTION_SYSTEM = (
     '      "title": "不超过 32 字的精炼标题",\n'
     '      "content": "1~2 句结构化说明（写明条件、动作或潜在遗漏）",\n'
     '      "excerpt": "材料中的原文关键句摘录（不超过 120 字）",\n'
-    '      "suggested_stage_key": "必须为 bidding_and_contract / formal_initiation / execution_and_monitoring / pre_acceptance / final_acceptance / settlement_revenue_collection / final_settlement_and_closeout 之一",\n'
+    '      "suggested_stage_key": "必须为 opportunity_initiation / bidding_review / contract_basis / confidential_clearance / formal_initiation / baseline_freeze / execution_and_monitoring / pre_acceptance / final_acceptance / settlement_revenue_collection / final_settlement / archive_closeout 之一",\n'
     '      "suggested_owner": "建议核实或跟进责任人（未提及则填项目经理）",\n'
     '      "suggested_due_date": "YYYY-MM-DD 格式的建议截止或复核日期（原文未提及则留空字符串）"\n'
     "    }\n"

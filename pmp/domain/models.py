@@ -42,6 +42,7 @@ class Project:
     last_import_batch_id: Optional[int] = None
     bid_budget: float = 0.0
     contract_signed_date: str = ""
+    formal_initiation_date: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -126,6 +127,7 @@ class CostAndCashLedger:
     milestone_id: str = ""
     batch_as_of: str = ""
     source_ref: str = ""  # 如 "项目经营台账.xlsx / 成本明细!Row 12"
+    date_is_actual: bool = True
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -157,6 +159,7 @@ class ChangeAndRiskRecord:
     finding_key: str = ""
     operator: str = ""
     approver: str = ""
+    occurred_date: str = ""
     created_at: str = ""
     updated_at: str = ""
 
@@ -178,6 +181,7 @@ class LaborAllocation:
     allocated_amount: float
     dual_signed: bool
     source_ref: str
+    submission_date: str = ""
     id: Optional[int] = None
     project_id: Optional[int] = None
     import_batch_id: Optional[int] = None
@@ -220,6 +224,8 @@ class SettlementAndCloseout:
     final_acceptance_status: str = "未开始"
     final_acceptance_date: str = ""
     settlement_status: str = "未开始"
+    settlement_completed_date: str = ""
+    archive_completed_date: str = ""
     final_revenue: float = 0.0
     final_cost: float = 0.0
     final_profit: float = 0.0
@@ -229,6 +235,7 @@ class SettlementAndCloseout:
     archive_completed: bool = False
     profit_variance_reasons: List[str] = field(default_factory=list)
     retrospective_notes: str = ""
+    typical_project: bool = False
     abnormal_close_approved: bool = False
     abnormal_close_reason: str = ""
     closed_at: str = ""
@@ -337,6 +344,8 @@ class ProjectSnapshot:
     note: str = ""
     created_by: str = ""
     created_at: str = ""
+    baseline: Dict[str, Any] = field(default_factory=dict)
+    project_status: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -383,13 +392,18 @@ class EvidenceItem:
     oa_ref: str = ""
     file_ref: str = ""
     note: str = ""
+    check_key: str = ""
+    attachment_token: str = ""
+    attachment_name: str = ""
     verified_by: str = ""
     verified_at: str = ""
     created_at: str = ""
     updated_at: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        del data["attachment_token"]
+        return data
 
 
 @dataclass

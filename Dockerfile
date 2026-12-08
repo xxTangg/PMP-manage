@@ -4,7 +4,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PMP_HOST=0.0.0.0 \
     PMP_PORT=8080 \
-    PMP_DB_PATH=/app/data/pmp_mvp.db
+    PMP_DB_PATH=/app/data/pmp_lifecycle.db
 
 WORKDIR /app
 

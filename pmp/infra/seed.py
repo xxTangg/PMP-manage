@@ -9,21 +9,30 @@ from pmp.domain.config import DEFAULT_ARCHIVE_CHECKLIST
 from pmp.domain.models import (
     BaselinePlan,
     ChangeAndRiskRecord,
+    Contract,
     CostAndCashLedger,
+    EvidenceItem,
+    ImportBatch,
+    LaborAllocation,
     Project,
     TimesheetEntry,
 )
+from pmp.domain.process_engine import POLICY_LIFECYCLE_STAGES
 from pmp.domain.rules import calculate_timesheet_allocation, determine_scale_level
 from pmp.infra.database import Database
 from pmp.infra.repos import (
     BaselineRepo,
     ChangeRiskRepo,
+    ContractRepo,
+    EvidenceRepo,
     FieldDefRepo,
+    ImportRepo,
     LedgerRepo,
     ProjectRepo,
     SettlementRepo,
     TimesheetRepo,
 )
+from pmp.infra.repos.labor_repo import LaborRepo
 
 
 def _days_ago(days: int) -> str:
@@ -48,6 +57,7 @@ def seed_demo_data(db: Database) -> int:
                     None, "XM-2026-001", "某省电网数字化调度中台集成项目", "集团外项目", "战略性项目",
                     determine_scale_level(12800000), "系统集成类项目", 12800000, 18.0, "陈志远", "华东分公司", "已立项执行",
                     opportunity_code="SJ-2026-0001", contract_no="HT-2026-HD-001", initiation_basis="生效合同",
+                    contract_signed_date=_days_ago(269), formal_initiation_date=_days_ago(263),
                     customer_name="华东省电网信息通信公司", sales_owner="刘建军", tech_owner="陈志远",
                     contract_amount_excl_tax=11327433.63, start_date=_days_ago(260), end_date=_days_later(45),
                     is_confidential=False, satisfaction_score=78.0,
@@ -61,7 +71,7 @@ def seed_demo_data(db: Database) -> int:
                     },
                     planned_duration_days=180, actual_elapsed_days=279, etc_cost=950000,
                     milestones=[
-                        {"name": "需求冻结与架构评审", "planned_start": _days_ago(260), "planned_end": _days_ago(220), "planned_days": 40, "status": "已完成"},
+                        {"name": "需求冻结与架构评审", "planned_start": _days_ago(260), "planned_end": _days_ago(220), "planned_days": 40, "status": "已完成", "actual_start": _days_ago(260), "actual_end": _days_ago(220)},
                         {"name": "核心接口联调", "planned_start": _days_ago(219), "planned_end": _days_ago(110), "planned_days": 110, "status": "已滞后"},
                         {"name": "试运行与终验", "planned_start": _days_ago(109), "planned_end": _days_ago(80), "planned_days": 30, "status": "未开始"},
                     ],
@@ -99,12 +109,13 @@ def seed_demo_data(db: Database) -> int:
                     ),
                 ],
             },
-            # 2. 软件技术类项目 - 中型(300~1000万) + 实际未超但 EAC 超支 >10% (红) + 回款逾期 3 个月(重点督办)
+            # 2. 软件技术类项目 - 先干后签倒挂
             {
                 "project": Project(
                     None, "XM-2026-002", "城商行信贷风控核心系统定制开发", "集团外项目", "战略性项目",
                     determine_scale_level(4200000), "软件技术类项目", 4200000, 25.0, "周明轩", "华北分公司", "已立项执行",
                     opportunity_code="SJ-2026-0002", contract_no="HT-2026-HB-008", initiation_basis="生效合同",
+                    contract_signed_date=_days_ago(175), formal_initiation_date=_days_ago(181),
                     customer_name="华北某城市商业银行", sales_owner="赵凯", tech_owner="周明轩",
                     contract_amount_excl_tax=3962264.15, start_date=_days_ago(180), end_date=_days_later(30),
                     satisfaction_score=84.0,
@@ -117,7 +128,7 @@ def seed_demo_data(db: Database) -> int:
                     },
                     planned_duration_days=150, actual_elapsed_days=198, etc_cost=460000,
                     milestones=[
-                        {"name": "核心模型设计", "planned_start": _days_ago(180), "planned_end": _days_ago(140), "planned_days": 40, "status": "已完成"},
+                        {"name": "核心模型设计", "planned_start": _days_ago(180), "planned_end": _days_ago(140), "planned_days": 40, "status": "已完成", "actual_start": _days_ago(180), "actual_end": _days_ago(140)},
                         {"name": "风控引擎研发与测试", "planned_start": _days_ago(139), "planned_end": _days_ago(60), "planned_days": 80, "status": "进行中"},
                         {"name": "UAT 验收上线", "planned_start": _days_ago(59), "planned_end": _days_ago(30), "planned_days": 30, "status": "未开始"},
                     ],
@@ -159,6 +170,7 @@ def seed_demo_data(db: Database) -> int:
                     None, "XM-2026-003", "能源集团生产网年度驻场运维服务", "集团内项目", "非战略性项目",
                     determine_scale_level(1850000), "系统运维项目", 1850000, 22.0, "孙嘉禾", "总部直属", "已立项执行",
                     opportunity_code="SJ-2026-0003", contract_no="HT-2026-ZB-011", initiation_basis="生效合同",
+                    contract_signed_date=_days_ago(218), formal_initiation_date=_days_ago(213),
                     customer_name="集团生产运营中心", sales_owner="孙嘉禾", tech_owner="孙嘉禾",
                     contract_amount_excl_tax=1745283.02, start_date=_days_ago(210), end_date=_days_later(155),
                     satisfaction_score=94.0,
@@ -170,8 +182,9 @@ def seed_demo_data(db: Database) -> int:
                         "软硬件采购/租赁费": 80000, "其他直接费(差旅/招待/交通)": 60000, "税费": 90000,
                     },
                     planned_duration_days=365, actual_elapsed_days=210, etc_cost=480000,
+                    cost_plan_periods={_days_ago(90)[:7]: {"total": 790000}, _days_later(32)[:7]: {"total": 540000}},
                     milestones=[
-                        {"name": "上半年巡检达标", "planned_start": _days_ago(210), "planned_end": _days_ago(30), "planned_days": 180, "status": "已完成"},
+                        {"name": "上半年巡检达标", "planned_start": _days_ago(210), "planned_end": _days_ago(30), "planned_days": 180, "status": "已完成", "actual_start": _days_ago(210), "actual_end": _days_ago(30)},
                         {"name": "年度 SLA 考核验收", "planned_start": _days_ago(29), "planned_end": _days_later(155), "planned_days": 185, "status": "进行中"},
                     ],
                     payment_plan=[
@@ -190,14 +203,16 @@ def seed_demo_data(db: Database) -> int:
                     ("回款到账", "合同回款", 925000, _days_ago(48), "上半年回款到账"),
                 ],
                 "timesheets": [("孙嘉禾", "自有人员", _days_ago(0), 8.0, "核心交换机季度巡检与应急演练", "草稿", 1300, False)],
+                "labor_report": (1300, True),
                 "changes_risks": [],
             },
-            # 4. 咨询服务类项目 - 小型 - 验收中（1个月逾期提示）
+            # 4. 咨询服务类项目 - 客户终验缺签章，尾款前置待核实
             {
                 "project": Project(
                     None, "XM-2026-004", "大型制造集团十五五数智化顶层规划咨询", "集团外项目", "战略性项目",
                     determine_scale_level(1500000), "咨询服务类项目", 1500000, 30.0, "何文博", "华南分公司", "验收中",
                     opportunity_code="SJ-2026-0004", contract_no="HT-2026-HN-004", initiation_basis="生效合同",
+                    contract_signed_date=_days_ago(143), formal_initiation_date=_days_ago(138),
                     customer_name="华南某大型装备制造集团", sales_owner="林岚", tech_owner="何文博",
                     contract_amount_excl_tax=1415094.34, start_date=_days_ago(135), end_date=_days_ago(15),
                     satisfaction_score=91.0,
@@ -209,12 +224,14 @@ def seed_demo_data(db: Database) -> int:
                     },
                     planned_duration_days=120, actual_elapsed_days=128, etc_cost=40000,
                     milestones=[
-                        {"name": "现状调研报告", "planned_start": _days_ago(135), "planned_end": _days_ago(90), "planned_days": 45, "status": "已完成"},
-                        {"name": "顶层规划终稿汇报", "planned_start": _days_ago(89), "planned_end": _days_ago(15), "planned_days": 75, "status": "已完成"},
+                        {"name": "现状调研报告", "planned_start": _days_ago(135), "planned_end": _days_ago(90), "planned_days": 45, "status": "已完成", "actual_start": _days_ago(135), "actual_end": _days_ago(90)},
+                        {"name": "顶层规划终稿汇报", "planned_start": _days_ago(89), "planned_end": _days_ago(15), "planned_days": 75, "status": "已完成", "actual_start": _days_ago(89), "actual_end": _days_ago(15)},
+                        {"name": "客户正式验收", "planned_end": _days_ago(14), "is_final_acceptance": True, "status": "进行中"},
                     ],
                     payment_plan=[
                         {"name": "启动款(40%)", "planned_date": _days_ago(130), "amount": 600000},
-                        {"name": "终稿验收款(60%)", "planned_date": _days_ago(40), "amount": 900000},
+                        {"name": "终稿验收款(60%)", "planned_date": _days_ago(10), "amount": 900000,
+                         "precondition_milestone": "客户正式验收", "payment_condition": "客户签章后付款"},
                     ],
                     change_reason="咨询立项基线 v1",
                 ),
@@ -227,6 +244,7 @@ def seed_demo_data(db: Database) -> int:
                 ],
                 "timesheets": [],
                 "changes_risks": [],
+                "evidences": {"final_acceptance": (_days_ago(14), "缺少证据待核实", "已提交终稿，待客户签章。")},
                 "settlement": dict(
                     pre_acceptance_status="已通过", pre_acceptance_date=_days_ago(20),
                     final_acceptance_status="待整改", settlement_status="未开始",
@@ -239,6 +257,7 @@ def seed_demo_data(db: Database) -> int:
                     None, "XM-2025-018", "西南政务智算中心 GPU 算力租赁服务项目", "集团外项目", "非战略性项目",
                     determine_scale_level(5200000), "算力服务类项目", 5200000, 20.0, "陆沉舟", "西南分公司", "验收中",
                     opportunity_code="SJ-2025-0018", contract_no="HT-2025-XN-018", initiation_basis="生效合同",
+                    contract_signed_date=_days_ago(408), formal_initiation_date=_days_ago(385),
                     customer_name="西南某市政务大数据局", sales_owner="杨帆", tech_owner="陆沉舟",
                     contract_amount_excl_tax=4905660.38, start_date=_days_ago(380), end_date=_days_ago(180),
                     satisfaction_score=76.0,
@@ -251,7 +270,7 @@ def seed_demo_data(db: Database) -> int:
                     },
                     planned_duration_days=200, actual_elapsed_days=360, etc_cost=180000,
                     milestones=[
-                        {"name": "算力集群上架联调", "planned_start": _days_ago(380), "planned_end": _days_ago(320), "planned_days": 60, "status": "已完成"},
+                        {"name": "算力集群上架联调", "planned_start": _days_ago(380), "planned_end": _days_ago(320), "planned_days": 60, "status": "已完成", "actual_start": _days_ago(380), "actual_end": _days_ago(320)},
                         {"name": "算力交付与验收", "planned_start": _days_ago(319), "planned_end": _days_ago(180), "planned_days": 140, "status": "已滞后"},
                     ],
                     payment_plan=[
@@ -282,14 +301,15 @@ def seed_demo_data(db: Database) -> int:
                     ),
                 ],
             },
-            # 6. 设备销售类项目 - 中型(750万) - 决算中（测试规则 5 决算封口）
+            # 6. 设备销售类项目 - 工时已报，次月 12 日双签缺项
             {
                 "project": Project(
                     None, "XM-2025-042", "集团私有云核心服务器与存储设备集采供应", "集团内项目", "战略性项目",
                     determine_scale_level(7500000), "设备销售类项目", 7500000, 12.0, "顾明远", "总部直属", "决算中",
                     opportunity_code="SJ-2025-0042", contract_no="HT-2025-ZB-042", initiation_basis="生效合同",
+                    contract_signed_date=_days_ago(198), formal_initiation_date=_days_ago(193),
                     customer_name="集团信息基础设施中心", sales_owner="顾明远", tech_owner="顾明远",
-                    contract_amount_excl_tax=6637168.14, start_date=_days_ago(190), end_date=_days_ago(25),
+                    contract_amount_excl_tax=6637168.14, start_date=_days_ago(190), end_date=_days_ago(44),
                     satisfaction_score=93.0,
                     custom_fields={"confidential_level": "内部", "warranty_months": 36},
                 ),
@@ -298,10 +318,12 @@ def seed_demo_data(db: Database) -> int:
                         "自有员工成本": 550000, "外协服务费": 450000, "软硬件采购/租赁费": 4800000,
                         "其他直接费(差旅/招待/交通)": 100000, "税费": 250000,
                     },
-                    planned_duration_days=160, actual_elapsed_days=165, etc_cost=0,
+                    planned_duration_days=146, actual_elapsed_days=142, etc_cost=0,
+                    cost_plan_periods={_days_ago(120)[:7]: {"total": 6150000}},
                     milestones=[
-                        {"name": "设备到货上架", "planned_start": _days_ago(190), "planned_end": _days_ago(130), "planned_days": 60, "status": "已完成"},
-                        {"name": "加电测试与终验", "planned_start": _days_ago(129), "planned_end": _days_ago(30), "planned_days": 100, "status": "已完成"},
+                        {"name": "设备到货上架", "planned_start": _days_ago(190), "planned_end": _days_ago(130), "planned_days": 60, "status": "已完成", "actual_start": _days_ago(190), "actual_end": _days_ago(130)},
+                        {"name": "加电测试与终验", "planned_start": _days_ago(129), "planned_end": _days_ago(44), "planned_days": 85, "status": "已完成",
+                         "actual_start": _days_ago(129), "actual_end": _days_ago(48), "is_final_acceptance": True},
                     ],
                     payment_plan=[
                         {"name": "到货款(60%)", "planned_date": _days_ago(140), "amount": 4500000},
@@ -316,14 +338,16 @@ def seed_demo_data(db: Database) -> int:
                     ("实际成本", "税费", 240000, _days_ago(20), "税费"),
                     ("现金支出", "设备采购付款", 5150000, _days_ago(90), "供应商付款"),
                     ("现金支出", "人工实发", 500000, _days_ago(35), "团队薪酬实发"),
-                    ("收入确认", "阶段结算", 7500000, _days_ago(18), "正式验收确认全额收入"),
+                    ("收入确认", "阶段结算", 7500000, _days_ago(48), "正式验收确认全额收入"),
                     ("回款到账", "合同回款", 4500000, _days_ago(105), "到货款到账"),
                 ],
                 "timesheets": [],
+                "labor_report": (1250, False),
                 "changes_risks": [],
+                "evidences": {"acceptance_archive": (_days_ago(46), "已确认完成", "")},
                 "settlement": dict(
-                    pre_acceptance_status="已通过", pre_acceptance_date=_days_ago(40),
-                    final_acceptance_status="已通过", final_acceptance_date=_days_ago(18),
+                    pre_acceptance_status="已通过", pre_acceptance_date=_days_ago(52),
+                    final_acceptance_status="已通过", final_acceptance_date=_days_ago(48),
                     settlement_status="核算中", final_revenue=7500000, final_cost=5910000,
                     receivable_cleared=False, profit_variance_reasons=["管理因素"],
                     retrospective_notes="集采议价节约 8 万元；正在等待终验尾款 300 万元到账后正式关闭。",
@@ -335,6 +359,7 @@ def seed_demo_data(db: Database) -> int:
                     None, "XM-2025-009", "券商等保三级与零信任安全加固项目", "集团外项目", "非战略性项目",
                     determine_scale_level(960000), "网络安全类项目", 960000, 25.0, "许清欢", "华东分公司", "已关闭",
                     opportunity_code="SJ-2025-0009", contract_no="HT-2025-HD-009", initiation_basis="生效合同",
+                    contract_signed_date=_days_ago(169), formal_initiation_date=_days_ago(163),
                     customer_name="华东某证券股份有限公司", sales_owner="刘建军", tech_owner="许清欢",
                     contract_amount_excl_tax=905660.38, start_date=_days_ago(160), end_date=_days_ago(70),
                     satisfaction_score=96.0,
@@ -342,17 +367,22 @@ def seed_demo_data(db: Database) -> int:
                 ),
                 "baseline": dict(
                     cost_items={
-                        "自有员工成本": 420000, "外协服务费": 80000, "软硬件采购/租赁费": 140000,
+                        "自有员工成本": 420000, "软硬件采购/租赁费": 220000,
                         "其他直接费(差旅/招待/交通)": 30000, "税费": 40000,
                     },
                     planned_duration_days=90, actual_elapsed_days=86, etc_cost=0,
+                    cost_plan_periods={_days_ago(115)[:7]: {"total": 710000}},
                     milestones=[
-                        {"name": "差距评估", "planned_start": _days_ago(160), "planned_end": _days_ago(140), "planned_days": 20, "status": "已完成"},
-                        {"name": "零信任上线与等保测评", "planned_start": _days_ago(139), "planned_end": _days_ago(70), "planned_days": 70, "status": "已完成"},
+                        {"name": "差距评估", "planned_start": _days_ago(160), "planned_end": _days_ago(140), "planned_days": 20, "status": "已完成", "actual_start": _days_ago(160), "actual_end": _days_ago(140)},
+                        {"name": "零信任上线与等保测评", "planned_start": _days_ago(139), "planned_end": _days_ago(75), "planned_days": 65, "status": "已完成",
+                         "actual_start": _days_ago(139), "actual_end": _days_ago(77)},
+                        {"name": "客户正式验收", "planned_start": _days_ago(74), "planned_end": _days_ago(70), "planned_days": 5, "status": "已完成",
+                         "actual_start": _days_ago(75), "actual_end": _days_ago(74), "is_final_acceptance": True},
                     ],
                     payment_plan=[
                         {"name": "首付款(50%)", "planned_date": _days_ago(140), "amount": 480000},
-                        {"name": "验收款(50%)", "planned_date": _days_ago(50), "amount": 480000},
+                        {"name": "验收款(50%)", "planned_date": _days_ago(50), "amount": 480000,
+                         "precondition_milestone": "客户正式验收", "payment_condition": "客户签章后付款"},
                     ],
                     change_reason="安全加固立项基线 v1",
                 ),
@@ -363,15 +393,23 @@ def seed_demo_data(db: Database) -> int:
                     ("现金支出", "全额成本支出", 646000, _days_ago(60), "人工及采购款全额支付"),
                     ("收入确认", "阶段结算", 960000, _days_ago(55), "测评通过全额确认"),
                     ("回款到账", "合同回款", 480000, _days_ago(130), "首付款到账"),
-                    ("回款到账", "合同回款", 480000, _days_ago(42), "尾款结清"),
+                    ("回款到账", "合同回款", 480000, _days_ago(52), "尾款结清"),
                 ],
                 "timesheets": [],
+                "labor_report": (1500, True),
                 "changes_risks": [],
+                "evidences": {
+                    "quality": (_days_ago(77), "已确认完成", "等保测评和整改复测通过。"),
+                    "final_acceptance": (_days_ago(74), "已确认完成", "客户已签署正式验收单。"),
+                    "acceptance_archive": (_days_ago(70), "已确认完成", ""),
+                },
                 "settlement": dict(
-                    pre_acceptance_status="已通过", pre_acceptance_date=_days_ago(65),
-                    final_acceptance_status="已通过", final_acceptance_date=_days_ago(55),
+                    pre_acceptance_status="已通过", pre_acceptance_date=_days_ago(76),
+                    final_acceptance_status="已通过", final_acceptance_date=_days_ago(74),
                     settlement_status="已完成", final_revenue=960000, final_cost=646000,
+                    settlement_completed_date=_days_ago(40), archive_completed_date=_days_ago(37),
                     receivable_cleared=True, profit_variance_reasons=["管理因素"],
+                    typical_project=True,
                     archive_checklist=[{**item, "checked": True} for item in DEFAULT_ARCHIVE_CHECKLIST],
                     retrospective_notes="复用标准化等保整改模板，工期提前 4 天，最终毛利率 32.7%，满意度 96 分。",
                     closed_at=_days_ago(35) + " 17:30:00",
@@ -383,6 +421,7 @@ def seed_demo_data(db: Database) -> int:
                     None, "XM-2026-011", "智慧园区安防软件平台标准版许可销售", "集团外项目", "非战略性项目",
                     determine_scale_level(2300000), "软件销售类项目", 2300000, 35.0, "唐景行", "华南分公司", "已立项执行",
                     opportunity_code="SJ-2026-0011", contract_no="HT-2026-HN-011", initiation_basis="生效合同",
+                    contract_signed_date=_days_ago(140), formal_initiation_date=_days_ago(135),
                     customer_name="华南高新产业园管委会", sales_owner="林岚", tech_owner="唐景行",
                     contract_amount_excl_tax=2035398.23, start_date=_days_ago(132), end_date=_days_ago(32),
                     satisfaction_score=86.0,
@@ -395,7 +434,7 @@ def seed_demo_data(db: Database) -> int:
                     },
                     planned_duration_days=100, actual_elapsed_days=132, etc_cost=280000,
                     milestones=[
-                        {"name": "软件许可交付部署", "planned_start": _days_ago(132), "planned_end": _days_ago(82), "planned_days": 50, "status": "已完成"},
+                        {"name": "软件许可交付部署", "planned_start": _days_ago(132), "planned_end": _days_ago(82), "planned_days": 50, "status": "已完成", "actual_start": _days_ago(132), "actual_end": _days_ago(82)},
                         {"name": "园区联调验收", "planned_start": _days_ago(81), "planned_end": _days_ago(32), "planned_days": 50, "status": "进行中"},
                     ],
                     payment_plan=[
@@ -431,6 +470,7 @@ def seed_demo_data(db: Database) -> int:
                     None, "XM-2026-014", "母公司信息化框架定向任务——知识中台专项", "母公司内项目", "战略性项目",
                     determine_scale_level(1200000), "定向任务项目", 1200000, 10.0, "沈知行", "总部直属", "已立项执行",
                     opportunity_code="SJ-2026-0014", contract_no="KJ-2026-DX-014", initiation_basis="委托函",
+                    contract_signed_date=_days_ago(124), formal_initiation_date=_days_ago(120),
                     customer_name="母公司数字化转型办公室", sales_owner="沈知行", tech_owner="沈知行",
                     contract_amount_excl_tax=1132075.47, start_date=_days_ago(118), end_date=_days_later(2),
                     low_margin_approved=True, satisfaction_score=88.0,
@@ -443,7 +483,7 @@ def seed_demo_data(db: Database) -> int:
                     },
                     planned_duration_days=120, actual_elapsed_days=118, etc_cost=120000,
                     milestones=[
-                        {"name": "原型与评测", "planned_start": _days_ago(118), "planned_end": _days_ago(58), "planned_days": 60, "status": "已完成"},
+                        {"name": "原型与评测", "planned_start": _days_ago(118), "planned_end": _days_ago(58), "planned_days": 60, "status": "已完成", "actual_start": _days_ago(118), "actual_end": _days_ago(58)},
                         {"name": "试点上线", "planned_start": _days_ago(57), "planned_end": _days_later(2), "planned_days": 60, "status": "进行中"},
                     ],
                     payment_plan=[
@@ -490,16 +530,18 @@ def seed_demo_data(db: Database) -> int:
                     None, "XM-2026-019", "华北分部数据库高可用巡检优化", "集团内项目", "非战略性项目",
                     determine_scale_level(260000), "系统运维项目", 260000, 22.0, "周明轩", "华北分公司", "已立项执行",
                     opportunity_code="SJ-2026-0019", contract_no="HT-2026-HB-019", initiation_basis="委托函",
+                    contract_signed_date=_days_ago(42), formal_initiation_date=_days_ago(38),
                     customer_name="集团华北区域分部", sales_owner="周明轩", tech_owner="周明轩",
-                    contract_amount_excl_tax=245283.02, start_date=_days_ago(30), end_date=_days_later(15),
+                    contract_amount_excl_tax=245283.02, start_date=_days_ago(35), end_date=_days_later(15),
                     satisfaction_score=92.0,
                     custom_fields={"confidential_level": "非密", "warranty_months": 6},
                 ),
                 "baseline": dict(
                     cost_items={"自有员工成本": 160000, "软硬件采购/租赁费": 20000, "其他直接费(差旅/招待/交通)": 10000, "税费": 12000},
-                    planned_duration_days=45, actual_elapsed_days=30, etc_cost=65000,
+                    planned_duration_days=50, actual_elapsed_days=35, etc_cost=65000,
+                    cost_plan_periods={_days_ago(35)[:7]: {"total": 202000}},
                     milestones=[
-                        {"name": "主从切换压测", "planned_start": _days_ago(30), "planned_end": _days_ago(5), "planned_days": 25, "status": "已完成"},
+                        {"name": "主从切换压测", "planned_start": _days_ago(35), "planned_end": _days_ago(5), "planned_days": 30, "status": "已完成", "actual_start": _days_ago(35), "actual_end": _days_ago(5)},
                         {"name": "交付报告验收", "planned_start": _days_ago(4), "planned_end": _days_later(15), "planned_days": 20, "status": "进行中"},
                     ],
                     payment_plan=[{"name": "一次性验收款(100%)", "planned_date": _days_later(20), "amount": 260000}],
@@ -510,14 +552,16 @@ def seed_demo_data(db: Database) -> int:
                     ("现金支出", "人工实发", 105000, _days_ago(5), "DBA 薪酬实发"),
                 ],
                 "timesheets": [("赵思琪", "自有人员", _days_ago(0), 6.0, "慢 SQL 治理与索引优化", "草稿", 1200, False)],
+                "labor_report": (1200, True),
                 "changes_risks": [],
             },
-            # 12. 系统集成类项目 - 小型(265万) - 1个月回款逾期提示(黄灯)
+            # 12. 系统集成类项目 - 人工分项成本超预算（黄灯），样板验收款逾期提示
             {
                 "project": Project(
                     None, "XM-2026-021", "西南医院智慧病房物联网集成项目", "集团外项目", "非战略性项目",
                     determine_scale_level(2650000), "系统集成类项目", 2650000, 18.0, "陆沉舟", "西南分公司", "已立项执行",
                     opportunity_code="SJ-2026-0021", contract_no="HT-2026-XN-021", initiation_basis="生效合同",
+                    contract_signed_date=_days_ago(117), formal_initiation_date=_days_ago(113),
                     customer_name="西南某三甲医院", sales_owner="杨帆", tech_owner="陆沉舟",
                     contract_amount_excl_tax=2345132.74, start_date=_days_ago(110), end_date=_days_later(30),
                     satisfaction_score=90.0,
@@ -525,12 +569,12 @@ def seed_demo_data(db: Database) -> int:
                 ),
                 "baseline": dict(
                     cost_items={
-                        "自有员工成本": 620000, "外协服务费": 480000, "软硬件采购/租赁费": 850000,
+                        "自有员工成本": 470000, "外协服务费": 480000, "软硬件采购/租赁费": 1000000,
                         "其他直接费(差旅/招待/交通)": 60000, "税费": 90000,
                     },
                     planned_duration_days=140, actual_elapsed_days=110, etc_cost=460000,
                     milestones=[
-                        {"name": "样板病房交付", "planned_start": _days_ago(110), "planned_end": _days_ago(60), "planned_days": 50, "status": "已完成"},
+                        {"name": "样板病房交付", "planned_start": _days_ago(110), "planned_end": _days_ago(60), "planned_days": 50, "status": "已完成", "actual_start": _days_ago(110), "actual_end": _days_ago(60)},
                         {"name": "全院联调验收", "planned_start": _days_ago(59), "planned_end": _days_later(30), "planned_days": 90, "status": "进行中"},
                     ],
                     payment_plan=[
@@ -550,14 +594,31 @@ def seed_demo_data(db: Database) -> int:
                     ("回款到账", "合同回款", 795000, _days_ago(92), "首付款到账"),
                 ],
                 "timesheets": [("陆沉舟", "自有人员", _days_ago(0), 8.0, "住院部 3-5 楼床旁终端联调", "草稿", 1500, False)],
+                "labor_report": (1500, True),
                 "changes_risks": [],
             },
         ]
 
+        today = date.today()
+        previous_month_end = today.replace(day=1) - timedelta(days=1)
+        check_catalog = {item["key"]: (stage["key"], item["title"])
+                         for stage in POLICY_LIFECYCLE_STAGES for item in stage["checks"]}
+        allocations = {}
         for spec in specs:
             proj = ProjectRepo.create(conn, spec["project"], operator="系统初始化", reason="1:1制度演示数据建档")
             pid = int(proj.id)  # type: ignore[arg-type]
+            operator = proj.project_manager
+            evidence = dict(spec.get("evidences", {}))
 
+            if proj.contract_no:
+                ContractRepo.upsert(conn, Contract(
+                    id=None, project_id=pid, contract_no=proj.contract_no, title=proj.initiation_basis,
+                    counterparty=proj.customer_name, amount=proj.contract_amount,
+                    amount_excl_tax=proj.contract_amount_excl_tax, signed_date=proj.contract_signed_date,
+                ), operator=operator)
+                evidence["bid_review"] = (
+                    min(proj.contract_signed_date, proj.formal_initiation_date), "已确认完成", "已完成投标评审。",
+                )
             if spec["baseline"]:
                 bl = spec["baseline"]
                 BaselineRepo.create_version(
@@ -569,10 +630,39 @@ def seed_demo_data(db: Database) -> int:
                         planned_duration_days=bl["planned_duration_days"], actual_elapsed_days=bl["actual_elapsed_days"],
                         etc_cost=bl.get("etc_cost", 0.0), cost_items=bl.get("cost_items", {}),
                         milestones=bl["milestones"], payment_plan=bl["payment_plan"],
+                        cost_plan_periods=bl.get("cost_plan_periods", {}),
                         change_reason=bl["change_reason"], created_by=proj.project_manager,
                     ),
                     operator=proj.project_manager,
                 )
+                evidence["execution_plan"] = (proj.formal_initiation_date, "已确认完成", "已固化实施策划。")
+
+            if "labor_report" in spec:
+                rate, dual_signed = spec["labor_report"]
+                last_active = date.fromisoformat(spec.get("settlement", {}).get("final_acceptance_date") or today.isoformat())
+                work_day = min(last_active, previous_month_end)
+                next_month = work_day.replace(day=28) + timedelta(days=4)
+                reported = min(today, next_month.replace(day=2))
+                TimesheetRepo.create(conn, TimesheetEntry(
+                    id=None, project_id=pid, employee_name=operator, work_date=work_day.isoformat(),
+                    hours=8, work_content="月度工时填报与复核", review_status="已审核", reviewer=operator,
+                    daily_rate=rate, allocated_cost=rate, reviewed_at=reported.isoformat(),
+                ), operator=operator)
+                allocations[pid] = LaborAllocation(
+                    allocation_month=work_day.isoformat()[:7], source_attachment=9, employee_name=operator,
+                    role_name="项目经理", staff_type="自有人员", hours=8, person_days=1, monthly_labor_cost=rate,
+                    allocation_ratio_pct=100, allocated_amount=rate, dual_signed=dual_signed,
+                    source_ref="演示人工成本分摊表 / 附件9", submission_date=reported.isoformat(),
+                )
+                evidence["progress"] = (last_active.isoformat(), "已确认完成", "已更新本周进度。")
+                evidence["monthly_review"] = (work_day.isoformat(), "已确认完成", "已提交月度经营复核。")
+
+            for key, (evidence_date, status, note) in evidence.items():
+                stage_key, title = check_catalog[key]
+                EvidenceRepo.record(conn, EvidenceItem(
+                    id=None, project_id=pid, stage_key=stage_key, check_key=key, evidence_type=title,
+                    title=title, verification_status=status, evidence_date=evidence_date, note=note,
+                ), operator=operator)
 
             for entry_type, category, amount, occurred_date, desc in spec["ledgers"]:
                 LedgerRepo.create(
@@ -612,6 +702,13 @@ def seed_demo_data(db: Database) -> int:
 
             if "settlement" in spec:
                 SettlementRepo.upsert(conn, pid, spec["settlement"], operator=proj.project_manager, reason="初始化演示验收与决算数据")
+
+        batch = ImportRepo.create_batch(conn, ImportBatch(
+            id=None, filename="演示人工成本分摊表", stored_path="", file_hash="", data_as_of=today.isoformat(),
+            sheet_names=["附件9"], project_ids=list(allocations), operator="系统初始化",
+        ))
+        for pid, row in allocations.items():
+            LaborRepo.append_batch(conn, pid, batch.id, batch.data_source_trust, [row], dual_signed=False)
 
     # 为 4 个代表性演示项目生成两期历史快照（上月截止日 vs 今日截止日），使首页「经营变化」与单项目「变化复核」开箱可体验
     from pmp.application.analytics_query import AnalyticsQuery

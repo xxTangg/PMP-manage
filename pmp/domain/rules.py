@@ -32,7 +32,6 @@ from pmp.domain.config import (
     SCHEDULE_DELAY_ORANGE_PCT,
     SCHEDULE_DELAY_RED_PCT,
     SCHEDULE_DELAY_YELLOW_PCT,
-    SEALED_STATUSES,
     STANDARD_COST_ITEMS,
     SUBCONTRACT_LOAN_MAX_DAYS,
     UNDATED_RECEIPT,
@@ -332,12 +331,15 @@ def validate_project_initiated(project: Project, action_name: str) -> None:
         )
 
 
-def validate_not_sealed(project: Project, action_name: str) -> None:
-    """第五十条：项目决算后不允许发起项目变更和新增采购需求。"""
-    if project.status in SEALED_STATUSES:
+def validate_not_sealed(project: Project, action_name: str, settlement: Optional[SettlementAndCloseout],
+                        occurred_date: str = "") -> None:
+    """以实际决算日期校验发生日，允许决算前业务的历史补录。"""
+    completed = _parse_date(settlement.settlement_completed_date) if settlement else None
+    occurred = _parse_date(occurred_date) or date.today()
+    if completed and occurred > completed:
         raise RuleViolationError(
             "RULE_5_SETTLEMENT_SEALED",
-            f"依据第50条：项目「{project.name}」当前处于「{project.status}」封口状态，禁止执行「{action_name}」。",
+            f"项目「{project.name}」实际决算日为 {completed}，「{action_name}」的发生日 {occurred} 已超过封口日。",
         )
 
 
@@ -356,8 +358,8 @@ def validate_closeout_conditions(
     missing_items: List[str] = []
     if settlement.final_acceptance_status != "已通过":
         missing_items.append("客户正式验收未通过")
-    if settlement.settlement_status != "已完成":
-        missing_items.append("项目决算报告未完成")
+    if settlement.settlement_status != "已完成" or not _parse_date(settlement.settlement_completed_date):
+        missing_items.append("缺项目决算报告或实际完成日")
     if not receivable_ok:
         missing_items.append(
             f"合同回款尚未结清（已回款 {actual_received:,.2f} / 合同额 {project.contract_amount:,.2f}）"
@@ -438,21 +440,30 @@ def evaluate_schedule_alert(
         status = str(ms.get("status") or "未开始")
         planned_end = _parse_date(ms.get("planned_end"))
         actual_end = _parse_date(ms.get("actual_end"))
+        actual_start = _parse_date(ms.get("actual_start"))
+        if actual_end and actual_end > ref_date:
+            actual_end = None
+            status = "进行中"
+        if actual_start and actual_start > ref_date:
+            actual_start = None
+            status = "未开始"
         planned_start = _parse_date(ms.get("planned_start"))
         planned_days = int(ms.get("planned_days") or 0)
         if planned_days <= 0 and planned_start and planned_end:
             planned_days = (planned_end - planned_start).days
-        evaluated_end = min(actual_end, ref_date) if actual_end else ref_date
-        delay = max(0, (evaluated_end - planned_end).days) if planned_end else 0
+        evaluated_end = actual_end or (ref_date if status != "已完成" else None)
+        delay = max(0, (evaluated_end - planned_end).days) if evaluated_end and planned_end else 0
         final = idx in final_indices
         months, ratio = 0, None
-        if final and planned_end:
+        if evaluated_end is None:
+            level = "蓝"
+            basis = "里程碑已标记完成但缺少实际完成日，暂不按截止日计延期"
+        elif final and planned_end:
             months, _ = calendar_months_between(planned_end, evaluated_end)
             level = next((level for limit, level in TERMINAL_MILESTONE_MONTH_TIERS if months >= limit), "蓝")
             basis = "终验按超过计划完成日的完整自然月分级"
         elif not final and planned_start and planned_days > 0:
-            actual_start = _parse_date(ms.get("actual_start")) or planned_start
-            elapsed = max(0, (evaluated_end - actual_start).days)
+            elapsed = max(0, (evaluated_end - (actual_start or planned_start)).days)
             ratio = (elapsed - planned_days) / planned_days * 100
             level = _duration_alert(ratio)
             basis = "阶段按实际已耗工期相对计划工期的延期率分级"
@@ -467,8 +478,10 @@ def evaluate_schedule_alert(
             basis = "缺少计划完成日期"
         milestone_details.append({
             **ms, "name": name, "status": status, "is_key": bool(ms.get("is_key", True)),
-            "planned_end": ms.get("planned_end") or "", "actual_end": ms.get("actual_end") or "",
-            "planned_days": planned_days, "is_final_acceptance": final, "delay_days": delay,
+            "planned_end": ms.get("planned_end") or "",
+            "actual_start": actual_start.isoformat() if actual_start else "",
+            "actual_end": actual_end.isoformat() if actual_end else "",
+            "planned_days": planned_days, "is_final_acceptance": final, "explicit_final_acceptance": ms.get("is_final_acceptance") is True, "delay_days": delay,
             "delay_calendar_months": months, "delay_ratio_pct": round(ratio, 2) if ratio is not None else None,
             "is_delayed": delay > 0 or (ratio is not None and ratio > 0) or status == "已滞后",
             "alert_level": level, "calculation_basis": basis,
@@ -849,7 +862,7 @@ def evaluate_cost_and_margin(
     ), 2)
 
     # 1. ETC 与 EAC 可靠性判定（绝不在 ETC 缺失时伪造 EAC 预测）
-    if project.status in SEALED_STATUSES:
+    if settlement and (completed := _parse_date(settlement.settlement_completed_date)) and completed <= ref_date:
         etc_cost: Optional[float] = 0.0
         eac_cost: Optional[float] = actual_cost
         eac_reliable = True
@@ -1109,6 +1122,7 @@ def evaluate_cost_and_margin(
         },
         "cost_states": {
             "budget_cost": round(target_cost, 2),
+            "estimated_cost": round(sum(r.amount for r in cost_rows if _acct_status(r) == "暂估"), 2),
             "financial_booked_cost": financial_booked_cost,
             "incurred_unbooked_cost": incurred_unbooked_cost,
             "total_incurred_cost": actual_cost,
@@ -1195,6 +1209,15 @@ def evaluate_cost_and_margin(
         "subcontract_loan": loan_eval,
         "dual_profit_view": dual_profit_view,
     }
+
+
+def match_payment_milestone(name: str, milestones: list[dict]) -> tuple[Optional[dict], str]:
+    if not name:
+        return None, "未填写前置里程碑名称"
+    matches = [row for row in milestones if str(row.get("name") or "").strip() == name]
+    if len(matches) == 1:
+        return matches[0], ""
+    return None, "存在多个同名里程碑，请核对" if matches else "未找到同名里程碑，请核对"
 
 
 def evaluate_receivable_overdue(
@@ -1358,36 +1381,33 @@ def evaluate_receivable_overdue(
                 if overdue_days > max_overdue_days and max_cal_months == 0:
                     max_overdue_days = overdue_days
 
-        # 结合前置里程碑与验收证据三态，精准归因逾期原因
         pre_ms_name = nd["precondition_milestone"]
         precondition_status = "无前置绑定"
+        precondition_message = ""
         overdue_root_cause = ""
-        if pre_ms_name:
-            ms_map = {str(m.get("name") or "").strip(): m for m in (milestones or [])}
-            ev_for_ms = [e for e in (evidences or []) if (e.related_milestone or "").strip() == pre_ms_name]
-            matched_ms = ms_map.get(pre_ms_name)
-            if ev_for_ms:
-                ev_statuses = {e.verification_status for e in ev_for_ms}
-                if "已确认完成" in ev_statuses:
+        if pre_ms_name or nd["payment_condition"]:
+            matched_ms, precondition_message = match_payment_milestone(pre_ms_name, milestones or [])
+            if not matched_ms:
+                precondition_status = "匹配待核对"
+            else:
+                ev = next((e for e in reversed(evidences or [])
+                           if e.verification_status in ("已确认完成", "确认未完成") and
+                           ((e.related_milestone or "").strip() == pre_ms_name or
+                            (e.check_key == "final_acceptance" and matched_ms.get("is_final_acceptance")
+                             and sum(bool(m.get("is_final_acceptance")) for m in milestones or []) == 1))), None)
+                if ev:
+                    precondition_status = ev.verification_status
+                elif matched_ms.get("status") == "已完成" and not matched_ms.get("is_final_acceptance"):
                     precondition_status = "已确认完成"
-                elif "确认未完成" in ev_statuses:
-                    precondition_status = "确认未完成"
+                elif matched_ms.get("actual_start") and not matched_ms.get("is_final_acceptance"):
+                    precondition_status = "进行中"
                 else:
                     precondition_status = "缺少证据待核实"
-            elif matched_ms:
-                if matched_ms.get("status") == "已完成":
-                    precondition_status = "已确认完成"
-                elif matched_ms.get("is_delayed"):
-                    precondition_status = "缺少证据待核实" if is_final_acceptance(pre_ms_name) else "确认未完成"
-                else:
-                    precondition_status = "进行中"
-            else:
-                precondition_status = "缺少证据待核实"
 
         if unpaid > 0.01 and overdue_days > 0:
             if precondition_status == "确认未完成":
                 overdue_root_cause = "前置里程碑/验收未完成（未达合同收款条件）"
-            elif precondition_status == "缺少证据待核实":
+            elif precondition_status in ("缺少证据待核实", "匹配待核对"):
                 overdue_root_cause = "缺少验收/前置完成证据（待核实是否已达收款条件）"
             elif nd["invoiced_amount"] is not None and nd["invoiced_amount"] < nd["planned_amount"]:
                 overdue_root_cause = "已达条件但未足额开票"
@@ -1415,6 +1435,7 @@ def evaluate_receivable_overdue(
                 "precondition_milestone": pre_ms_name,
                 "payment_condition": nd["payment_condition"],
                 "precondition_status": precondition_status,
+                "precondition_message": precondition_message,
                 "overdue_root_cause": overdue_root_cause,
             }
         )
@@ -1454,6 +1475,7 @@ def compute_overall_alert(
     receivable_eval: Dict[str, Any],
     quality_eval: Dict[str, Any],
     open_risk_alerts: List[str],
+    *, matrix_only: bool = False,
 ) -> Dict[str, Any]:
     """区分业务预警与综合风险等级；仅在已评估维度中取最高等级，若核心维度均缺失则返回「未评估」。"""
     core_candidates = [
@@ -1465,8 +1487,10 @@ def compute_overall_alert(
         ("回款", receivable_eval["alert_level"]),
     ]
     extra_candidates: List[Tuple[str, str]] = [("质量", quality_eval["alert_level"])]
+    if matrix_only:
+        core_candidates = [pair for pair in core_candidates if pair[0] not in ("完工预测", "同期计划")]
     loan = cost_eval.get("subcontract_loan") or {}
-    if float(loan.get("outstanding_loan_amount", 0.0) or 0.0) > 0 or loan.get("alert_level") in ("黄", "橙", "红"):
+    if not matrix_only and (float(loan.get("outstanding_loan_amount", 0.0) or 0.0) > 0 or loan.get("alert_level") in ("黄", "橙", "红")):
         extra_candidates.append(("借款", loan.get("alert_level", "蓝")))
     for risk_level in open_risk_alerts:
         if risk_level in ALERT_SEVERITY and risk_level != "未评估":

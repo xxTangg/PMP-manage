@@ -1,6 +1,6 @@
 /** 视图 5：决算与复盘归档页（附件 17：5 类利润偏差归因勾选 + AI 自动起草复盘摘要 + 归档封口校验） */
 
-import { state } from "../state.js?v=2.5.0";
+import { state } from "../state.js?v=2.10.1";
 import { api, confirmAction, esc, fmtMoney, getOperator, refreshProjectsCache, toast } from "../api.js?v=2.5.0";
 import { renderMarkdown } from "../markdown.js?v=2.5.0";
 
@@ -50,7 +50,7 @@ export async function renderSettlementView() {
 
     <div class="card">
       <div class="card-header">
-        <h3>验收、决算核算、利润偏差归因（附件 17）与归档清单</h3>
+        <h2>验收、决算核算、利润偏差归因（附件 17）与归档清单</h2>
         <button type="button" class="btn btn-secondary btn-sm" id="btn-ai-settlement-review">AI 起草决算复盘摘要</button>
       </div>
       <div id="settlement-ai-review-box" class="ai-advice-card" style="display:none;"></div>
@@ -70,25 +70,32 @@ export async function renderSettlementView() {
           <div class="form-field" style="justify-content:center;"><label><input type="checkbox" name="receivable_cleared" ${s.receivable_cleared ? "checked" : ""} /> 确认回款已结清</label></div>
         </div>
 
-        <h4 style="margin:16px 0 6px;">利润偏差归因勾选（附件 17）</h4>
+        <h3 style="margin:16px 0 6px;">利润偏差归因勾选（附件 17）</h3>
         <div id="settlement-pvr-group" style="display:flex; gap:14px; flex-wrap:wrap; margin-bottom:14px;">
           ${allReasons.map((r) => `<label style="display:flex; align-items:center; gap:5px; padding:5px 10px; border:1px solid var(--border); border-radius:6px; background:#f8fafc;">
             <input type="checkbox" data-pvr="${esc(r)}" ${selectedReasons.has(r) ? "checked" : ""} /><span>${esc(r)}</span>
           </label>`).join("")}
         </div>
 
-        <h4 style="margin:14px 0 6px;">决算归档清单勾选（第 50/53 条 · 需全部勾选方可正常关闭）</h4>
+        <div class="form-grid">
+          <label class="form-field">内部预验收实际日<input type="date" name="pre_acceptance_date" value="${esc(s.pre_acceptance_date || "")}" /></label>
+          <label class="form-field">客户正式验收实际日<input type="date" name="final_acceptance_date" value="${esc(s.final_acceptance_date || "")}" /></label>
+          <label class="form-field">实际决算完成日<input type="date" name="settlement_completed_date" value="${esc(s.settlement_completed_date || "")}" /></label>
+          <label class="form-field">全套归档实际日<input type="date" name="archive_completed_date" value="${esc(s.archive_completed_date || "")}" /></label>
+        </div>
+        <h3 style="margin:14px 0 6px;">决算归档清单勾选（第 50/53 条 · 需全部勾选方可正常关闭）</h3>
         <div class="checklist-grid">
           ${s.archive_checklist.map((item, idx) => `<label class="check-item"><input type="checkbox" data-arch-idx="${idx}" ${item.checked ? "checked" : ""} /><span>${esc(item.label)}</span></label>`).join("")}
         </div>
 
         <div class="form-field" style="margin-bottom:12px;">
+          <label><input type="checkbox" name="typical_project" ${s.typical_project ? "checked" : ""} /> 典型项目</label>
           <label>项目经营复盘要点（第 52 条 · 重大与典型项目必做）</label>
           <textarea id="settlement-retro-notes" name="retrospective_notes" rows="4" placeholder="记录盈利情况、成本管控问题、回款问题与流程改进建议">${esc(s.retrospective_notes)}</textarea>
         </div>
 
         <div class="sub-panel">
-          <h4>异常关闭专项 / 总经理办公会审批通道（第 10/51 条）</h4>
+          <h3>异常关闭专项 / 总经理办公会审批通道（第 10/51 条）</h3>
           <div class="form-grid">
             <div class="form-field" style="justify-content:center;"><label><input type="checkbox" name="abnormal_close_approved" ${s.abnormal_close_approved ? "checked" : ""} /> 已获公司专项 / 总经理办公会异常关闭审批</label></div>
             <div class="form-field"><label>异常关闭审批依据</label><input name="abnormal_close_reason" value="${esc(s.abnormal_close_reason)}" placeholder="例如：经总经理办公会纪要批准转法务追偿并异常关闭" /></div>
@@ -223,12 +230,17 @@ export async function renderSettlementView() {
           pre_acceptance_status: fd.get("pre_acceptance_status"),
           final_acceptance_status: fd.get("final_acceptance_status"),
           settlement_status: fd.get("settlement_status"),
+          pre_acceptance_date: fd.get("pre_acceptance_date"),
+          final_acceptance_date: fd.get("final_acceptance_date"),
+          settlement_completed_date: fd.get("settlement_completed_date"),
+          archive_completed_date: fd.get("archive_completed_date"),
           final_revenue: Number(fd.get("final_revenue")),
           final_cost: Number(fd.get("final_cost")),
           receivable_cleared: Boolean(fd.get("receivable_cleared")),
           profit_variance_reasons: checkedReasons,
           archive_checklist: updatedChecklist,
           retrospective_notes: fd.get("retrospective_notes"),
+          typical_project: Boolean(fd.get("typical_project")),
           abnormal_close_approved: Boolean(fd.get("abnormal_close_approved")),
           abnormal_close_reason: fd.get("abnormal_close_reason"),
           operator: getOperator(),

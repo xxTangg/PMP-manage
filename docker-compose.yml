@@ -12,7 +12,7 @@ services:
       - TZ=Asia/Shanghai
       - PMP_HOST=0.0.0.0
       - PMP_PORT=8080
-      - PMP_DB_PATH=/app/data/pmp_mvp.db
+      - PMP_DB_PATH=/app/data/pmp_lifecycle.db
       # 仅接入真实 DeepSeek 官方 API（在同目录 .env 文件中填入 DEEPSEEK_API_KEY 即可自动生效）
       - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
       - DEEPSEEK_BASE_URL=${DEEPSEEK_BASE_URL:-https://api.deepseek.com}

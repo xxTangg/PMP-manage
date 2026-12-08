@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
+import io
 import json
 import os
 import re
@@ -10,23 +12,24 @@ import sqlite3
 import uuid
 from dataclasses import replace
 from datetime import date, datetime
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from pmp.application.analytics_query import AnalyticsQuery
 from pmp.application.excel_import_data import (
     MISSING_PAYMENT_AMOUNT, ProjectImport, baseline_drift, collect_projects, consolidate_progress_tasks, proposed_baseline,
 )
-from pmp.application.excel_tables import ROLE_SYNONYMS, _period_key, _stat_date, detect_scope, extract_sheet, match_headers
+from pmp.application.excel_tables import ROLE_SYNONYMS, _attachment_hint, _period_key, _stat_date, detect_scope, extract_sheet, match_headers
 from pmp.domain.config import (
     BUSINESS_TYPES, DATA_SOURCE_TRUST_LEVELS, DEFAULT_MARGIN_BY_BUSINESS_TYPE, RULE_ENGINE_VERSION, normalize_business_type,
 )
 from pmp.domain.diagnosis import compare_snapshots
-from pmp.domain.models import ChangeAndRiskRecord, CostAndCashLedger, ImportBatch, ProcessSettlement, Project
-from pmp.domain.rules import _parse_date, determine_scale_level, merge_milestone_progress, validate_not_sealed
+from pmp.domain.models import ChangeAndRiskRecord, Contract, CostAndCashLedger, ImportBatch, ProcessSettlement, Project
+from pmp.domain.rules import _parse_date, determine_scale_level, match_payment_milestone, merge_milestone_progress, validate_not_sealed
 from pmp.infra.database import Database
-from pmp.infra.repos import BaselineRepo, ChangeRiskRepo, ImportRepo, LedgerRepo, ProjectRepo, SnapshotRepo
+from pmp.infra.repos import BaselineRepo, ChangeRiskRepo, ContractRepo, ImportRepo, LedgerRepo, ProjectRepo, SnapshotRepo
 from pmp.infra.repos.labor_repo import LaborRepo
-from pmp.infra.repos.settlement_repo import ProcessSettlementRepo
+from pmp.infra.repos.settlement_repo import ProcessSettlementRepo, SettlementRepo
 from pmp.infra.xlsx_reader import read_xlsx_bytes, write_xlsx_bytes
 
 
@@ -38,7 +41,7 @@ def _project_profile(data: ProjectImport, existing: Optional[Project], business_
     fields = (
         "customer_name", "business_type", "project_manager", "branch", "status", "satisfaction_score",
         "target_margin_rate", "contract_amount", "contract_amount_excl_tax", "bid_budget",
-        "contract_signed_date", "start_date", "end_date",
+        "contract_signed_date", "formal_initiation_date", "start_date", "end_date",
     )
     profile = {key: data.summary[key] for key in fields if key in data.summary}
     raw_business = profile.get("business_type")
@@ -51,6 +54,8 @@ def _project_profile(data: ProjectImport, existing: Optional[Project], business_
         profile["scale_level"] = determine_scale_level(profile["contract_amount"])
     if existing and existing.project_code == "" and data.code:
         profile["project_code"] = data.code
+    if existing and data.name and existing.name == existing.project_code:
+        profile["name"] = data.name
     return profile
 
 
@@ -62,7 +67,7 @@ def _project_from_import(data: ProjectImport, profile: dict, operator: str) -> P
         "project_manager": operator, "branch": "总部直属", "status": "已立项执行",
     }
     return Project(
-        id=None, project_code=data.code, name=data.name, source="集团外项目",
+        id=None, project_code=data.code, name=data.name or data.code, source="集团外项目",
         decision_type="非战略性项目", **{**defaults, **profile},
     )
 
@@ -272,10 +277,21 @@ class ExcelImportService:
         operator: str = "项目经理",
     ) -> Dict[str, Any]:
         """Step 1：解析上传的 .xlsx，识别多 Sheet、表头映射、单位/口径与已有项目，并留存原件。"""
-        if not filename.lower().endswith(".xlsx"):
-            raise ValueError("目前仅支持标准 .xlsx 格式的 Excel 文件。")
-
-        raw_sheets = read_xlsx_bytes(content_bytes)
+        suffix = Path(filename).suffix.lower()
+        if suffix == ".xlsx":
+            raw_sheets = read_xlsx_bytes(content_bytes)
+        elif suffix == ".csv":
+            try:
+                content = content_bytes.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                content = content_bytes.decode("gb18030")
+            try:
+                dialect = csv.Sniffer().sniff(content[:8192], delimiters=",;\t")
+            except csv.Error:
+                dialect = csv.excel
+            raw_sheets = {Path(filename).stem: list(csv.reader(io.StringIO(content, newline=""), dialect=dialect))}
+        else:
+            raise ValueError("请选择 .xlsx 或 .csv 文件。")
         if not raw_sheets:
             raise ValueError("Excel 文件中未读取到任何工作表内容。")
         tables = [extract_sheet(name, rows) for name, rows in raw_sheets.items()]
@@ -290,7 +306,7 @@ class ExcelImportService:
             if table["role"] == "project_summary" and (date_header := table["mapping"].get("data_as_of")):
                 dates.update(_stat_date(row.get(date_header)) for _, row in table["records"])
             if table["role"] == "labor_allocation" and not table["sheet_meta"].get("data_as_of"):
-                for key in ("allocation_month", "fill_date"):
+                for key in ("allocation_month", "fill_date", "submission_date"):
                     if header := table["mapping"].get(key):
                         dates.update(_stat_date(row.get(header)) for _, row in table["records"])
         cutoff = max(dates, default="") or date.today().isoformat()
@@ -298,7 +314,7 @@ class ExcelImportService:
         scope = detect_scope(flow_table["headers"], flow_table["sheet_name"]) if flow_table else "cumulative"
 
         matched, warnings, drift_warnings = [], [], []
-        progress_previews, business_previews = [], []
+        progress_previews, business_previews, lifecycle_previews = [], [], []
         with self.db.read_session() as conn:
             saved = ImportRepo.get_mapping_profile(conn, profile_key)
             if saved:
@@ -314,12 +330,14 @@ class ExcelImportService:
             projects = collect_projects(tables, filename, cutoff, unit, scope)
             for data in projects:
                 existing = ProjectRepo.find_by_code_or_name(conn, data.code, data.name)
+                if not existing and not data.name:
+                    warnings.append(f"项目「{data.code}」缺少名称，将暂用编号，请核对。")
                 snapshots = SnapshotRepo.list_by_project(conn, existing.id) if existing else []
                 snapshot_dates = sorted({snap.snapshot_date for snap in snapshots}, reverse=True)
                 matched.append({
                     "project_id": existing.id if existing else None,
                     "project_code": existing.project_code if existing else data.code,
-                    "name": existing.name if existing else data.name,
+                    "name": existing.name if existing else data.name or data.code,
                     "action": "update_existing" if existing else "create_new",
                     "prev_data_as_of": existing.data_as_of if existing else "",
                     "existing_snapshot_dates": snapshot_dates,
@@ -346,6 +364,11 @@ class ExcelImportService:
                 progress_previews.extend({**row, "project_name": data.name} for row in previews)
                 if any(node.get("attachment_15") and node.get("amount") is None for node in candidate.payment_plan):
                     warnings.append(f"项目「{data.name}」{MISSING_PAYMENT_AMOUNT}")
+
+        if projects:
+            lifecycle_previews, preview_warnings = self._preview_lifecycle(
+                projects, filename, cutoff, unit, scope, operator)
+            warnings.extend(preview_warnings)
 
         roles = {table["role"] for table in tables}
         if "milestones" not in roles:
@@ -385,11 +408,77 @@ class ExcelImportService:
             "sheets": sheets, "matched_projects": matched, "missing_warnings": warnings,
             "baseline_drift_warnings": drift_warnings,
             "progress_task_previews": progress_previews,
+            "lifecycle_previews": lifecycle_previews,
             "business_type_previews": business_previews,
             "business_type_options": BUSINESS_TYPES,
             "default_margin_by_business_type": DEFAULT_MARGIN_BY_BUSINESS_TYPE,
             "data_source_trust_options": DATA_SOURCE_TRUST_LEVELS,
             "security_notice": "请上传脱敏的业务台账。文件在本地解析，原始数据不会发送给外部模型。",
+        }
+
+    def _preview_lifecycle(self, projects, filename, cutoff, unit, scope, operator, *,
+                           trust="填报数据", approved=False, basis="", dual_signed=False,
+                           task_assignments=None, business_type_overrides=None):
+        ref_date = date.fromisoformat(cutoff)
+        previews, warnings = [], []
+        with self.db.transaction() as conn:
+            conn.execute("SAVEPOINT lifecycle_preview")
+            try:
+                batch = ImportRepo.create_batch(conn, ImportBatch(
+                    id=None, filename=filename, stored_path="", file_hash="", data_as_of=cutoff,
+                    amount_unit=unit, amount_scope=scope, operator=operator, data_source_trust=trust,
+                ))
+                for data in projects:
+                    existing = ProjectRepo.find_by_code_or_name(conn, data.code, data.name)
+                    prior = self.queries.get_project_lifecycle(existing.id, ref_date, connection=conn)["lifecycle"] if existing else {}
+                    project, _, messages = self._store_project(
+                        conn, data, batch, approved, basis, dual_signed, task_assignments or {},
+                        (business_type_overrides or {}).get(_project_key(data)),
+                    )
+                    warnings.extend(messages)
+                    lifecycle = self.queries.get_project_lifecycle(project.id, ref_date, connection=conn)["lifecycle"]
+                    before = {check["key"] for stage in prior.get("stages", []) for check in stage["checks"]
+                              if check["color"] == "green"}
+                    previews.append({
+                        "project_name": project.name,
+                        "completed_steps": [
+                            {"order": stage["order"], "name": stage["name"], "checks": improved}
+                            for stage in lifecycle["stages"]
+                            if (improved := [check["title"] for check in stage["checks"]
+                                             if check["color"] == "green" and check["key"] not in before])
+                        ],
+                        "prerequisite_missing_count": lifecycle["prerequisite_missing_count"],
+                        "remaining_gaps": lifecycle["evidence_gaps"],
+                    })
+            finally:
+                conn.execute("ROLLBACK TO lifecycle_preview")
+                conn.execute("RELEASE lifecycle_preview")
+        return previews, warnings
+
+    def recalculate_preview(self, draft_token: str, *, data_as_of: str, amount_unit: str, amount_scope: str,
+                            sheet_configs=None, edited_sheets=None, operator="项目经理", note="",
+                            data_source_trust="填报数据", baseline_change_approved=False, baseline_change_basis="",
+                            labor_dual_signed=False, task_assignments=None, business_type_overrides=None):
+        draft = self._drafts.get(draft_token)
+        if not draft:
+            raise KeyError("导入草稿已失效，请重新上传或粘贴。")
+        cutoff = date.fromisoformat(data_as_of).isoformat()
+        basis = baseline_change_basis.strip()
+        if baseline_change_approved and not basis:
+            raise ValueError("请填写附件 10 变更审批依据。")
+        tables, *_ = self._confirmed_tables(draft, sheet_configs, edited_sheets, archive=False)
+        projects = collect_projects(tables, draft["filename"], cutoff, amount_unit, amount_scope,
+                                    replaced_cutoff=draft["data_as_of"])
+        previews, warnings = self._preview_lifecycle(
+            projects, draft["filename"], cutoff, amount_unit, amount_scope, operator,
+            trust=data_source_trust, approved=baseline_change_approved, basis=basis, dual_signed=labor_dual_signed,
+            task_assignments=task_assignments, business_type_overrides=business_type_overrides,
+        )
+        return {
+            "lifecycle_previews": previews,
+            "warnings": list(dict.fromkeys(warnings)),
+            "attachment_hints": {table["sheet_name"]: _attachment_hint(table["role"], table["sheet_name"], table["mapping"])
+                                 for table in tables},
         }
 
     def confirm_import(
@@ -442,7 +531,8 @@ class ExcelImportService:
             created_count = 0
             with self.db.transaction() as conn:
                 batch = ImportRepo.create_batch(conn, ImportBatch(
-                    id=None, filename=draft["filename"], stored_path=archive_path, file_hash=file_hash,
+                    id=None, filename=(f"{Path(draft['filename']).stem}_edited.xlsx" if edited_sheets else draft["filename"]),
+                    stored_path=archive_path, file_hash=file_hash,
                     data_as_of=cutoff, amount_unit=amount_unit, amount_scope=amount_scope,
                     data_source_trust=data_source_trust, sheet_names=list(raw_sheets), mapping_used=configs,
                     operator=operator,
@@ -465,6 +555,7 @@ class ExcelImportService:
                         "snapshot_id": snap["id"], "snapshot_date": snap["snapshot_date"],
                         "overall_alert_level": snap["metrics"]["overall_alert_level"],
                         "findings_count": len(snap["findings"]), "data_gaps_count": len(snap["data_gaps"]),
+                        "lifecycle": self.queries.get_project_lifecycle(project.id, connection=conn, as_of=ref_date)["lifecycle"],
                         "comparison": compare_snapshots(earlier.to_dict(), snap) if earlier else None,
                     })
                 ImportRepo.upsert_mapping_profile(conn, draft["header_fingerprint"], None, configs, amount_unit, amount_scope)
@@ -485,7 +576,8 @@ class ExcelImportService:
             "data_source_trust": data_source_trust, "warnings": warnings, "projects": results,
         }
 
-    def _confirmed_tables(self, draft: dict, sheet_configs: Optional[list], edited_sheets: Optional[dict]) -> tuple:
+    def _confirmed_tables(self, draft: dict, sheet_configs: Optional[list], edited_sheets: Optional[dict],
+                          *, archive: bool = True) -> tuple:
         raw_sheets = dict(draft["raw_sheets"])
         archive_path, file_hash = draft["stored_path"], draft["file_hash"]
         tables = {table["sheet_name"]: dict(table) for table in draft["tables"]}
@@ -497,11 +589,12 @@ class ExcelImportService:
                 prefix = raw_sheets[name][:table["header_row"] - 1]
                 raw_sheets[name] = prefix + rows
                 tables[name] = extract_sheet(name, raw_sheets[name])
-            content = write_xlsx_bytes(raw_sheets)
-            file_hash = hashlib.sha256(content).hexdigest()[:16]
-            archive_path = f"{os.path.splitext(archive_path)[0]}_edited.xlsx"
-            with open(archive_path, "wb") as file:
-                file.write(content)
+            if archive:
+                content = write_xlsx_bytes(raw_sheets)
+                file_hash = hashlib.sha256(content).hexdigest()[:16]
+                archive_path = f"{os.path.splitext(archive_path)[0]}_edited.xlsx"
+                with open(archive_path, "wb") as file:
+                    file.write(content)
         for config in sheet_configs or []:
             table = tables[config["sheet_name"]]
             role = config["role"]
@@ -528,6 +621,12 @@ class ExcelImportService:
         label = f"Excel 导入：{filename}（截止 {cutoff}）"
         current = BaselineRepo.get_current(conn, existing.id) if existing else None
         candidate = proposed_baseline(data, current, existing.id if existing else 0, source)
+        payment_warnings = []
+        for node in candidate.payment_plan:
+            if node.get("payment_condition") or node.get("precondition_milestone"):
+                _, message = match_payment_milestone(str(node.get("precondition_milestone") or "").strip(), candidate.milestones)
+                if message:
+                    payment_warnings.append(f"项目「{data.name or data.code}」回款节点「{node['name']}」：{message}。")
         drift = {}
         if existing:
             if current:
@@ -538,7 +637,7 @@ class ExcelImportService:
                         if getattr(existing, key):
                             profile.pop(key, None)
                 if drift and approved:
-                    validate_not_sealed(existing, "批准变更并刷新基线")
+                    validate_not_sealed(existing, "批准变更并刷新基线", SettlementRepo.get(conn, existing.id), cutoff)
             project = ProjectRepo.update(conn, existing.id, profile, operator, label)
         else:
             project = ProjectRepo.create(conn, _project_from_import(data, profile, operator), operator, label)
@@ -547,8 +646,11 @@ class ExcelImportService:
             candidate = replace(candidate, milestones=merge_milestone_progress(current.milestones, candidate.milestones))
         candidate, previews = consolidate_progress_tasks(candidate, data.progress_tasks, date.fromisoformat(cutoff), task_assignments)
 
-        if current is None:
-            BaselineRepo.create_version(conn, replace(candidate, project_id=project.id, change_reason=label), operator)
+        has_baseline_data = bool(candidate.milestones or candidate.payment_plan or candidate.cost_plan_periods
+                                 or candidate.planned_duration_days or candidate.cost_items or candidate.total_target_cost)
+        if current is None and has_baseline_data:
+            BaselineRepo.create_version(conn, replace(candidate, project_id=project.id, change_reason=label,
+                                                     source_meta={**candidate.source_meta, "version_as_of": cutoff}), operator)
         elif drift and approved:
             change = ChangeRiskRepo.create(conn, ChangeAndRiskRecord(
                 id=None, project_id=project.id, record_type="变更申请", change_level=drift["change_level"],
@@ -556,12 +658,14 @@ class ExcelImportService:
                 impact_budget_delta=round(candidate.total_target_cost - current.total_target_cost, 2),
                 impact_days_delta=candidate.planned_duration_days - current.planned_duration_days,
                 alert_level=drift["risk_alert_level"], approval_status="已批准", approver=operator,
+                oa_ref=basis, occurred_date=cutoff,
             ), operator)
             BaselineRepo.create_version(conn, replace(
                 candidate, linked_change_id=change.id, unapproved_drift={},
+                source_meta={**candidate.source_meta, "version_as_of": cutoff},
                 change_reason=f"{label}，审批依据 {basis}",
             ), operator)
-        else:
+        elif current:
             BaselineRepo.update_progress(
                 conn, current.id, candidate.actual_elapsed_days, candidate.etc_cost,
                 candidate.milestones,
@@ -570,27 +674,38 @@ class ExcelImportService:
                 unapproved_drift={**drift, **source} if drift else None,
             )
 
-        LaborRepo.replace_months(conn, project.id, batch.id, batch.data_source_trust, data.labor_rows, labor_dual_signed)
+        for row in data.contracts:
+            ContractRepo.upsert(conn, Contract(id=None, project_id=project.id, **row), operator)
+        contracts = {record.contract_no: record.id for record in ContractRepo.list_by_project(conn, project.id)}
+        LaborRepo.append_batch(conn, project.id, batch.id, batch.data_source_trust, data.labor_rows, labor_dual_signed)
         ledger_rows, warnings = data.collect_ledgers(cutoff, batch.amount_scope)
+        if not existing and not data.name:
+            warnings.append(f"项目「{data.code}」缺少名称，已暂用编号。")
         if unaligned := sum(not row["suggested_milestone"] for row in previews):
             warnings.append(f"项目「{project.name}」有 {unaligned} 条进度任务待归属。")
         if any(node.get("attachment_15") and node.get("amount") is None for node in candidate.payment_plan):
             warnings.append(f"项目「{project.name}」{MISSING_PAYMENT_AMOUNT}")
+        warnings.extend(payment_warnings)
         if drift and not approved:
             warnings.append(f"项目「{project.name}」保留已批准基线 v{current.version}，已标记待审批差异。")
 
         def signature(row: CostAndCashLedger) -> tuple:
-            return row.entry_type, row.category, row.amount, row.occurred_date, row.payment_milestone, row.description, row.amount_scope
+            return row.entry_type, row.category, row.amount, row.occurred_date, row.payment_milestone, row.description, row.amount_scope, row.date_is_actual
 
         signatures = {signature(row): row for row in LedgerRepo.list_by_project(conn, project.id)
                       if row.amount_scope != "cumulative"}
         for row in ledger_rows:
+            contract_no = row.pop("contract_no", "")
+            if contract_no and contract_no not in contracts:
+                warnings.append(f"{row['source_ref']} 的合同编号「{contract_no}」未找到，请核对。")
             entry = CostAndCashLedger(id=None, project_id=project.id, import_batch_id=batch.id,
+                                      contract_id=contracts.get(contract_no),
                                       data_source_trust=batch.data_source_trust, **row)
             if entry.amount_scope != "cumulative" and (previous := signatures.get(signature(entry))):
-                if DATA_SOURCE_TRUST_LEVELS.index(entry.data_source_trust) > DATA_SOURCE_TRUST_LEVELS.index(previous.data_source_trust):
-                    conn.execute("UPDATE cost_and_cash_ledger SET data_source_trust = ? WHERE id = ?",
-                                 (entry.data_source_trust, previous.id))
+                trust = max((entry.data_source_trust, previous.data_source_trust), key=DATA_SOURCE_TRUST_LEVELS.index)
+                conn.execute("""UPDATE cost_and_cash_ledger SET data_source_trust = ?, accounting_status = ?, contract_id = ?
+                              WHERE id = ?""", (trust, entry.accounting_status or previous.accounting_status,
+                                                 entry.contract_id or previous.contract_id, previous.id))
                 continue
             created_entry = LedgerRepo.create(conn, entry, operator)
             signatures[signature(entry)] = created_entry

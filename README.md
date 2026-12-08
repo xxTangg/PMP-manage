@@ -25,7 +25,8 @@ docker compose up -d --build
 
 默认访问 http://127.0.0.1:8080（可通过 `.env` 中 `PMP_PORT` 修改宿主机端口），接口文档见 `/docs`。
 
-首次启动自动灌入 12 条演示数据，数据持久化在 `./data/pmp_mvp.db`。
+首次启动自动灌入 12 条演示数据，数据持久化在 `./data/pmp_lifecycle.db`。
+新版可用 Excel、CSV 或直接粘贴经营表格。12 步体检库使用独立的 SQLite 文件，凭据原件保存在数据库同目录的 `evidences/`。
 
 ## 本地运行
 

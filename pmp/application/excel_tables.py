@@ -74,10 +74,20 @@ PAYMENT_HEADER_SYNONYMS: Dict[str, List[str]] = {
     "received_date": ["实际回款日期", "到账日期", "实收日期", "回款日期"],
 }
 
+ACCOUNTING_HEADERS = ["入账状态", "核算状态", "财务入账状态", "入账口径"]
+CONTRACT_NUMBER_HEADERS = ["合同编号", "合同号", "对应合同号", "补充协议编号", "协议编号"]
+LEDGER_HEADER_SYNONYMS.update({
+    "accounting_status": ACCOUNTING_HEADERS, "contract_no": CONTRACT_NUMBER_HEADERS,
+})
+BUDGET_HEADER_SYNONYMS.update({
+    "accounting_status": ACCOUNTING_HEADERS, "contract_no": CONTRACT_NUMBER_HEADERS,
+    "occurred_date": ["发生日期", "成本发生日期", "记账日期"],
+})
 SUMMARY_HEADER_SYNONYMS.update({
+    "formal_initiation_date": ["正式立项日期", "立项批准日期", "立项日期"],
     "bid_budget": ["投标预算", "投标概算", "概算金额", "客户预算/项目概算"],
     "contract_amount_excl_tax": ["不含税合同额", "不含税合同金额", "合同金额(不含税)", "项目收入(不含税)"],
-    "contract_signed_date": ["合同签订日", "合同签订时间", "签订日期", "ATP"],
+    "contract_signed_date": ["合同签订日", "合同签订日期", "合同签订时间", "签订日期", "ATP"],
     "start_date": ["启动日期", "开始日期", "开工日期", "计划开工日期"],
     "end_date": ["结束日期", "完成日期", "完工日期", "计划完工日期"],
     "planned_months": ["计划工期(月)"],
@@ -111,9 +121,22 @@ PAYMENT_HEADER_SYNONYMS.update({
     "overdue_reason": ["逾期说明", "逾期原因"],
     "collection_measures": ["措施", "催收措施", "回款措施"],
     "payment_status": ["回款状态"],
+    "payment_condition": ["付款条件", "回款条件", "收款条件", "支付条件"],
+    "precondition_milestone": ["前置里程碑", "前置里程碑/验收节点", "前置验收节点", "验收节点", "前置节点", "付款前置节点"],
+    "contract_no": CONTRACT_NUMBER_HEADERS, "accounting_status": ACCOUNTING_HEADERS,
 })
 PROJECT_KEYS = {"project_code": ["项目编号", "项目代码"], "project_name": ["项目名称", "项目"]}
 ROLE_SYNONYMS = {
+    "contracts": {**PROJECT_KEYS, "contract_no": CONTRACT_NUMBER_HEADERS,
+        "contract_type": ["合同类型", "协议类型"],
+        "title": ["合同名称", "协议名称"], "counterparty": ["甲方", "对方单位", "客户名称"],
+        "amount": SUMMARY_HEADER_SYNONYMS["contract_amount"] + ["协议金额", "补充协议金额"],
+        "amount_excl_tax": SUMMARY_HEADER_SYNONYMS["contract_amount_excl_tax"],
+        "signed_date": SUMMARY_HEADER_SYNONYMS["contract_signed_date"] + ["签署日期"],
+        "effective_date": ["生效日期", "合同生效日"], "status": ["合同状态", "生效状态"],
+        "payment_terms_summary": PAYMENT_HEADER_SYNONYMS["payment_condition"],
+        "oa_ref": ["OA单号", "审批单号", "外部单号"],
+    },
     "project_summary": SUMMARY_HEADER_SYNONYMS,
     "budget_cost": BUDGET_HEADER_SYNONYMS,
     "cost_plan": {**PROJECT_KEYS, "category": BUDGET_HEADER_SYNONYMS["category"],
@@ -126,6 +149,7 @@ ROLE_SYNONYMS = {
         "period_recognized": ["本期应确认", "本期确认"],
         "cumulative_recognized": ["累计已确认", "累计确认收入"],
         "recognition_pct": ["确认进度", "确认进度(%)", "确认进度%"],
+        "accounting_status": ACCOUNTING_HEADERS, "contract_no": CONTRACT_NUMBER_HEADERS,
         "remark": ["备注"],
     },
     "process_settlement": {**PROJECT_KEYS,
@@ -149,7 +173,8 @@ ROLE_SYNONYMS = {
         "monthly_labor_cost": ["月人工成本"],
         "allocation_ratio_pct": ["分摊比例", "分摊比例%"],
         "allocated_amount": ["分摊金额", "分摊成本"],
-        "dual_signed": ["双签状态", "是否双签", "已双签"],
+        "dual_signed": ["双签状态", "是否双签", "已双签", "项目管理部与经营管理部双签"],
+        "submission_date": ["报送日期", "提交日期", "双签报送日期", "双签日期"],
     },
     "payment_plan": PAYMENT_HEADER_SYNONYMS,
     "ledger": LEDGER_HEADER_SYNONYMS,
@@ -274,7 +299,7 @@ def _classify_sheet(name: str, headers: list[str]) -> str:
     ):
         return "revenue_ledger"
     if "name" in mappings["payment_plan"] and (
-        {"planned_date", "amount", "invoiced_amount", "received_amount"} & mappings["payment_plan"].keys()
+        {"planned_date", "amount", "invoiced_amount", "received_amount", "payment_condition", "precondition_milestone"} & mappings["payment_plan"].keys()
     ):
         return "payment_plan"
     if {"name", "stage", "task_name"} & mappings["milestones"].keys() and (
@@ -283,9 +308,12 @@ def _classify_sheet(name: str, headers: list[str]) -> str:
         return "milestones"
     if "category" in mappings["budget_cost"] and len(mappings["budget_cost"].keys() - PROJECT_KEYS.keys()) > 1:
         return "budget_cost"
+    contracts = mappings["contracts"]
+    if "contract_no" in contracts and (contracts.keys() - PROJECT_KEYS.keys() - {"contract_no"} or "合同" in name or "协议" in name):
+        return "contracts"
     if {"project_code", "name"} <= mappings["project_summary"].keys() or "经营总表" in name:
         return "project_summary"
-    if "amount" in mappings["ledger"] and "流水" in name:
+    if "amount" in mappings["ledger"] and ("流水" in name or "category" in mappings["ledger"]):
         return "ledger"
     return "ignore"
 

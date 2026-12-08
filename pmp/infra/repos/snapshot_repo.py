@@ -18,6 +18,8 @@ class SnapshotRepo:
             project_id=row["project_id"],
             import_batch_id=row["import_batch_id"],
             snapshot_date=row["snapshot_date"],
+            baseline=json.loads(row["baseline_json"]),
+            project_status=row["project_status"],
             rule_version=row["rule_version"],
             amount_scope=row["amount_scope"],
             original_baseline_version=row["original_baseline_version"],
@@ -40,8 +42,8 @@ class SnapshotRepo:
                 project_id, import_batch_id, snapshot_date, rule_version, amount_scope,
                 original_baseline_version, current_baseline_version,
                 metrics_json, findings_json, data_gaps_json, source_summary_json,
-                note, created_by, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                note, created_by, created_at, baseline_json, project_status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 snap.project_id,
@@ -58,16 +60,19 @@ class SnapshotRepo:
                 snap.note or "",
                 snap.created_by or "",
                 ts,
+                json.dumps(snap.baseline, ensure_ascii=False),
+                snap.project_status,
             ),
         )
         sid = int(cur.lastrowid)
         return cls._from_row(conn.execute("SELECT * FROM project_snapshots WHERE id = ?", (sid,)).fetchone())
 
     @classmethod
-    def list_by_project(cls, conn: sqlite3.Connection, project_id: int, limit: int = 30) -> List[ProjectSnapshot]:
+    def list_by_project(cls, conn: sqlite3.Connection, project_id: int, limit: int = 30, as_of: str = "") -> List[ProjectSnapshot]:
         rows = conn.execute(
-            "SELECT * FROM project_snapshots WHERE project_id = ? ORDER BY snapshot_date DESC, id DESC LIMIT ?",
-            (project_id, limit),
+            "SELECT * FROM project_snapshots WHERE project_id = ? AND (? = '' OR snapshot_date <= ?) "
+            "ORDER BY snapshot_date DESC, id DESC LIMIT ?",
+            (project_id, as_of, as_of, limit),
         ).fetchall()
         return [cls._from_row(r) for r in rows]
 
@@ -77,9 +82,10 @@ class SnapshotRepo:
         return cls._from_row(row) if row else None
 
     @classmethod
-    def map_latest_two_by_project(cls, conn: sqlite3.Connection) -> Dict[int, List[ProjectSnapshot]]:
+    def map_latest_two_by_project(cls, conn: sqlite3.Connection, as_of: str = "") -> Dict[int, List[ProjectSnapshot]]:
         rows = conn.execute(
-            "SELECT * FROM project_snapshots ORDER BY project_id ASC, snapshot_date DESC, id DESC"
+            "SELECT * FROM project_snapshots WHERE (? = '' OR snapshot_date <= ?) "
+            "ORDER BY project_id ASC, snapshot_date DESC, id DESC", (as_of, as_of),
         ).fetchall()
         result: Dict[int, List[ProjectSnapshot]] = {}
         for r in rows:

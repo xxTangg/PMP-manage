@@ -14,7 +14,6 @@ from pmp.infra.repos.audit_repo import AuditRepo
 class LedgerRepo:
     @staticmethod
     def _from_row(row: sqlite3.Row) -> CostAndCashLedger:
-        keys = set(row.keys())
         return CostAndCashLedger(
             id=row["id"],
             project_id=row["project_id"],
@@ -22,19 +21,20 @@ class LedgerRepo:
             category=row["category"],
             amount=row["amount"],
             occurred_date=row["occurred_date"],
+            date_is_actual=bool(row["date_is_actual"]),
             planned_due_date=row["planned_due_date"],
             payment_milestone=row["payment_milestone"],
             description=row["description"],
             operator=row["operator"],
             created_at=row["created_at"],
-            import_batch_id=row["import_batch_id"] if "import_batch_id" in keys else None,
-            amount_scope=row["amount_scope"] if "amount_scope" in keys else "transaction",
+            import_batch_id=row["import_batch_id"],
+            amount_scope=row["amount_scope"],
             data_source_trust=row["data_source_trust"],
-            accounting_status=row["accounting_status"] if "accounting_status" in keys else "",
-            contract_id=row["contract_id"] if "contract_id" in keys else None,
-            milestone_id=row["milestone_id"] if "milestone_id" in keys else "",
+            accounting_status=row["accounting_status"],
+            contract_id=row["contract_id"],
+            milestone_id=row["milestone_id"],
             batch_as_of=row["batch_as_of"],
-            source_ref=row["source_ref"] if "source_ref" in keys else "",
+            source_ref=row["source_ref"],
         )
 
     @classmethod
@@ -87,8 +87,8 @@ class LedgerRepo:
                 project_id, entry_type, category, amount, occurred_date,
                 planned_due_date, payment_milestone, description, operator, created_at,
                 import_batch_id, amount_scope, source_ref, data_source_trust, accounting_status,
-                contract_id, milestone_id, batch_as_of
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                contract_id, milestone_id, batch_as_of, date_is_actual
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 item.project_id,
@@ -109,6 +109,7 @@ class LedgerRepo:
                 item.contract_id,
                 item.milestone_id,
                 item.batch_as_of,
+                int(item.date_is_actual),
             ),
         )
         item_id = int(cur.lastrowid)

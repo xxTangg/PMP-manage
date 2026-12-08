@@ -583,7 +583,7 @@ def build_structured_findings(
                 "依据制度流程图有向依赖关系检出前置缺失与下游传导链：" + " → ".join(inv.get("impact_chain") or []),
                 inv["policy_clause"], inv.get("verify_actions") or [],
                 amount=float(inv.get("impact_amount", 0.0) or 0.0),
-                nature="流程倒挂",
+                nature=inv.get("risk_kind") or "流程倒挂",
             )
         for eg in process_eval.get("evidence_gaps") or []:
             add_finding(
@@ -599,11 +599,21 @@ def build_structured_findings(
                 sla["fact"], sla["impact"],
                 "依据《销售项目管理办法》时限规则自动比对截止日期。",
                 sla["policy_clause"], sla.get("verify_actions") or [],
-                nature="待核实线索",
+                nature="制度时限预警",
             )
 
     findings.sort(key=lambda x: (-ALERT_SEVERITY.get(x["alert_level"], 0), -float(x.get("impact_amount", 0.0))))
     return findings
+
+
+def _extract_owners(project: Optional[Any]) -> Dict[str, str]:
+    if project is None:
+        return {"pm": "项目经理", "sales": "销售负责人", "tech": "技术负责人"}
+    get = project.get if isinstance(project, dict) else lambda k, d="": getattr(project, k, d)
+    pm = str(get("project_manager") or "").strip() or "项目经理"
+    sales = str(get("sales_owner") or "").strip() or "销售负责人"
+    tech = str(get("tech_owner") or "").strip() or pm
+    return {"pm": pm, "sales": sales, "tech": tech}
 
 
 def build_cross_risk_correlations(
@@ -611,51 +621,635 @@ def build_cross_risk_correlations(
     cost_eval: Dict[str, Any],
     schedule_eval: Dict[str, Any],
     receivable_eval: Dict[str, Any],
+    *,
+    process_eval: Optional[Dict[str, Any]] = None,
+    changes_risks: Optional[List[Any]] = None,
+    project: Optional[Any] = None,
 ) -> List[Dict[str, Any]]:
-    """识别多项风险并存时值得核查的业务关联，严格区分已确认事实与待核查推测（不将相关性认定为因果）。"""
+    """识别单项目五维跨链风险关联，严格区分「已确认阻塞」「待核实关联」与「历史参考」。"""
     keys = {f["finding_key"] for f in findings}
+    owners = _extract_owners(project)
     correlations: List[Dict[str, Any]] = []
 
     has_cost = bool(keys & {"cost:actual_overrun", "cost:eac_forecast", "cost:margin_risk", "cost:period_plan_overrun"})
     has_schedule = "schedule:delay" in keys
     has_overdue = "receivable:overdue" in keys
-    has_loan = bool(keys & {"loan:subcontract_90d", "loan:unoffset_after_receipt"})
+    loan_info = cost_eval.get("subcontract_loan") or {}
+    has_loan = bool(keys & {"loan:subcontract_90d", "loan:unoffset_after_receipt"}) or float(loan_info.get("outstanding_loan_amount", 0) or 0) > 0
 
-    if has_schedule and has_overdue:
+    proc = process_eval or {}
+    precond_chains = [
+        c for c in (proc.get("impact_chains") or [])
+        if str(c.get("chain_id") or "").startswith("chain:precondition:")
+    ]
+    blocked_precond = [c for c in precond_chains if c.get("blocked")]
+    pending_precond = [c for c in precond_chains if not c.get("blocked")]
+
+    # 链 1：进度 × 验收 × 回款阻塞链
+    if blocked_precond or (has_schedule and has_overdue) or pending_precond:
+        overdue_amt = float(receivable_eval.get("total_overdue_amount", 0.0) or 0.0)
+        blocked_amt = round(sum(float(c.get("impact_amount", 0.0) or 0.0) for c in blocked_precond), 2)
+        pending_amt = round(sum(float(c.get("impact_amount", 0.0) or 0.0) for c in pending_precond), 2)
+        if blocked_precond:
+            triggers = "、".join(c.get("trigger", "").replace("付款前置", "") for c in blocked_precond[:2])
+            fact_a = f"前置交付/验收节点已确认未完成（{triggers}）"
+            fact_b = f"直接导致合同回款 {_fmt_wan(blocked_amt)} 无法触发收款" + (f"，另有逾期应收 {_fmt_wan(overdue_amt)}" if overdue_amt > 0 else "")
+            impact_amt = max(blocked_amt, overdue_amt)
+            correlations.append({
+                "id": "chain:schedule_acceptance_receivable",
+                "category": "进度×验收×回款",
+                "certainty": "已确认阻塞",
+                "severity": "红",
+                "pattern": "前置验收未达成，直接阻塞合同回款",
+                "fact_a": fact_a,
+                "fact_b": fact_b,
+                "confirmed_facts": f"已确认阻塞：{fact_a}，{fact_b}。",
+                "hypothesis_to_verify": "已形成制度与合同硬阻断：未完成前置验收节点前，客户回款条件不成立。",
+                "verify_direction": "优先完成阻塞节点交付与客户签章，再行发起开票及回款催收。",
+                "impact_amount": round(impact_amt, 2),
+                "impact_label": f"受阻/逾期回款 {_fmt_wan(impact_amt)}" if impact_amt > 0 else "付款条件阻塞",
+                "policy_clause": "第46、49条 · 附件15",
+                "owner": f"{owners['tech']} / {owners['sales']}",
+                "related_projects": [],
+            })
+        else:
+            impact_amt = max(overdue_amt, pending_amt)
+            delay_days = int(schedule_eval.get("max_milestone_delay_days", 0) or 0)
+            fact_a = (
+                f"关键里程碑最长延期 {delay_days} 天（整体偏差 {float(schedule_eval.get('delay_ratio_pct', 0) or 0):+.1f}%）"
+                if has_schedule else "存在待核实付款前置验收节点"
+            )
+            fact_b = (
+                f"存在逾期回款 {_fmt_wan(overdue_amt)}" if overdue_amt > 0
+                else f"待确认前置条件回款 {_fmt_wan(pending_amt)}"
+            )
+            correlations.append({
+                "id": "chain:schedule_acceptance_receivable",
+                "category": "进度×验收×回款",
+                "certainty": "待核实关联",
+                "severity": "红" if overdue_amt >= 500_000 else "橙",
+                "pattern": "进度滞后与回款逾期并存",
+                "fact_a": fact_a,
+                "fact_b": fact_b,
+                "confirmed_facts": f"已确认事实：{fact_a}；同时{fact_b}。",
+                "hypothesis_to_verify": "待核查关联（非既定因果）：交付或验收节点延期可能传导至客户付款条件未达成，也可能同时存在客户自身资金审批滞后。",
+                "verify_direction": "核对逾期回款节点是否绑定已延期验收里程碑，区分“未达收款条件”与“已达条件但客户拖欠”。",
+                "impact_amount": round(impact_amt, 2),
+                "impact_label": f"涉及回款 {_fmt_wan(impact_amt)}" if impact_amt > 0 else "待核实付款条件",
+                "policy_clause": "第46、49条 · 附件15",
+                "owner": f"{owners['sales']} / {owners['tech']}",
+                "related_projects": [],
+            })
+
+    # 链 2：进度 × 变更 × 成本失控链
+    pending_changes = []
+    for row in (changes_risks or []):
+        rtype = row.get("record_type") if isinstance(row, dict) else getattr(row, "record_type", "")
+        st = row.get("approval_status") if isinstance(row, dict) else getattr(row, "approval_status", "")
+        if rtype == "变更申请" and st == "待审批":
+            pending_changes.append(row)
+    has_unapproved_drift = bool(cost_eval.get("unapproved_drift"))
+    if has_cost and (has_schedule or pending_changes or has_unapproved_drift):
+        use_eac = bool(cost_eval.get("eac_reliable"))
+        cost_pct = float(cost_eval.get("eac_overrun_pct") if use_eac else cost_eval.get("cost_overrun_pct", 0.0) or 0.0)
+        cost_var = max(0.0, float(cost_eval.get("eac_variance") if use_eac else cost_eval.get("cost_variance", 0.0) or 0.0))
+        overrun_cats = sorted(
+            (c for c in (cost_eval.get("cost_structure_variance") or []) if c.get("is_overrun") and float(c.get("variance", 0) or 0) > 0),
+            key=lambda c: -float(c.get("variance", 0) or 0),
+        )
+        if overrun_cats:
+            top_c = overrun_cats[0]
+            top_cat_str = f"（主因「{top_c.get('category')}」+{_fmt_wan(top_c.get('variance'))}）"
+        else:
+            raw_top = cost_eval.get("top_overrun_category")
+            top_name = raw_top.get("category") if isinstance(raw_top, dict) else str(raw_top or "")
+            top_cat_str = f"（主因「{top_name}」）" if top_name and top_name not in ("数据不足", "无超支分项") else ""
+        fact_a = f"{'完工预测(EAC)' if use_eac else '实际成本'}超目标 {cost_pct:+.1f}%{top_cat_str}"
+        b_parts: List[str] = []
+        if has_schedule:
+            sched_label = str(schedule_eval.get("label") or "滞后")
+            delay_days = int(schedule_eval.get("max_milestone_delay_days", 0) or 0)
+            if "最长" in sched_label or "天" in sched_label or delay_days <= 0:
+                b_parts.append(f"进度{sched_label}")
+            else:
+                b_parts.append(f"进度{sched_label}（最长延期 {delay_days} 天）")
+        if pending_changes:
+            b_parts.append(f"{len(pending_changes)} 项变更申请待审批")
+        if has_unapproved_drift:
+            b_parts.append("存在未经审批的基线偏离")
+        fact_b = "，且".join(b_parts)
+        is_red = cost_eval.get("eac_forecast_alert_level") in ("红", "橙") or cost_eval.get("actual_cost_alert_level") in ("红", "橙")
         correlations.append({
-            "pattern": "进度滞后与回款逾期并存",
-            "confirmed_facts": (
-                f"已确认事实：项目进度滞后（最长里程碑延期 {schedule_eval['max_milestone_delay_days']} 天 / 总工期偏差 {schedule_eval['delay_ratio_pct']:+.1f}%），"
-                f"同时存在逾期回款 {_fmt_wan(receivable_eval['total_overdue_amount'])}。"
-            ),
-            "hypothesis_to_verify": "待核查关联（非既定因果）：交付或验收节点延期可能传导至客户付款条件未达成，也可能同时存在客户自身资金或审批流程滞后。",
-            "verify_direction": "核对逾期回款节点是否绑定了已延期的验收里程碑，区分“未达收款条件”与“已达条件但客户拖欠”。",
+            "id": "chain:schedule_change_cost",
+            "category": "进度×变更×成本",
+            "certainty": "待核实关联",
+            "severity": "红" if is_red else "橙",
+            "pattern": "成本超支与进度/未闭环变更并存" if pending_changes else "成本超支与进度滞后并存",
+            "fact_a": fact_a,
+            "fact_b": fact_b,
+            "confirmed_facts": f"已确认事实：{fact_a}；同时{fact_b}。",
+            "hypothesis_to_verify": "待核查关联（非既定因果）：工期拉长可能导致驻场人力与外协持续投入，也可能是未签变更协议的需求蔓延同步推高成本和工期。",
+            "verify_direction": "核查近两月工时与外协增量是否对应客户变更范围，未签补充协议的增量须立即补办变更审批或止损。",
+            "impact_amount": round(cost_var, 2),
+            "impact_label": f"预计超支 {_fmt_wan(cost_var)}" if cost_var > 0 else "成本预警",
+            "policy_clause": "第12、36、37条 · 附件5、13",
+            "owner": owners["pm"],
+            "related_projects": [],
         })
 
-    if has_cost and has_schedule:
+    # 链 3：回款 × 分包借款 × 净现金流垫资链
+    overdue_amt = float(receivable_eval.get("total_overdue_amount", 0.0) or 0.0)
+    net_cash = float(cost_eval.get("net_cash_flow", 0.0) or 0.0)
+    cash_gap = float(cost_eval.get("cash_gap", 0.0) or 0.0)
+    loan_amt = float(loan_info.get("outstanding_loan_amount", 0.0) or 0.0)
+    loan_days = int(loan_info.get("max_outstanding_days", loan_info.get("max_loan_days", 0)) or 0)
+    if (has_overdue and (has_loan or cash_gap > 0)) or (has_loan and net_cash < 0):
+        fact_a = (
+            f"逾期应收 {_fmt_wan(overdue_amt)}，项目净现金流 {_fmt_wan(net_cash)}"
+            if has_overdue else f"项目净现金流为负（{_fmt_wan(net_cash)}）"
+        )
+        fact_b = (
+            f"在途分包借款 {_fmt_wan(loan_amt)}（最长已挂账 {loan_days} 天）"
+            if loan_amt > 0 else f"当前存在资金垫资缺口 {_fmt_wan(cash_gap)}"
+        )
+        impact_amt = max(overdue_amt, cash_gap, loan_amt)
+        is_red = bool(loan_info.get("overdue_90_days")) or overdue_amt >= 500_000 or loan_info.get("alert_level") in ("红", "橙")
         correlations.append({
-            "pattern": "成本超支与进度滞后并存",
-            "confirmed_facts": (
-                f"已确认事实：成本出现预警（实际成本偏差 {cost_eval['cost_overrun_pct']:+.1f}%），"
-                f"同时工期/里程碑出现滞后（{schedule_eval['label']}）。"
-            ),
-            "hypothesis_to_verify": "待核查关联（非既定因果）：工期拉长可能导致驻场人力与外协持续投入，也可能是需求蔓延同时推高了成本和工期。",
-            "verify_direction": "对比近期工时/外协增量与里程碑完成情况，核查是否存在未签变更协议的额外需求消耗。",
+            "id": "chain:receivable_loan_cashflow",
+            "category": "回款×分包×现金流",
+            "certainty": "待核实关联",
+            "severity": "红" if is_red else "橙",
+            "pattern": "回款滞后与分包垫资压力叠加",
+            "fact_a": fact_a,
+            "fact_b": fact_b,
+            "confirmed_facts": f"已确认事实：{fact_a}；同时{fact_b}。",
+            "hypothesis_to_verify": "待核查关联（非既定因果）：客户回款滞后叠加刚性分包借款或人工支出，正在持续放大公司资金占用与逾期坏账敞口。",
+            "verify_direction": "核查分包付款是否可按“背靠背”条款随客户回款节奏释放，对挂账超 90 天分包借款执行专项催收冲抵。",
+            "impact_amount": round(impact_amt, 2),
+            "impact_label": f"资金敞口 {_fmt_wan(impact_amt)}",
+            "policy_clause": "第27、49条",
+            "owner": f"{owners['pm']} / 财资部",
+            "related_projects": [],
         })
 
-    if has_overdue and (has_loan or cost_eval.get("cash_gap", 0) > 0):
-        correlations.append({
-            "pattern": "回款逾期与项目资金垫资压力并存",
-            "confirmed_facts": (
-                f"已确认事实：逾期应收 {_fmt_wan(receivable_eval['total_overdue_amount'])}，"
-                f"项目净现金流 {_fmt_wan(cost_eval['net_cash_flow'])}"
-                + (f"，且在途分包借款 {_fmt_wan(cost_eval['subcontract_loan']['outstanding_loan_amount'])}。" if has_loan else "。")
-            ),
-            "hypothesis_to_verify": "待核查关联（非既定因果）：客户回款滞后与刚性外协/人工支出叠加，正在放大项目资金占用。",
-            "verify_direction": "核查后续供应商付款是否可与客户回款节点联动（背靠背），并落实大额逾期回款时间表。",
-        })
+    # 链 4：流程缺项 / 倒挂 × 财务口径失真链
+    dual = cost_eval.get("dual_profit_view") or {}
+    cost_states = dual.get("cost_states") or {}
+    unbooked_cost = float(cost_states.get("incurred_unbooked_cost", 0.0) or 0.0)
+    profit_gap = float(dual.get("profit_gap", 0.0) or 0.0)
+    fin_profit = float((dual.get("financial_basis") or {}).get("profit", 0.0) or 0.0)
+    mgmt_profit = float((dual.get("management_basis") or {}).get("profit", 0.0) or 0.0)
+    all_checks = {c.get("key"): c for st in (proc.get("stages") or []) for c in (st.get("checks") or [])}
+    dual_sign_chk = all_checks.get("dual_sign") or {}
+    dual_sign_issue = dual_sign_chk.get("color") in ("yellow", "orange", "red")
+    real_inversions = [i for i in (proc.get("inversions") or []) if i.get("risk_kind") == "倒挂"]
 
+    if real_inversions or (unbooked_cost > 0 and (abs(profit_gap) > 0.01 or dual_sign_issue)):
+        inv_amt = round(sum(float(i.get("impact_amount", 0.0) or 0.0) for i in real_inversions), 2)
+        if real_inversions:
+            inv_titles = "、".join(i.get("title", "") for i in real_inversions[:2])
+            fact_a = f"存在 {len(real_inversions)} 项制度流程倒挂（{inv_titles}）"
+            b_bits = []
+            if inv_amt > 0:
+                b_bits.append(f"倒挂前/后已发生投入 {_fmt_wan(inv_amt)}")
+            if unbooked_cost > 0:
+                b_bits.append(f"业务已发生未入账成本 {_fmt_wan(unbooked_cost)}（财务/经营利润差 {_fmt_wan(profit_gap)}）")
+            if dual_sign_issue:
+                b_bits.append("附件9工时分摊双签未闭环")
+            fact_b = "，且".join(b_bits) if b_bits else "已形成制度合规硬违规与先行投入风险"
+            impact_amt = max(inv_amt, unbooked_cost)
+            correlations.append({
+                "id": "chain:process_profit_distortion",
+                "category": "流程×财务口径",
+                "certainty": "已确认阻塞",
+                "severity": "红",
+                "pattern": "流程倒挂与经营账面口径失真",
+                "fact_a": fact_a,
+                "fact_b": fact_b,
+                "confirmed_facts": f"已确认倒挂：{fact_a}，{fact_b}。",
+                "hypothesis_to_verify": "流程倒挂与未双签/未入账成本会同时造成先行投入无依据和账面虚盈。",
+                "verify_direction": "立即核对先签后干/决算后成本的审批豁免凭据，并补齐附件9双签与财务暂估入账。",
+                "impact_amount": round(impact_amt, 2),
+                "impact_label": f"未入账/倒挂 {_fmt_wan(impact_amt)}" if impact_amt > 0 else "制度倒挂",
+                "policy_clause": "第7–9、29、50条 · 附件9",
+                "owner": f"{owners['pm']} / {owners['sales']}",
+                "related_projects": [],
+            })
+        else:
+            fact_a = (
+                "附件9人工成本双签滞后/缺失，且存在业务已发生未入账成本"
+                if dual_sign_issue else "存在业务已发生但财务尚未入账成本"
+            ) + f" {_fmt_wan(unbooked_cost)}"
+            fact_b = f"财务已入账利润 {_fmt_wan(fin_profit)} vs 经营测算利润 {_fmt_wan(mgmt_profit)}（差额 {_fmt_wan(profit_gap)}）"
+            correlations.append({
+                "id": "chain:process_profit_distortion",
+                "category": "流程×财务口径",
+                "certainty": "待核实关联",
+                "severity": "橙" if unbooked_cost >= 100_000 or abs(profit_gap) >= 200_000 else "黄",
+                "pattern": "未入账成本/未双签导致账面利润口径偏差",
+                "fact_a": fact_a,
+                "fact_b": fact_b,
+                "confirmed_facts": f"已确认口径差：{fact_a}，形成{fact_b}。",
+                "hypothesis_to_verify": "待核查关联（非既定因果）：未双签或未及时暂估入账会导致财务账面盈利高于真实经营水平，易掩盖亏损前兆。",
+                "verify_direction": "核对附件9双签确认单与在途采购验收单，在月度经营复核前完成账面入账对齐。",
+                "impact_amount": round(max(unbooked_cost, abs(profit_gap)), 2),
+                "impact_label": f"未入账 {_fmt_wan(unbooked_cost)}",
+                "policy_clause": "第29、36条 · 附件9",
+                "owner": f"{owners['pm']} / 财资部",
+                "related_projects": [],
+            })
+
+    correlations.sort(
+        key=lambda c: (
+            0 if c.get("certainty") == "已确认阻塞" else 1,
+            -float(c.get("impact_amount") or 0.0),
+        )
+    )
     return correlations
+
+
+def build_historical_analogue_correlation(
+    project_detail: Dict[str, Any],
+    analogues: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    """链 5：将历史同类项目正反镜鉴浓缩为单条可执行关联结论。"""
+    p = project_detail.get("project") or {}
+    m = project_detail.get("metrics") or {}
+    lvl = m.get("overall_alert_level", "未评估")
+    findings = project_detail.get("findings") or []
+    negatives = (analogues or {}).get("negative_lessons") or []
+    positives = (analogues or {}).get("positive_benchmarks") or []
+    if (lvl not in ("红", "橙", "黄") and not findings) or (not negatives and not positives):
+        return None
+
+    symptom_bits: List[str] = []
+    if float(m.get("eac_overrun_pct" if m.get("eac_reliable") else "cost_overrun_pct") or 0) > 0:
+        raw_top = m.get("top_overrun_category")
+        cat = raw_top.get("category") if isinstance(raw_top, dict) else str(raw_top or "")
+        if not cat or cat in ("数据不足", "无超支分项"):
+            cat = "成本"
+        symptom_bits.append(f"{cat}超支")
+    if float((m.get("schedule") or {}).get("delay_ratio_pct") or 0) > 0:
+        symptom_bits.append("进度滞后")
+    if float((m.get("receivable") or {}).get("total_overdue_amount") or 0) > 0:
+        symptom_bits.append("回款逾期")
+    fact_a = f"本项目（{p.get('business_type', '')} · {p.get('scale_level', '')}）当前呈现「{' + '.join(symptom_bits) or lvl + '灯预警'}」"
+
+    compare_bits: List[str] = []
+    related_projects: List[Dict[str, Any]] = []
+    for item in negatives[:1]:
+        notes = str(item.get("retrospective_notes") or "").strip()
+        margin = float(item.get("estimated_margin_rate", 0) or 0.0)
+        detail_text = notes if notes else f"最终{item.get('overall_alert_level')}灯，毛利率 {margin:.1f}%"
+        compare_bits.append(
+            f"反面教训[{item.get('project_code') or '历史'}·{item.get('name')}]（相似度 {item.get('similarity_score')}分）：{detail_text}"
+        )
+        related_projects.append({
+            "id": item.get("project_id"),
+            "project_code": item.get("project_code") or "未编号",
+            "name": item.get("name", ""),
+            "outcome_type": "反面教训",
+            "overall_alert_level": item.get("overall_alert_level", "红"),
+            "similarity_score": item.get("similarity_score", 0),
+            "estimated_margin_rate": round(margin, 1),
+            "target_margin_rate": item.get("target_margin_rate"),
+            "retrospective_notes": notes,
+        })
+    for item in positives[:1]:
+        notes = str(item.get("retrospective_notes") or "").strip()
+        margin = float(item.get("estimated_margin_rate", 0) or 0.0)
+        compare_bits.append(
+            f"正面标杆[{item.get('project_code') or '历史'}·{item.get('name')}]（相似度 {item.get('similarity_score')}分）："
+            f"保持{item.get('overall_alert_level')}灯，毛利率 {margin:.1f}%"
+        )
+        related_projects.append({
+            "id": item.get("project_id"),
+            "project_code": item.get("project_code") or "未编号",
+            "name": item.get("name", ""),
+            "outcome_type": "正面标杆",
+            "overall_alert_level": item.get("overall_alert_level", "蓝"),
+            "similarity_score": item.get("similarity_score", 0),
+            "estimated_margin_rate": round(margin, 1),
+            "target_margin_rate": item.get("target_margin_rate"),
+            "retrospective_notes": notes,
+        })
+
+    fact_b = "；".join(compare_bits)
+    return {
+        "id": "chain:historical_analogue",
+        "category": "历史同类镜鉴",
+        "certainty": "历史参考",
+        "severity": "黄" if negatives else "蓝",
+        "pattern": f"匹配到 {len(negatives)} 个同类风险样本与 {len(positives)} 个标杆项目",
+        "fact_a": fact_a,
+        "fact_b": fact_b,
+        "confirmed_facts": f"{fact_a}。同类历史对照：{fact_b}",
+        "hypothesis_to_verify": "历史相似度基于业务类型、规模与成本/回款症状加权匹配，用于提前对照演进路径，不直接替代本项目实证核查。",
+        "verify_direction": "对照同类反面项目的失控节点复核本项目未完结里程碑与外协/变更控制，借鉴标杆项目的压降动作。",
+        "impact_amount": 0.0,
+        "impact_label": f"对照 {len(related_projects)} 个同类项目",
+        "policy_clause": "第51–53条 · 复盘闭环",
+        "owner": p.get("project_manager") or "项目经理",
+        "related_projects": related_projects,
+    }
+
+
+def build_portfolio_correlations(
+    project_summaries: List[Dict[str, Any]],
+    as_of_date: str,
+) -> Dict[str, Any]:
+    """全公司跨项目四维关联诊断：同客户信用、同PM负荷、共性超支科目、共性制度断层共现。"""
+    customer_groups: Dict[str, List[Dict[str, Any]]] = {}
+    manager_groups: Dict[str, List[Dict[str, Any]]] = {}
+    cost_groups: Dict[str, Dict[str, Any]] = {}
+    gap_groups: Dict[tuple, Dict[str, Any]] = {}
+    high_risk_project_count = 0
+
+    for summary in project_summaries:
+        p = summary.get("project") or {}
+        m = summary.get("metrics") or {}
+        lc = summary.get("process_lifecycle") or {}
+        pid = p.get("id")
+        code = p.get("project_code") or "未编号"
+        name = p.get("name") or ""
+        status = p.get("status") or ""
+        lvl = m.get("overall_alert_level") or "未评估"
+        contract_amt = float(m.get("contract_amount", 0.0) or 0.0)
+        overdue_amt = float((m.get("receivable") or {}).get("total_overdue_amount", 0.0) or 0.0)
+        delay_days = int((m.get("schedule") or {}).get("max_milestone_delay_days", 0) or 0)
+        cost_overrun = float(m.get("cost_overrun_pct", 0.0) or 0.0)
+        eac_overrun = float(m.get("eac_overrun_pct", 0.0) or 0.0)
+        inversion_count = int((lc.get("summary") or {}).get("inversion_count", 0) or 0)
+
+        is_high_risk = lvl in ("红", "橙")
+        if is_high_risk:
+            high_risk_project_count += 1
+        has_biz_anomaly = is_high_risk or overdue_amt > 0 or cost_overrun > 0 or eac_overrun > 0 or delay_days > 0
+
+        proj_brief = {
+            "id": pid,
+            "project_code": code,
+            "name": name,
+            "status": status,
+            "branch": p.get("branch") or "",
+            "project_manager": p.get("project_manager") or "",
+            "overall_alert_level": lvl,
+            "contract_amount": round(contract_amt, 2),
+            "overdue_amount": round(overdue_amt, 2),
+            "inversion_count": inversion_count,
+        }
+
+        cust = str(p.get("customer_name") or "").strip()
+        if cust and cust not in ("未知", "待定", "无"):
+            customer_groups.setdefault(cust, []).append(proj_brief)
+
+        pm = str(p.get("project_manager") or "").strip()
+        if pm and status not in ("已关闭", "已终止"):
+            manager_groups.setdefault(pm, []).append(proj_brief)
+
+        for item in (m.get("cost_structure_variance") or []):
+            if not item.get("is_overrun"):
+                continue
+            var = float(item.get("variance", 0.0) or 0.0)
+            if var <= 0:
+                continue
+            cat = str(item.get("category") or "").strip()
+            if not cat:
+                continue
+            bucket = cost_groups.setdefault(cat, {
+                "category": cat,
+                "total_variance": 0.0,
+                "total_budget": 0.0,
+                "total_actual": 0.0,
+                "projects": [],
+            })
+            bucket["total_variance"] += var
+            bucket["total_budget"] += float(item.get("budget", 0.0) or 0.0)
+            bucket["total_actual"] += float(item.get("actual", 0.0) or 0.0)
+            bucket["projects"].append({
+                "id": pid,
+                "project_code": code,
+                "name": name,
+                "overall_alert_level": lvl,
+                "budget": round(float(item.get("budget", 0.0) or 0.0), 2),
+                "actual": round(float(item.get("actual", 0.0) or 0.0), 2),
+                "variance": round(var, 2),
+                "overrun_pct": round(float(item.get("overrun_pct", 0.0) or 0.0), 1),
+            })
+
+        seen_checks = set()
+        for stage in (lc.get("stages") or []):
+            stage_order = int(stage.get("order") or 0)
+            stage_name = str(stage.get("name") or "")
+            for chk in (stage.get("checks") or []):
+                if chk.get("color") not in ("yellow", "orange", "red"):
+                    continue
+                ckey = str(chk.get("key") or "")
+                if not ckey or ckey in seen_checks:
+                    continue
+                seen_checks.add(ckey)
+                gbucket = gap_groups.setdefault((stage_order, ckey), {
+                    "check_key": ckey,
+                    "title": str(chk.get("title") or ckey),
+                    "stage_order": stage_order,
+                    "stage_name": stage_name,
+                    "policy_clause": str(chk.get("policy_clause") or ""),
+                    "project_count": 0,
+                    "co_occurred_risk_count": 0,
+                    "projects": [],
+                })
+                gbucket["project_count"] += 1
+                if has_biz_anomaly:
+                    gbucket["co_occurred_risk_count"] += 1
+                gbucket["projects"].append({
+                    "id": pid,
+                    "project_code": code,
+                    "name": name,
+                    "overall_alert_level": lvl,
+                    "has_biz_anomaly": has_biz_anomaly,
+                    "check_color": chk.get("color"),
+                })
+
+    # 1. 同客户信用联动
+    shared_customer_risks: List[Dict[str, Any]] = []
+    for cust, rows in customer_groups.items():
+        if len(rows) < 2:
+            continue
+        risk_rows = [
+            r for r in rows
+            if r["overall_alert_level"] in ("红", "橙") or r["overdue_amount"] > 0 or r["inversion_count"] > 0
+        ]
+        if not risk_rows:
+            continue
+        total_overdue = round(sum(r["overdue_amount"] for r in rows), 2)
+        total_contract = round(sum(r["contract_amount"] for r in rows), 2)
+        has_new_or_active = any(r["status"] in ("商机筹备", "已立项执行") for r in rows)
+        severity = "红" if total_overdue >= 500_000 or (len(risk_rows) >= 2 and has_new_or_active) else "橙"
+        shared_customer_risks.append({
+            "customer_name": cust,
+            "project_count": len(rows),
+            "risk_project_count": len(risk_rows),
+            "total_contract_amount": total_contract,
+            "total_overdue_amount": total_overdue,
+            "has_active_or_opportunity": has_new_or_active,
+            "severity": severity,
+            "conclusion": (
+                f"同一甲方共关联 {len(rows)} 个项目（含 {len(risk_rows)} 个高风险/异常项目"
+                + (f"，累计逾期应收 {_fmt_wan(total_overdue)}" if total_overdue > 0 else "")
+                + ("），且仍有在建或拟立项商机，需审慎评估客户资信与付款履约能力。" if has_new_or_active else "），存在跨项目信用联动风险。")
+            ),
+            "verify_action": "核查该甲方在建/拟立项项目的商务付款条件，如存在老项目拖欠应同步收紧新项目预付款与里程碑比例。",
+            "projects": sorted(rows, key=lambda x: (-x["overdue_amount"], -ALERT_SEVERITY.get(x["overall_alert_level"], 0), -x["contract_amount"])),
+        })
+    shared_customer_risks.sort(key=lambda x: (-x["total_overdue_amount"], -x["risk_project_count"], -x["total_contract_amount"]))
+
+    # 2. 同项目经理多项目联动 / 过载
+    shared_manager_overload: List[Dict[str, Any]] = []
+    for pm, rows in manager_groups.items():
+        if len(rows) < 2:
+            continue
+        high_rows = [r for r in rows if r["overall_alert_level"] in ("红", "橙")]
+        if not high_rows and len(rows) < 3:
+            continue
+        total_contract = round(sum(r["contract_amount"] for r in rows), 2)
+        total_overdue = round(sum(r["overdue_amount"] for r in rows), 2)
+        opp_or_new = [r for r in rows if r["status"] in ("商机筹备", "已立项执行")]
+        severity = (
+            "红" if len(high_rows) >= 2 or (len(high_rows) >= 1 and total_contract >= 10_000_000)
+            else "橙" if len(high_rows) >= 1 else "黄"
+        )
+        shared_manager_overload.append({
+            "project_manager": pm,
+            "project_count": len(rows),
+            "high_risk_count": len(high_rows),
+            "total_contract_amount": total_contract,
+            "total_overdue_amount": total_overdue,
+            "severity": severity,
+            "conclusion": (
+                f"{pm} 同时负责 {len(rows)} 个在管项目（合同总额 {_fmt_wan(total_contract)}），"
+                f"其中 {len(high_rows)} 个已红/橙灯预警"
+                + (f"，且同步承担 {len(opp_or_new)} 个在执行/筹备项目，存在精力分散与交付连环拖期风险。"
+                   if opp_or_new and len(high_rows) >= 1 else "，建议关注资源调配负荷。")
+            ),
+            "verify_action": "复核该经理在手红灯项目整改分工，必要时为新立项或筹备项目增配副经理/技术骨干分担。",
+            "projects": sorted(rows, key=lambda x: (-ALERT_SEVERITY.get(x["overall_alert_level"], 0), -x["contract_amount"])),
+        })
+    shared_manager_overload.sort(key=lambda x: (-x["high_risk_count"], -x["total_contract_amount"], -x["project_count"]))
+
+    # 3. 跨项目共性超支科目
+    systemic_cost_overruns: List[Dict[str, Any]] = []
+    for cat, bucket in cost_groups.items():
+        rows = bucket["projects"]
+        if len(rows) < 2:
+            continue
+        total_var = round(bucket["total_variance"], 2)
+        total_bud = round(bucket["total_budget"], 2)
+        total_act = round(bucket["total_actual"], 2)
+        avg_pct = round((total_var / total_bud) * 100.0, 1) if total_bud > 0 else 0.0
+        severity = "红" if total_var >= 500_000 or len(rows) >= 4 else "橙" if total_var >= 150_000 else "黄"
+        systemic_cost_overruns.append({
+            "category": cat,
+            "project_count": len(rows),
+            "total_variance": total_var,
+            "total_budget": total_bud,
+            "total_actual": total_act,
+            "avg_overrun_pct": avg_pct,
+            "severity": severity,
+            "conclusion": (
+                f"「{cat}」在 {len(rows)} 个项目中集中超支，累计超预算 {_fmt_wan(total_var)}"
+                + (f"（整体偏差 +{avg_pct:.1f}%）" if avg_pct > 0 else "")
+                + "，属于跨项目系统性预算/执行偏差。"
+            ),
+            "verify_action": f"公司层面专项复核「{cat}」的立项估算标准、人天单价/外协采购定额与月度控制线。",
+            "projects": sorted(rows, key=lambda x: (-x["variance"], -x["overrun_pct"])),
+        })
+    systemic_cost_overruns.sort(key=lambda x: (-x["total_variance"], -x["project_count"]))
+
+    # 4. 跨项目制度断层 ↔ 经营异常共现
+    systemic_lifecycle_gaps: List[Dict[str, Any]] = []
+    for _, gbucket in gap_groups.items():
+        if gbucket["project_count"] < 2:
+            continue
+        pcnt = gbucket["project_count"]
+        rcnt = gbucket["co_occurred_risk_count"]
+        rate = round((rcnt / pcnt) * 100.0, 1) if pcnt else 0.0
+        severity = "红" if rcnt >= 4 else "橙" if rcnt >= 2 else "黄"
+        systemic_lifecycle_gaps.append({
+            "check_key": gbucket["check_key"],
+            "title": gbucket["title"],
+            "stage_order": gbucket["stage_order"],
+            "stage_name": gbucket["stage_name"],
+            "label": f"{gbucket['stage_order']}.{gbucket['title']}",
+            "policy_clause": gbucket["policy_clause"],
+            "project_count": pcnt,
+            "co_occurred_risk_count": rcnt,
+            "co_occurrence_rate_pct": rate,
+            "severity": severity,
+            "conclusion": (
+                f"共 {pcnt} 个项目缺失或预警「{gbucket['title']}」（{gbucket['stage_name']}），"
+                f"其中 {rcnt} 个同时伴随超支、延期或回款逾期。"
+            ),
+            "verify_action": f"结合{gbucket['policy_clause'] or '办法要求'}批量核查这 {pcnt} 个项目的对应过程凭证或系统台账报送口径。",
+            "projects": sorted(gbucket["projects"], key=lambda x: (-int(x["has_biz_anomaly"]), -ALERT_SEVERITY.get(x["overall_alert_level"], 0))),
+        })
+    systemic_lifecycle_gaps.sort(key=lambda x: (-x["co_occurred_risk_count"], -x["project_count"], x["stage_order"]))
+    top_gaps = systemic_lifecycle_gaps[:8]
+
+    sys_cost_total = round(sum(item["total_variance"] for item in systemic_cost_overruns), 2)
+    headline_parts: List[str] = []
+    if systemic_cost_overruns:
+        top_c = systemic_cost_overruns[0]
+        headline_parts.append(f"共性成本超支集中于「{top_c['category']}」（{top_c['project_count']} 个项目共超 {_fmt_wan(top_c['total_variance'])}）")
+    if shared_manager_overload:
+        top_pm = shared_manager_overload[0]
+        headline_parts.append(f"{len(shared_manager_overload)} 位项目经理存在多项目风险联动（{top_pm['project_manager']} 在管 {top_pm['project_count']} 项含 {top_pm['high_risk_count']} 项红橙）")
+    if top_gaps:
+        top_g = top_gaps[0]
+        headline_parts.append(f"最高频制度断层「{top_g['label']}」（{top_g['project_count']} 项缺失、{top_g['co_occurred_risk_count']} 项伴随经营异常）")
+    if shared_customer_risks:
+        headline_parts.append(f"{len(shared_customer_risks)} 家甲方存在跨项目信用联动预警")
+    headline = "；".join(headline_parts) + "。" if headline_parts else "当前未发现跨项目共性风险联动或资源冲突。"
+
+    return {
+        "as_of_date": as_of_date,
+        "summary": {
+            "total_projects": len(project_summaries),
+            "high_risk_project_count": high_risk_project_count,
+            "shared_customer_count": len(shared_customer_risks),
+            "shared_manager_count": len(shared_manager_overload),
+            "systemic_cost_category_count": len(systemic_cost_overruns),
+            "systemic_cost_total_variance": sys_cost_total,
+            "systemic_gap_count": len(systemic_lifecycle_gaps),
+            "headline": headline,
+        },
+        "shared_customer_risks": shared_customer_risks,
+        "shared_manager_overload": shared_manager_overload,
+        "systemic_cost_overruns": systemic_cost_overruns,
+        "systemic_lifecycle_gaps": top_gaps,
+        "charts": {
+            "cost_overrun_by_category": [
+                {
+                    "category": item["category"],
+                    "total_variance": item["total_variance"],
+                    "project_count": item["project_count"],
+                }
+                for item in systemic_cost_overruns[:8]
+            ],
+            "lifecycle_gap_cooccurrence": [
+                {
+                    "label": item["label"],
+                    "title": item["title"],
+                    "stage_name": item["stage_name"],
+                    "check_key": item["check_key"],
+                    "project_count": item["project_count"],
+                    "co_occurred_risk_count": item["co_occurred_risk_count"],
+                    "co_occurrence_rate_pct": item["co_occurrence_rate_pct"],
+                }
+                for item in top_gaps
+            ],
+        },
+    }
+
 
 
 def compare_snapshots(prev_snap: Dict[str, Any], curr_snap: Dict[str, Any]) -> Dict[str, Any]:
@@ -789,8 +1383,10 @@ def compare_snapshots(prev_snap: Dict[str, Any], curr_snap: Dict[str, Any]) -> D
         )
 
     # 逐项风险演变判定
-    prev_fmap = {f["finding_key"]: f for f in (prev_snap.get("findings") or [])}
-    curr_fmap = {f["finding_key"]: f for f in (curr_snap.get("findings") or [])}
+    prev_fmap = {f["finding_key"]: f for f in (prev_snap.get("findings") or [])
+                 if f.get("risk_nature") != "待核实线索"}
+    curr_fmap = {f["finding_key"]: f for f in (curr_snap.get("findings") or [])
+                 if f.get("risk_nature") != "待核实线索"}
     all_keys = list(dict.fromkeys(list(curr_fmap.keys()) + list(prev_fmap.keys())))
 
     risk_changes: List[Dict[str, Any]] = []

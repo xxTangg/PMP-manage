@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Optional
 
 from fastapi import APIRouter, Request
@@ -16,8 +17,13 @@ def get_meta(request: Request):
 
 
 @router.get("/dashboard")
-def get_dashboard(request: Request):
-    return request.app.state.container.queries.get_dashboard()
+def get_dashboard(request: Request, as_of: date | None = None):
+    return request.app.state.container.queries.get_dashboard(as_of=as_of)
+
+
+@router.get("/correlations/portfolio")
+def get_portfolio_correlations(request: Request, as_of: date | None = None):
+    return request.app.state.container.queries.get_portfolio_correlations(as_of=as_of)
 
 
 @router.get("/audits")

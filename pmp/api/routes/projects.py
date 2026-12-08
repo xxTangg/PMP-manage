@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 from fastapi import APIRouter, Request, status
+from fastapi.responses import FileResponse
 
 from pmp.api.schemas import (
     BaselineInput,
@@ -36,6 +39,7 @@ def list_projects(
     alert_level: str = "",
     branch: str = "",
     keyword: str = "",
+    as_of: date | None = None,
 ):
     st = request.query_params.get("status", status_filter)
     items = request.app.state.container.queries.list_projects(
@@ -45,6 +49,7 @@ def list_projects(
         alert_level=alert_level,
         branch=branch,
         keyword=keyword,
+        as_of=as_of,
     )
     return {"items": items}
 
@@ -55,8 +60,8 @@ def create_project(request: Request, body: ProjectCreateRequest):
 
 
 @router.get("/projects/{project_id}")
-def get_project_detail(request: Request, project_id: int):
-    return request.app.state.container.queries.get_project_detail(project_id)
+def get_project_detail(request: Request, project_id: int, as_of: date | None = None):
+    return request.app.state.container.queries.get_project_detail(project_id, as_of=as_of)
 
 
 @router.put("/projects/{project_id}/profile")
@@ -81,8 +86,8 @@ def get_project_forecast(request: Request, project_id: int):
 
 
 @router.get("/projects/{project_id}/lifecycle")
-def get_project_lifecycle(request: Request, project_id: int):
-    return request.app.state.container.queries.get_project_lifecycle(project_id)
+def get_project_lifecycle(request: Request, project_id: int, as_of: date | None = None):
+    return request.app.state.container.queries.get_project_lifecycle(project_id, as_of=as_of)
 
 
 @router.get("/projects/{project_id}/profit-bridge")
@@ -91,8 +96,8 @@ def get_project_profit_bridge(request: Request, project_id: int):
 
 
 @router.get("/projects/{project_id}/impact-graph")
-def get_project_impact_graph(request: Request, project_id: int):
-    return request.app.state.container.queries.get_project_impact_graph(project_id)
+def get_project_impact_graph(request: Request, project_id: int, as_of: date | None = None):
+    return request.app.state.container.queries.get_project_impact_graph(project_id, as_of=as_of)
 
 
 @router.post("/projects/{project_id}/contracts", status_code=status.HTTP_201_CREATED)
@@ -103,6 +108,14 @@ def upsert_contract(request: Request, project_id: int, body: ContractUpsertReque
 @router.post("/projects/{project_id}/evidences/verify")
 def verify_evidence(request: Request, project_id: int, body: EvidenceVerifyRequest):
     return request.app.state.container.commands.verify_evidence(project_id, to_dict(body))
+
+
+@router.get("/projects/{project_id}/evidences/{evidence_id}/file")
+def get_evidence_file(request: Request, project_id: int, evidence_id: int, download: bool = False):
+    path, name, media = request.app.state.container.commands.get_evidence_file(project_id, evidence_id)
+    return FileResponse(path, media_type=media, filename=name,
+                        content_disposition_type="attachment" if download else "inline",
+                        headers={"X-Content-Type-Options": "nosniff"})
 
 
 @router.post("/projects/{project_id}/links", status_code=status.HTTP_201_CREATED)

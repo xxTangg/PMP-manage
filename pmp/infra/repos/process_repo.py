@@ -63,8 +63,8 @@ class ContractRepo:
             existing = cls.get(conn, item.id)
         elif item.contract_no.strip():
             row = conn.execute(
-                "SELECT * FROM contracts WHERE project_id = ? AND contract_no = ? AND contract_type = ?",
-                (item.project_id, item.contract_no.strip(), item.contract_type),
+                "SELECT * FROM contracts WHERE project_id = ? AND contract_no = ?",
+                (item.project_id, item.contract_no.strip()),
             ).fetchone()
             existing = cls._from_row(row) if row else None
 
@@ -147,6 +147,9 @@ class EvidenceRepo:
             project_id=row["project_id"],
             stage_key=row["stage_key"],
             evidence_type=row["evidence_type"],
+            check_key=row["check_key"],
+            attachment_token=row["attachment_token"],
+            attachment_name=row["attachment_name"],
             title=row["title"],
             verification_status=row["verification_status"],
             evidence_date=row["evidence_date"],
@@ -184,91 +187,28 @@ class EvidenceRepo:
         return grouped
 
     @classmethod
-    def upsert(cls, conn: sqlite3.Connection, item: EvidenceItem, operator: str) -> EvidenceItem:
+    def record(cls, conn: sqlite3.Connection, item: EvidenceItem, operator: str) -> EvidenceItem:
         ts = now_iso()
-        existing = None
-        if item.id:
-            existing = cls.get(conn, item.id)
-        else:
-            row = conn.execute(
-                """
-                SELECT * FROM evidence_items
-                WHERE project_id = ? AND stage_key = ? AND evidence_type = ? AND related_milestone = ?
-                """,
-                (item.project_id, item.stage_key, item.evidence_type, item.related_milestone.strip()),
-            ).fetchone()
-            existing = cls._from_row(row) if row else None
-
-        verified_by = item.verified_by or operator
-        verified_at = item.verified_at or ts
-
-        if existing:
-            before = existing.to_dict()
-            conn.execute(
-                """
-                UPDATE evidence_items
-                SET title = ?, verification_status = ?, evidence_date = ?,
-                    related_milestone = ?, related_contract_no = ?, oa_ref = ?,
-                    file_ref = ?, note = ?, verified_by = ?, verified_at = ?, updated_at = ?
-                WHERE id = ?
-                """,
-                (
-                    item.title.strip() or existing.title,
-                    item.verification_status,
-                    item.evidence_date.strip(),
-                    item.related_milestone.strip(),
-                    item.related_contract_no.strip(),
-                    item.oa_ref.strip(),
-                    item.file_ref.strip(),
-                    item.note.strip(),
-                    verified_by,
-                    verified_at,
-                    ts,
-                    existing.id,
-                ),
-            )
-            updated = cls.get(conn, int(existing.id))  # type: ignore[arg-type]
-            assert updated is not None
-            AuditRepo.write(
-                conn, item.project_id, "EvidenceItem", updated.id, "VERIFY_EVIDENCE",
-                operator, f"核验证据 {updated.evidence_type}: {updated.verification_status}", before, updated.to_dict(),
-            )
-            return updated
-
-        cur = conn.execute(
+        verified = item.verification_status != "缺少证据待核实"
+        cursor = conn.execute(
             """
             INSERT INTO evidence_items (
-                project_id, stage_key, evidence_type, title, verification_status,
-                evidence_date, related_milestone, related_contract_no, oa_ref,
-                file_ref, note, verified_by, verified_at, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                project_id, stage_key, check_key, evidence_type, title, verification_status, evidence_date,
+                related_milestone, related_contract_no, oa_ref, file_ref, attachment_token, attachment_name,
+                note, verified_by, verified_at, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (
-                item.project_id,
-                item.stage_key,
-                item.evidence_type,
-                item.title.strip() or item.evidence_type,
-                item.verification_status,
-                item.evidence_date.strip(),
-                item.related_milestone.strip(),
-                item.related_contract_no.strip(),
-                item.oa_ref.strip(),
-                item.file_ref.strip(),
-                item.note.strip(),
-                verified_by,
-                verified_at,
-                ts,
-                ts,
-            ),
+            (item.project_id, item.stage_key, item.check_key, item.evidence_type, item.title,
+             item.verification_status, item.evidence_date, item.related_milestone, item.related_contract_no,
+             item.oa_ref, item.file_ref, item.attachment_token, item.attachment_name, item.note,
+             operator if verified else "", ts if verified else "", ts, ts),
         )
-        eid = int(cur.lastrowid)
-        created = cls.get(conn, eid)
-        assert created is not None
-        AuditRepo.write(
-            conn, item.project_id, "EvidenceItem", eid, "CREATE_EVIDENCE",
-            operator, f"登记证据 {created.evidence_type}: {created.verification_status}", {}, created.to_dict(),
-        )
-        return created
+        saved = cls.get(conn, int(cursor.lastrowid))
+        assert saved is not None
+        action = "VERIFY_EVIDENCE" if verified else "REGISTER_EVIDENCE"
+        AuditRepo.write(conn, item.project_id, "EvidenceItem", saved.id, action,
+                        operator, f"{saved.title}：{saved.verification_status}", {}, saved.to_dict())
+        return saved
 
 
 class EntityLinkRepo:

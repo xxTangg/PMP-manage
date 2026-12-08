@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pmp.domain.process_engine import POLICY_LIFECYCLE_STAGES
+
 import json
 import re
 import time
@@ -422,9 +424,7 @@ class AIWorkflows:
 
         allowed_clue_types = {"付款条件", "验收标准", "管理承诺", "变更线索", "风险线索"}
         allowed_stages = {
-            "bidding_and_contract", "formal_initiation", "execution_and_monitoring",
-            "pre_acceptance", "final_acceptance", "settlement_revenue_collection",
-            "final_settlement_and_closeout",
+            stage["key"] for stage in POLICY_LIFECYCLE_STAGES
         }
         saved: List[Dict[str, Any]] = []
         with self.queries.db.transaction() as conn:

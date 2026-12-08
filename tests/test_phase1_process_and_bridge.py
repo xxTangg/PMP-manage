@@ -144,19 +144,22 @@ class TestPhase1ProcessAndBridge(unittest.TestCase):
         # 2. 人工核实补充客户终验单（已确认完成）-> 系统立即重算
         self.commands.verify_evidence(pid, {
             "stage_key": "final_acceptance",
-            "evidence_type": "客户正式验收单",
+            "check_key": "final_acceptance",
             "verification_status": "已确认完成",
             "evidence_date": "2026-06-25",
             "related_milestone": "客户终验",
             "file_ref": "OA-YS-20260625.pdf",
             "operator": "李经理",
         })
-        detail_after = self.queries.get_project_detail(pid, as_of=date(2026, 7, 1))
+        detail_after = self.queries.get_project_detail(pid)
+        self.assertFalse(self.queries.get_project_detail(pid, as_of=date(2026, 7, 1))["evidences"])
         rec_after = detail_after["metrics"]["receivable"]["items"][0]
         self.assertEqual(rec_after["precondition_status"], "已确认完成")
         fin_stage_after = next(s for s in detail_after["process_lifecycle"]["stages"] if s["key"] == "final_acceptance")
-        self.assertEqual(fin_stage_after["status"], "已确认完成")
-        self.assertEqual(len(detail_after["process_lifecycle"]["evidence_gaps"]), 0)
+        self.assertEqual(fin_stage_after["checks"][0]["status"], "已确认完成")
+        self.assertNotIn("evidence:final_acceptance", {
+            gap["gap_key"] for gap in detail_after["process_lifecycle"]["evidence_gaps"]
+        })
 
     def test_process_inversion_work_before_contract(self) -> None:
         """流程倒挂：非阻塞录入“先干后签”（商机筹备阶段无生效合同却已发生成本），自动检出倒挂与传导链。"""
@@ -181,14 +184,10 @@ class TestPhase1ProcessAndBridge(unittest.TestCase):
         })
 
         detail = self.queries.get_project_detail(pid, as_of=date(2026, 8, 20))
-        lc = detail["process_lifecycle"]
-        inv_keys = [x["inversion_key"] for x in lc["inversions"]]
-        self.assertIn("process:work_before_contract", inv_keys)
-        self.assertEqual(detail["metrics"]["overall_alert_level"], "红")
-        self.assertTrue(any(f["finding_key"] == "process:work_before_contract" and f["risk_nature"] == "流程倒挂" for f in detail["findings"]))
-        self.assertTrue(any(c["chain_id"] == "chain:work_before_contract" for c in lc["impact_chains"]))
+        lifecycle = detail["process_lifecycle"]
+        self.assertIn("evidence:contract", {row["gap_key"] for row in lifecycle["evidence_gaps"]})
+        self.assertNotIn("process:work_before_contract", {row["inversion_key"] for row in lifecycle["inversions"]})
 
-        # 补登生效合同后，合同节点不再倒挂
         self.commands.upsert_contract(pid, {
             "contract_no": "HT-2026-补签01",
             "contract_type": "主合同",
@@ -197,9 +196,10 @@ class TestPhase1ProcessAndBridge(unittest.TestCase):
             "signed_date": "2026-08-25",
             "status": "已生效",
         })
-        lc_after = self.queries.get_project_lifecycle(pid, as_of=date(2026, 8, 26))
-        contract_stage = next(s for s in lc_after["lifecycle"]["stages"] if s["key"] == "bidding_and_contract")
-        self.assertEqual(contract_stage["status"], "已确认完成")
+        lc_after = self.queries.get_project_lifecycle(pid, as_of=date(2026, 8, 26))["lifecycle"]
+        self.assertIn("process:work_before_contract", {row["inversion_key"] for row in lc_after["inversions"]})
+        self.assertIn("chain:work_before_contract", {row["chain_id"] for row in lc_after["impact_chains"]})
+        self.assertEqual(self.queries.get_project_detail(pid)["metrics"]["overall_alert_level"], "红")
 
     def test_policy_sla_checks(self) -> None:
         """制度时限 SLA：次月 3 日工时未报 & 验收后 10 个工作日资料未归档。"""
@@ -224,7 +224,7 @@ class TestPhase1ProcessAndBridge(unittest.TestCase):
         # 1. 截至 2026-05-08（已过 5 月 3 日）且 2026-04 无工时记录 -> 触发 3 日工时 SLA
         lc1 = self.queries.get_project_lifecycle(pid, as_of=date(2026, 5, 8))
         sla_keys1 = [s["sla_key"] for s in lc1["lifecycle"]["sla_alerts"]]
-        self.assertIn("sla:monthly_timesheet_3rd", sla_keys1)
+        self.assertIn("sla:timesheet", sla_keys1)
 
         # 2. 客户验收于 2026-05-04 通过，截至 2026-05-25（超过 10 工作日）未归档 -> 触发 10 工作日归档 SLA
         self.commands.update_settlement(pid, {
@@ -233,7 +233,7 @@ class TestPhase1ProcessAndBridge(unittest.TestCase):
         })
         lc2 = self.queries.get_project_lifecycle(pid, as_of=date(2026, 5, 25))
         sla_keys2 = [s["sla_key"] for s in lc2["lifecycle"]["sla_alerts"]]
-        self.assertIn("sla:acceptance_archive_10d", sla_keys2)
+        self.assertIn("sla:acceptance_archive", sla_keys2)
 
     def test_ai_tools_and_optional_api_routes(self) -> None:
         """验证新增 AI 只读工具注册表与（如已安装 FastAPI 时）REST API 路由。"""
