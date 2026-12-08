@@ -15,14 +15,16 @@ from pmp.ai.prompts import (
     ANOMALY_ADVICE_SYSTEM,
     ASSISTANT_QA_SYSTEM,
     CLUE_EXTRACTION_SYSTEM,
+    CONTEXTUAL_TRIAGE_SYSTEM,
     EXECUTIVE_BRIEFING_SYSTEM,
     SETTLEMENT_REVIEW_SYSTEM,
     TREND_FORECAST_SYSTEM,
 )
 from pmp.ai.tools import AIToolRegistry
 from pmp.application.analytics_query import AnalyticsQuery
-from pmp.domain.models import ExtractedClue
-from pmp.infra.repos import ClueRepo
+from pmp.domain.config import AI_ATTENTION_LEVELS, CLUE_TYPES
+from pmp.domain.models import AITriageReport, ExtractedClue
+from pmp.infra.repos import AITriageRepo, ClueRepo
 
 
 ALLOWED_CATEGORIES = {"成本风险", "回款风险", "进度风险", "交付风险"}
@@ -422,7 +424,7 @@ class AIWorkflows:
         if not parsed or not isinstance(parsed.get("clues"), list):
             raise AIServiceError("DeepSeek 返回的线索抽取结果不是预期的 JSON 结构，请重试。")
 
-        allowed_clue_types = {"付款条件", "验收标准", "管理承诺", "变更线索", "风险线索"}
+        allowed_clue_types = set(CLUE_TYPES)
         allowed_stages = {
             stage["key"] for stage in POLICY_LIFECYCLE_STAGES
         }
@@ -466,4 +468,162 @@ class AIWorkflows:
             "latency_ms": res["latency_ms"],
             "extracted_count": len(saved),
             "clues": saved,
+        }
+
+    def generate_contextual_triage(
+        self,
+        project_id: int,
+        *,
+        force_refresh: bool = False,
+        as_of: Optional[date] = None,
+    ) -> Dict[str, Any]:
+        """v3.0 核心 AI 情境研判：严格遵守 4 条工程护栏（不算账 / 红灯不降噪 / 双态证据锚点 / SHA-256 哈希缓存）。"""
+        built = self.queries.build_project_fact_packet(project_id, as_of=as_of)
+        packet = built["fact_packet"]
+        packet_hash = built["fact_packet_hash"]
+        hard_alerts = packet.get("hard_alerts") or {}
+        hard_level = str(hard_alerts.get("overall_alert_level") or "未评估")
+        has_inversions = bool(hard_alerts.get("inversions"))
+
+        if not force_refresh:
+            with self.queries.db.read_session() as conn:
+                cached = AITriageRepo.get_by_hash(conn, project_id, packet_hash)
+            if cached:
+                return {
+                    **cached.to_dict(),
+                    "cache_hit": True,
+                    "mode": "cache",
+                    "noise_reduction_applied": cached.ai_attention_level == "业务常态降噪",
+                    "executive_verdict": cached.raw_summary,
+                }
+
+        self._require_llm()
+        res = self.client.chat_with_meta(
+            CONTEXTUAL_TRIAGE_SYSTEM,
+            "以下为 Layer 1 确定性引擎生成的单项目全维事实包（ProjectFactPacket），请严格按契约输出 JSON：\n"
+            + json.dumps(packet, ensure_ascii=False),
+            temperature=0.15,
+            response_format={"type": "json_object"},
+        )
+        parsed = _extract_json_object(res["content"])
+        if not parsed or not parsed.get("executive_verdict"):
+            raise AIServiceError("DeepSeek 返回的情境研判结果不是预期的 JSON 结构，请重试。")
+
+        raw_attention = str(parsed.get("ai_attention_level") or "重点观察").strip()
+        attention = raw_attention if raw_attention in AI_ATTENTION_LEVELS else "重点观察"
+        noise_note = str(parsed.get("noise_reduction_reason") or "").strip()
+
+        # 护栏 2（服务端硬兜底）：红灯或流程倒挂项目严禁降级为「业务常态降噪」
+        guardrail_overridden = False
+        if (hard_level == "红" or has_inversions) and attention == "业务常态降噪":
+            attention = "立即干预"
+            noise_note = ""
+            guardrail_overridden = True
+
+        hypotheses: List[Dict[str, Any]] = []
+        for idx, h in enumerate((parsed.get("root_cause_hypotheses") or [])[:5], 1):
+            if not isinstance(h, dict) or not h.get("summary"):
+                continue
+            cert = str(h.get("certainty") or "AI交叉研判·待核实").strip()
+            if cert not in ("程序确定事实", "AI交叉研判·待核实"):
+                cert = "AI交叉研判·待核实"
+            conf = str(h.get("confidence") or "中").strip()
+            hypotheses.append({
+                "rank": int(h.get("rank") or idx),
+                "cause_type": str(h.get("cause_type") or "综合归因").strip(),
+                "certainty": cert,
+                "confidence": conf if conf in ("高", "中", "低") else "中",
+                "summary": str(h.get("summary")).strip(),
+                "evidence_refs": [str(x).strip() for x in (h.get("evidence_refs") or []) if str(x).strip()][:6],
+                "verify_question": str(h.get("verify_question") or "").strip(),
+            })
+
+        scenarios: List[Dict[str, Any]] = []
+        for sc in (parsed.get("unadjusted_scenarios") or [])[:4]:
+            if isinstance(sc, dict) and (sc.get("scenario") or sc.get("risk_event")):
+                sev = str(sc.get("severity") or "中").strip()
+                scenarios.append({
+                    "horizon": str(sc.get("horizon") or "近期").strip()[:16],
+                    "scenario": str(sc.get("scenario") or sc.get("risk_event")).strip(),
+                    "severity": sev if sev in ("高", "中", "低") else "中",
+                })
+
+        raw_actions = parsed.get("tailored_actions") if isinstance(parsed.get("tailored_actions"), dict) else {}
+        tailored_actions = {
+            role: [str(x).strip() for x in (raw_actions.get(role) or []) if str(x).strip()][:4]
+            for role in ("project_manager", "sales", "finance", "management")
+        }
+
+        report = AITriageReport(
+            id=None,
+            project_id=project_id,
+            as_of_date=packet["as_of_date"],
+            fact_packet_hash=packet_hash,
+            model=res["model"],
+            ai_attention_level=attention,
+            hard_alert_level=hard_level,
+            noise_reduction_note=noise_note,
+            root_cause_hypotheses=hypotheses,
+            unadjusted_outlook=scenarios,
+            tailored_actions=tailored_actions,
+            raw_summary=str(parsed["executive_verdict"]).strip(),
+        )
+        with self.queries.db.transaction() as conn:
+            saved = AITriageRepo.save(conn, report)
+        return {
+            **saved.to_dict(),
+            "cache_hit": False,
+            "mode": "llm",
+            "latency_ms": res["latency_ms"],
+            "guardrail_overridden": guardrail_overridden,
+            "noise_reduction_applied": saved.ai_attention_level == "业务常态降噪",
+            "executive_verdict": saved.raw_summary,
+        }
+
+    def generate_batch_triage(
+        self,
+        project_ids: Optional[List[int]] = None,
+        *,
+        force_refresh: bool = False,
+        limit: int = 10,
+        as_of: Optional[date] = None,
+    ) -> Dict[str, Any]:
+        """经营会前批量 AI 情境研判扫描（自动命中哈希缓存，仅对变更项目触发 LLM）。"""
+        if project_ids:
+            targets = [int(pid) for pid in project_ids[:limit]]
+        else:
+            all_projs = self.queries.list_projects(as_of=as_of)
+            active = [
+                item for item in all_projs
+                if item["project"]["status"] in ("已立项执行", "验收中", "决算中")
+            ]
+            active.sort(
+                key=lambda x: (
+                    -{"红": 3, "橙": 2, "黄": 1, "蓝": 0}.get(x["metrics"]["overall_alert_level"], 0),
+                    -len(x.get("findings") or []),
+                )
+            )
+            targets = [int(x["project"]["id"]) for x in active[:limit]]
+
+        items: List[Dict[str, Any]] = []
+        cache_hits = 0
+        refreshed = 0
+        for pid in targets:
+            res = self.generate_contextual_triage(pid, force_refresh=force_refresh, as_of=as_of)
+            if res.get("cache_hit"):
+                cache_hits += 1
+            else:
+                refreshed += 1
+            items.append({
+                "project_id": pid,
+                "ai_attention_level": res["ai_attention_level"],
+                "hard_alert_level": res["hard_alert_level"],
+                "cache_hit": res["cache_hit"],
+                "executive_verdict": res["executive_verdict"],
+            })
+        return {
+            "total": len(items),
+            "cache_hits": cache_hits,
+            "refreshed": refreshed,
+            "items": items,
         }

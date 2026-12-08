@@ -32,6 +32,7 @@ SUMMARY_HEADER_SYNONYMS: Dict[str, List[str]] = {
     "status": ["项目状态", "当前状态", "阶段", "状态"],
     "data_as_of": ["统计日期", "数据截止日", "截止日期", "统计截止日", "报告日期"],
     "satisfaction_score": ["客户满意度", "满意度得分", "满意度"],
+    "program_group": ["关联项目群", "项目群", "项目群名称", "合并项目群"],
 }
 
 BUDGET_HEADER_SYNONYMS: Dict[str, List[str]] = {
@@ -76,12 +77,16 @@ PAYMENT_HEADER_SYNONYMS: Dict[str, List[str]] = {
 
 ACCOUNTING_HEADERS = ["入账状态", "核算状态", "财务入账状态", "入账口径"]
 CONTRACT_NUMBER_HEADERS = ["合同编号", "合同号", "对应合同号", "补充协议编号", "协议编号"]
+SERVICE_PERIOD_HEADERS = ["业务归属期", "所属月份", "归属月份", "归属期间", "所属期间"]
+RECONCILIATION_HEADERS = ["核销状态", "到账状态", "对账核销状态"]
 LEDGER_HEADER_SYNONYMS.update({
     "accounting_status": ACCOUNTING_HEADERS, "contract_no": CONTRACT_NUMBER_HEADERS,
+    "service_period": SERVICE_PERIOD_HEADERS, "reconciliation_status": RECONCILIATION_HEADERS,
 })
 BUDGET_HEADER_SYNONYMS.update({
     "accounting_status": ACCOUNTING_HEADERS, "contract_no": CONTRACT_NUMBER_HEADERS,
     "occurred_date": ["发生日期", "成本发生日期", "记账日期"],
+    "service_period": SERVICE_PERIOD_HEADERS,
 })
 SUMMARY_HEADER_SYNONYMS.update({
     "formal_initiation_date": ["正式立项日期", "立项批准日期", "立项日期"],
@@ -124,6 +129,7 @@ PAYMENT_HEADER_SYNONYMS.update({
     "payment_condition": ["付款条件", "回款条件", "收款条件", "支付条件"],
     "precondition_milestone": ["前置里程碑", "前置里程碑/验收节点", "前置验收节点", "验收节点", "前置节点", "付款前置节点"],
     "contract_no": CONTRACT_NUMBER_HEADERS, "accounting_status": ACCOUNTING_HEADERS,
+    "reconciliation_status": RECONCILIATION_HEADERS,
 })
 PROJECT_KEYS = {"project_code": ["项目编号", "项目代码"], "project_name": ["项目名称", "项目"]}
 ROLE_SYNONYMS = {
@@ -178,6 +184,17 @@ ROLE_SYNONYMS = {
     },
     "payment_plan": PAYMENT_HEADER_SYNONYMS,
     "ledger": LEDGER_HEADER_SYNONYMS,
+    "invoice_tracking": {**PROJECT_KEYS,
+        "invoice_no": ["发票号", "发票号码", "发票编号", "invoice_no"],
+        "payment_milestone": ["对应回款节点", "回款节点", "节点名称", "款项名称"],
+        "invoice_date": ["开票日期", "开票时间", "开票日"],
+        "amount": ["开票金额", "发票金额", "金额", "金额(元)", "金额(万)", "金额(万元)"],
+        "customer_recipient": ["客户接收人", "接收人", "收票人", "客户对接人"],
+        "customer_flow_status": ["客户流转状态", "流转状态", "发票状态", "审批状态"],
+        "follow_up_owner": ["跟进人", "内部跟进人", "催收跟进人", "负责人"],
+        "status_updated_at": ["状态更新日期", "状态更新时间"],
+        "note": ["备注", "说明", "卡点说明"],
+    },
 }
 
 META_FIELDS = {
@@ -186,6 +203,7 @@ META_FIELDS = {
         "project_code", "name", "contract_amount", "contract_amount_excl_tax", "contract_signed_date",
         "start_date", "end_date", "planned_months", "planned_duration_days", "target_cost",
         "bid_budget", "data_as_of", "project_manager", "business_type", "branch", "customer_name",
+        "program_group",
     )
 }
 META_FIELDS["project_code"] = ["项目编号", "项目代码", "立项编号"]
@@ -292,6 +310,9 @@ def _classify_sheet(name: str, headers: list[str]) -> str:
     labor = mappings["labor_allocation"]
     if "employee_name" in labor and ({"allocated_amount", "allocation_ratio_pct", "hours"} & labor.keys()):
         return "labor_allocation"
+    inv = mappings["invoice_tracking"]
+    if "invoice_no" in inv and ({"invoice_date", "customer_flow_status", "amount", "customer_recipient"} & inv.keys() or "发票" in name):
+        return "invoice_tracking"
     if "entry_type" in mappings["ledger"] and "amount" in mappings["ledger"]:
         return "ledger"
     if "stage" in mappings["revenue_ledger"] and (

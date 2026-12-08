@@ -16,6 +16,7 @@ from pmp.api.schemas import (
     ContractUpsertRequest,
     EntityLinkCreateRequest,
     EvidenceVerifyRequest,
+    InvoiceTrackingUpsertRequest,
     LedgerCreateRequest,
     ProgressUpdateRequest,
     ProjectCreateRequest,
@@ -98,6 +99,26 @@ def get_project_profit_bridge(request: Request, project_id: int):
 @router.get("/projects/{project_id}/impact-graph")
 def get_project_impact_graph(request: Request, project_id: int, as_of: date | None = None):
     return request.app.state.container.queries.get_project_impact_graph(project_id, as_of=as_of)
+
+
+@router.get("/projects/{project_id}/attribution")
+def get_project_attribution(request: Request, project_id: int, as_of: date | None = None):
+    return request.app.state.container.queries.get_project_attribution(project_id, as_of=as_of)
+
+
+@router.get("/programs/{program_group}/consolidation")
+def get_program_group_consolidation(request: Request, program_group: str, as_of: date | None = None):
+    return request.app.state.container.queries.get_program_group_consolidation(program_group, as_of=as_of)
+
+
+@router.get("/projects/{project_id}/invoices")
+def list_project_invoices(request: Request, project_id: int):
+    return request.app.state.container.queries.list_project_invoices(project_id)
+
+
+@router.post("/projects/{project_id}/invoices", status_code=status.HTTP_201_CREATED)
+def upsert_project_invoice(request: Request, project_id: int, body: InvoiceTrackingUpsertRequest):
+    return request.app.state.container.commands.upsert_invoice_tracking(project_id, to_dict(body))
 
 
 @router.post("/projects/{project_id}/contracts", status_code=status.HTTP_201_CREATED)

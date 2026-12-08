@@ -26,7 +26,7 @@ SUMMARY_MONEY = (
     "etc_cost", "recognized_revenue", "received_amount", "cash_outflow",
 )
 SUMMARY_NUMBERS = ("target_margin_rate", "planned_duration_days", "planned_months", "actual_elapsed_days", "satisfaction_score")
-SUMMARY_TEXT = ("customer_name", "business_type", "branch", "project_manager", "status")
+SUMMARY_TEXT = ("customer_name", "business_type", "branch", "project_manager", "status", "program_group")
 
 
 def _text(value: Any) -> str:
@@ -53,6 +53,7 @@ class ProjectImport:
     settlements: list = field(default_factory=list)
     ledgers: list = field(default_factory=list)
     contracts: list[dict] = field(default_factory=list)
+    invoices: list[dict] = field(default_factory=list)
 
     def collect_ledgers(self, default_date: str, default_scope: str) -> tuple[list[dict], list[str]]:
         ledgers = [row.copy() for row in self.ledgers]
@@ -89,12 +90,14 @@ class ProjectImport:
 
 
 def _ledger(role: str, kind: str, category: str, amount: float, day: str, cutoff: str,
-            source: str, scope: str, node: str = "", description: str = "", date_is_actual: bool = False) -> dict:
+            source: str, scope: str, node: str = "", description: str = "", date_is_actual: bool = False,
+            service_period: str = "", reconciliation_status: str = "") -> dict:
     return {
         "role": role, "entry_type": kind, "category": category, "amount": amount,
         "occurred_date": day, "batch_as_of": cutoff if scope == "cumulative" else "",
         "amount_scope": scope, "source_ref": source, "payment_milestone": node,
         "description": description, "date_is_actual": date_is_actual,
+        "service_period": service_period, "reconciliation_status": reconciliation_status,
     }
 
 
@@ -159,7 +162,8 @@ def collect_projects(tables: list[dict], filename: str, data_as_of: str, default
                 summary_fields.update({k: v for k, v in fields.items() if v not in ("", None)})
             else:
                 identifier = {"budget_cost": "category", "cost_plan": "category", "revenue_ledger": "stage",
-                              "process_settlement": "stage_name", "payment_plan": "name", "contracts": "contract_no"}.get(role)
+                              "process_settlement": "stage_name", "payment_plan": "name", "contracts": "contract_no",
+                              "invoice_tracking": "invoice_no"}.get(role)
                 if identifier:
                     label = _text(fields.get(identifier))
                     if not label or _is_total(label):
@@ -240,9 +244,38 @@ def _collect_detail(project: ProjectImport, role: str, fields: dict, source: str
     if text("accounting_status") and not accounting_status:
         raise ValueError(f"{source} 无法识别入账状态「{text('accounting_status')}」。")
 
+    raw_sp = text("service_period")
+    sp_day = _stat_date(raw_sp)
+    service_period = sp_day[:7] if (sp_day and not re.match(r"^\d{4}-Q[1-4]$", raw_sp, re.I)) else raw_sp
+    reconciliation_status = text("reconciliation_status")
+
     def add_ledger(*args, **kwargs):
+        kwargs.setdefault("service_period", service_period)
+        kwargs.setdefault("reconciliation_status", reconciliation_status)
         project.ledgers.append({**_ledger(*args, **kwargs), "accounting_status": accounting_status,
                                 "contract_no": text("contract_no")})
+
+    if role == "invoice_tracking":
+        raw_flow = text("customer_flow_status")
+        flow_status = {
+            "客户财务排款中": "待付款", "排款中": "待付款", "待排款": "待付款",
+            "已寄送未确认": "待确认", "已寄出未确认": "待确认",
+            "客户财务待入账": "客户待入账", "待入账": "客户待入账",
+            "审批中": "客户审批中", "已收款": "已核销", "已回款": "已核销",
+        }.get(raw_flow, raw_flow or "待确认")
+        project.invoices.append({
+            "invoice_no": text("invoice_no"),
+            "payment_milestone": text("payment_milestone"),
+            "invoice_date": day("invoice_date") or cutoff,
+            "amount": money("amount") or 0.0,
+            "customer_recipient": text("customer_recipient"),
+            "customer_flow_status": flow_status,
+            "follow_up_owner": text("follow_up_owner"),
+            "status_updated_at": day("status_updated_at") or cutoff,
+            "note": text("note"),
+            "source_ref": source,
+        })
+        return
 
     if role == "contracts":
         contract_type = text("contract_type") or "主合同"

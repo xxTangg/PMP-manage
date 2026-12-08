@@ -45,6 +45,7 @@ class ProjectRepo:
             low_margin_approved=bool(row["low_margin_approved"]) if "low_margin_approved" in keys else False,
             satisfaction_score=row["satisfaction_score"] if "satisfaction_score" in keys else None,
             custom_fields=json.loads(row["custom_fields_json"] or "{}") if "custom_fields_json" in keys else {},
+            program_group=row["program_group"] if "program_group" in keys else "",
             status=row["status"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
@@ -97,8 +98,8 @@ class ProjectRepo:
                 project_manager, sales_owner, tech_owner, branch,
                 start_date, end_date, is_confidential, confidential_approved,
                 low_margin_approved, satisfaction_score, custom_fields_json,
-                status, created_at, updated_at, data_as_of, last_import_batch_id
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                program_group, status, created_at, updated_at, data_as_of, last_import_batch_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 project.project_code.strip(),
@@ -128,6 +129,7 @@ class ProjectRepo:
                 int(bool(project.low_margin_approved)),
                 project.satisfaction_score,
                 json.dumps(project.custom_fields or {}, ensure_ascii=False),
+                (project.program_group or "").strip(),
                 project.status,
                 ts,
                 ts,
@@ -177,7 +179,7 @@ class ProjectRepo:
             "business_type", "contract_amount", "contract_amount_excl_tax",
             "bid_budget", "contract_signed_date", "formal_initiation_date", "target_margin_rate", "project_manager", "sales_owner", "tech_owner",
             "branch", "start_date", "end_date", "is_confidential",
-            "confidential_approved", "low_margin_approved", "satisfaction_score", "status",
+            "confidential_approved", "low_margin_approved", "satisfaction_score", "program_group", "status",
             "data_as_of", "last_import_batch_id",
         }
         clauses, params = [], []

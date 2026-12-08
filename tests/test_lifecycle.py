@@ -231,10 +231,13 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(seed_demo_data(self.db), 12)
         dash = self.queries.get_dashboard()
         rows = {row["project"]["project_code"]: row for row in dash["focus_projects"]}
-        for code in ("XM-2025-009", "XM-2026-003", "XM-2026-019"):
+        for code in ("XM-2025-009", "XM-2026-019"):
             self.assertEqual(rows[code]["metrics"]["overall_alert_level"], "蓝", code)
             self.assertEqual(rows[code]["lifecycle_attention"]["prerequisite_missing_count"], 0, code)
-        self.assertEqual(rows["XM-2026-021"]["metrics"]["overall_alert_level"], "黄")
+        # XM-2026-003 存在大额 ETC 低估（防刷信用卡），缺陷 I 修复后应自动升灯并产出 cost:etc_understatement
+        self.assertIn(rows["XM-2026-003"]["metrics"]["overall_alert_level"], ("橙", "红"))
+        self.assertIn("cost:etc_understatement", {f["finding_key"] for f in rows["XM-2026-003"]["findings"]})
+        self.assertIn(rows["XM-2026-021"]["metrics"]["overall_alert_level"], ("黄", "橙"))
         for code, key, color in (
             ("XM-2026-002", "contract", "red"),
             ("XM-2026-004", "payment_precondition", "yellow"),

@@ -208,6 +208,7 @@ class PhaseTwoTest(unittest.TestCase):
         self.assertEqual(registered["current_baseline"]["version"], 2)
         self.assertEqual(registered["changes_and_risks"][0]["approval_status"], "已批准")
         self.assertIn("批文-001", registered["changes_and_risks"][0]["description"])
+        self.commands.update_settlement(pid, {"final_acceptance_status": "已通过", "final_acceptance_date": "2026-04-20"})
         self.commands.transition_status(pid, "决算中", "项目经理")
         self.assertIn("missing_custom_fields", {g["gap_key"] for g in self.queries.get_project_detail(pid)["data_gaps"]})
         with self.assertRaises(RuleViolationError):

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Dict, List
+from typing import Dict, List, Optional
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -22,6 +22,12 @@ class ClueExtractRequest(BaseModel):
     source_doc_name: str = ""
     raw_text: str = Field(..., min_length=5, max_length=20000)
     operator: str = "项目经理"
+
+
+class BatchTriageRequest(BaseModel):
+    project_ids: Optional[List[int]] = None
+    force: bool = False
+    limit: int = Field(default=10, ge=1, le=30)
 
 
 @router.get("/status")
@@ -81,4 +87,27 @@ def extract_clues(request: Request, project_id: int, payload: ClueExtractRequest
         source_doc_name=payload.source_doc_name,
         raw_text=payload.raw_text,
         operator=payload.operator,
+    )
+
+
+@router.post("/triage/batch")
+def batch_contextual_triage(request: Request, payload: BatchTriageRequest):
+    return request.app.state.container.ai.generate_batch_triage(
+        project_ids=payload.project_ids,
+        force_refresh=payload.force,
+        limit=payload.limit,
+    )
+
+
+@router.get("/triage/{project_id}")
+def get_cached_triage(request: Request, project_id: int):
+    report = request.app.state.container.queries.get_latest_ai_triage(project_id)
+    return {"cached": bool(report), "report": report}
+
+
+@router.post("/triage/{project_id}")
+def run_contextual_triage(request: Request, project_id: int, force: bool = Query(default=False)):
+    return request.app.state.container.ai.generate_contextual_triage(
+        project_id=project_id,
+        force_refresh=force,
     )

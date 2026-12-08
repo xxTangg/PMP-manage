@@ -35,6 +35,8 @@ class LedgerRepo:
             milestone_id=row["milestone_id"],
             batch_as_of=row["batch_as_of"],
             source_ref=row["source_ref"],
+            service_period=row["service_period"] if "service_period" in row.keys() else "",
+            reconciliation_status=row["reconciliation_status"] if "reconciliation_status" in row.keys() else "",
         )
 
     @classmethod
@@ -87,8 +89,9 @@ class LedgerRepo:
                 project_id, entry_type, category, amount, occurred_date,
                 planned_due_date, payment_milestone, description, operator, created_at,
                 import_batch_id, amount_scope, source_ref, data_source_trust, accounting_status,
-                contract_id, milestone_id, batch_as_of, date_is_actual
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                contract_id, milestone_id, batch_as_of, date_is_actual,
+                service_period, reconciliation_status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 item.project_id,
@@ -110,6 +113,8 @@ class LedgerRepo:
                 item.milestone_id,
                 item.batch_as_of,
                 int(item.date_is_actual),
+                (item.service_period or "").strip(),
+                (item.reconciliation_status or "").strip(),
             ),
         )
         item_id = int(cur.lastrowid)

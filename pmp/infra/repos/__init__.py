@@ -11,8 +11,10 @@ from pmp.infra.repos.project_repo import ProjectRepo
 from pmp.infra.repos.settlement_repo import SettlementRepo
 from pmp.infra.repos.snapshot_repo import SnapshotRepo
 from pmp.infra.repos.timesheet_repo import TimesheetRepo
+from pmp.infra.repos.v3_repo import AITriageRepo, InvoiceTrackingRepo
 
 __all__ = [
+    "AITriageRepo",
     "AuditRepo",
     "BaselineRepo",
     "ChangeRiskRepo",
@@ -22,6 +24,7 @@ __all__ = [
     "EvidenceRepo",
     "FieldDefRepo",
     "ImportRepo",
+    "InvoiceTrackingRepo",
     "LedgerRepo",
     "ProjectRepo",
     "SettlementRepo",

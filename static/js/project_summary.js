@@ -45,13 +45,18 @@ export function renderOperatingFindings(findings) {
     const title = item.title.replace(/^预测完工[红橙黄]灯（EAC 预计超支 (.+)）$/, "预计完工成本超预算 $1");
     const impact = item.impact_amount > 0 ? fmtMoney(item.impact_amount)
       : item.risk_type === "进度风险" && item.impact_metric_value > 0 ? `${item.impact_metric_value} 天` : "";
+    const stageTag = item.stage_order && item.stage_name
+      ? `<span class="badge badge-status" style="font-size:11px;">第${item.stage_order}步·${esc(item.stage_name)}</span>`
+      : "";
     return `<details class="finding-item">
       <summary class="finding-summary"><span class="finding-summary-main">
         ${alertBadge(item.alert_level)} <strong>${esc(title)}</strong>
+        ${stageTag}
         ${impact && !title.includes(impact) ? `<span class="finding-impact">${impact}</span>` : ""}
       </span><span class="finding-chevron" aria-hidden="true"></span></summary>
       <dl class="finding-body">
         <div><dt>事实与影响</dt><dd>${esc(item.fact)} ${esc(item.impact)}</dd></div>
+        <div><dt>归属阶段与责任人</dt><dd>${item.stage_order ? `第 ${item.stage_order} 步「${esc(item.stage_name || "")}」` : "执行阶段"}${item.owner_name ? ` · 责任人：<strong>${esc(item.owner_name)}</strong>` : ""}${item.stage_key ? ` <button type="button" class="btn btn-ghost btn-sm" style="padding:1px 8px;font-size:11.5px;margin-left:6px;" data-finding-jump-stage="${esc(item.stage_key)}">定位到生命周期轨 ↗</button>` : ""}</dd></div>
         <div><dt>计算依据</dt><dd>${esc(item.calculation_basis)}</dd></div>
         <div><dt>制度依据</dt><dd>${esc(item.policy_clause)} · ${esc(item.supervision_level)}</dd></div>
         <div><dt>数据来源</dt><dd>${esc(item.source_refs.join("；"))}</dd></div>

@@ -24,10 +24,10 @@ from pmp.domain.config import (
     BUSINESS_TYPES, DATA_SOURCE_TRUST_LEVELS, DEFAULT_MARGIN_BY_BUSINESS_TYPE, RULE_ENGINE_VERSION, normalize_business_type,
 )
 from pmp.domain.diagnosis import compare_snapshots
-from pmp.domain.models import ChangeAndRiskRecord, Contract, CostAndCashLedger, ImportBatch, ProcessSettlement, Project
+from pmp.domain.models import ChangeAndRiskRecord, Contract, CostAndCashLedger, ImportBatch, InvoiceTracking, ProcessSettlement, Project
 from pmp.domain.rules import _parse_date, determine_scale_level, match_payment_milestone, merge_milestone_progress, validate_not_sealed
 from pmp.infra.database import Database
-from pmp.infra.repos import BaselineRepo, ChangeRiskRepo, ContractRepo, ImportRepo, LedgerRepo, ProjectRepo, SnapshotRepo
+from pmp.infra.repos import BaselineRepo, ChangeRiskRepo, ContractRepo, ImportRepo, InvoiceTrackingRepo, LedgerRepo, ProjectRepo, SnapshotRepo
 from pmp.infra.repos.labor_repo import LaborRepo
 from pmp.infra.repos.settlement_repo import ProcessSettlementRepo, SettlementRepo
 from pmp.infra.xlsx_reader import read_xlsx_bytes, write_xlsx_bytes
@@ -41,7 +41,7 @@ def _project_profile(data: ProjectImport, existing: Optional[Project], business_
     fields = (
         "customer_name", "business_type", "project_manager", "branch", "status", "satisfaction_score",
         "target_margin_rate", "contract_amount", "contract_amount_excl_tax", "bid_budget",
-        "contract_signed_date", "formal_initiation_date", "start_date", "end_date",
+        "contract_signed_date", "formal_initiation_date", "start_date", "end_date", "program_group",
     )
     profile = {key: data.summary[key] for key in fields if key in data.summary}
     raw_business = profile.get("business_type")
@@ -703,12 +703,19 @@ class ExcelImportService:
                                       data_source_trust=batch.data_source_trust, **row)
             if entry.amount_scope != "cumulative" and (previous := signatures.get(signature(entry))):
                 trust = max((entry.data_source_trust, previous.data_source_trust), key=DATA_SOURCE_TRUST_LEVELS.index)
-                conn.execute("""UPDATE cost_and_cash_ledger SET data_source_trust = ?, accounting_status = ?, contract_id = ?
+                conn.execute("""UPDATE cost_and_cash_ledger
+                              SET data_source_trust = ?, accounting_status = ?, contract_id = ?,
+                                  service_period = ?, reconciliation_status = ?
                               WHERE id = ?""", (trust, entry.accounting_status or previous.accounting_status,
-                                                 entry.contract_id or previous.contract_id, previous.id))
+                                                 entry.contract_id or previous.contract_id,
+                                                 entry.service_period or previous.service_period,
+                                                 entry.reconciliation_status or previous.reconciliation_status,
+                                                 previous.id))
                 continue
             created_entry = LedgerRepo.create(conn, entry, operator)
             signatures[signature(entry)] = created_entry
+        for row in data.invoices:
+            InvoiceTrackingRepo.upsert(conn, InvoiceTracking(id=None, project_id=project.id, **row), operator)
         for row in data.settlements:
             ProcessSettlementRepo.create(conn, ProcessSettlement(
                 id=None, project_id=project.id, import_batch_id=batch.id,

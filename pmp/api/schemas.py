@@ -82,6 +82,7 @@ class ProjectCreateRequest(BaseModel):
     confidential_approved: bool = False
     low_margin_approved: bool = False
     satisfaction_score: Optional[float] = None
+    program_group: str = ""
     custom_fields: Dict[str, Any] = Field(default_factory=dict)
     operator: Optional[str] = None
     reason: Optional[str] = None
@@ -109,6 +110,7 @@ class ProjectProfileUpdateRequest(BaseModel):
     confidential_approved: Optional[bool] = None
     low_margin_approved: Optional[bool] = None
     satisfaction_score: Optional[float] = None
+    program_group: Optional[str] = None
     custom_fields: Optional[Dict[str, Any]] = None
     operator: Optional[str] = None
     reason: Optional[str] = None
@@ -141,6 +143,8 @@ class LedgerCreateRequest(BaseModel):
     occurred_date: Optional[str] = None
     planned_due_date: str = ""
     payment_milestone: str = ""
+    service_period: str = ""
+    reconciliation_status: str = ""
     description: str = ""
     operator: Optional[str] = None
 
@@ -307,3 +311,20 @@ class ClueReviewRequest(BaseModel):
     adopt_action: Literal["record_only", "to_risk", "to_evidence"] = "record_only"
     operator: str = "项目经理"
     review_note: str = ""
+
+
+class InvoiceTrackingUpsertRequest(BaseModel):
+    id: Optional[int] = None
+    invoice_no: str = ""
+    payment_milestone: str = ""
+    invoice_date: str = ""
+    amount: float = 0.0
+    customer_recipient: str = ""
+    customer_flow_status: str = "待确认"
+    status_updated_at: str = ""
+    follow_up_owner: str = ""
+    note: str = ""
+    source_ref: str = ""
+    is_voided: bool = False
+    operator: Optional[str] = None
+    reason: Optional[str] = None

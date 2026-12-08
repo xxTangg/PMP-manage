@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional
 
 from pmp.application.analytics_query import AnalyticsQuery
 from pmp.domain.config import DEFAULT_MARGIN_BY_BUSINESS_TYPE, DEFAULT_TARGET_MARGIN_RATE, LEDGER_CATEGORIES_BY_TYPE, RISK_MEASURE_STATUSES, normalize_cost_category
-from pmp.domain.config import ACCOUNTING_STATUSES, CLUE_REVIEW_STATUSES, CONTRACT_TYPES, ENTITY_LINK_KINDS, EVIDENCE_STATUSES
+from pmp.domain.config import ACCOUNTING_STATUSES, CLUE_REVIEW_STATUSES, CONTRACT_TYPES, ENTITY_LINK_KINDS, EVIDENCE_STATUSES, INVOICE_FLOW_STATUSES, RECONCILIATION_STATUSES
 from pmp.domain.models import (
     BaselinePlan,
     ChangeAndRiskRecord,
@@ -26,6 +26,7 @@ from pmp.domain.models import (
     EvidenceItem,
     ExtractedClue,
     FieldDefinition,
+    InvoiceTracking,
     Project,
     TimesheetEntry,
 )
@@ -51,6 +52,7 @@ from pmp.infra.repos import (
     EntityLinkRepo,
     EvidenceRepo,
     FieldDefRepo,
+    InvoiceTrackingRepo,
     LedgerRepo,
     ProjectRepo,
     SettlementRepo,
@@ -167,6 +169,7 @@ class ProjectCommands:
             low_margin_approved=bool(payload.get("low_margin_approved", False)),
             satisfaction_score=payload.get("satisfaction_score"),
             custom_fields=dict(payload.get("custom_fields") or {}),
+            program_group=str(payload.get("program_group") or "").strip(),
             status=desired_status,
         )
 
@@ -478,6 +481,9 @@ class ProjectCommands:
             acct_status = str(payload.get("accounting_status") or "").strip()
             if acct_status and acct_status not in ACCOUNTING_STATUSES:
                 raise RuleViolationError("RULE_INVALID_ACCT_STATUS", f"不支持的入账状态：{acct_status}")
+            recon_status = str(payload.get("reconciliation_status") or "").strip()
+            if recon_status and recon_status not in RECONCILIATION_STATUSES:
+                raise RuleViolationError("RULE_INVALID_RECON_STATUS", f"不支持的核销状态：{recon_status}")
             operator = str(payload.get("operator") or project.project_manager or "财务/项目经理")
             LedgerRepo.create(
                 conn,
@@ -496,6 +502,8 @@ class ProjectCommands:
                     payment_milestone=str(payload.get("payment_milestone") or ""),
                     description=str(payload.get("description") or ""),
                     operator=operator,
+                    service_period=str(payload.get("service_period") or "").strip(),
+                    reconciliation_status=recon_status,
                 ),
                 operator=operator,
             )
@@ -925,3 +933,36 @@ class ProjectCommands:
             "clue": updated.to_dict(),
             "project_detail": self.queries.get_project_detail(pid),
         }
+
+    # ---- v3.0 发票流转追踪台账 ----
+
+    def upsert_invoice_tracking(self, project_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
+        flow_status = str(payload.get("customer_flow_status") or "待确认").strip()
+        if flow_status not in INVOICE_FLOW_STATUSES:
+            raise RuleViolationError("RULE_INVALID_INVOICE_STATUS", f"不支持的发票流转状态：{flow_status}")
+        with self.db.transaction() as conn:
+            project = ProjectRepo.get(conn, project_id)
+            if not project:
+                raise KeyError(f"项目 ID {project_id} 不存在")
+            operator = str(payload.get("operator") or project.sales_owner or project.project_manager or "销售负责人")
+            saved = InvoiceTrackingRepo.upsert(
+                conn,
+                InvoiceTracking(
+                    id=payload.get("id"),
+                    project_id=project_id,
+                    invoice_no=str(payload.get("invoice_no") or "").strip(),
+                    payment_milestone=str(payload.get("payment_milestone") or "").strip(),
+                    invoice_date=str(payload.get("invoice_date") or date.today().isoformat()).strip(),
+                    amount=float(payload.get("amount") or 0.0),
+                    customer_recipient=str(payload.get("customer_recipient") or "").strip(),
+                    customer_flow_status=flow_status,
+                    status_updated_at=str(payload.get("status_updated_at") or "").strip(),
+                    follow_up_owner=str(payload.get("follow_up_owner") or operator).strip(),
+                    note=str(payload.get("note") or "").strip(),
+                    source_ref=str(payload.get("source_ref") or "").strip(),
+                    is_voided=bool(payload.get("is_voided", False)),
+                ),
+                operator=operator,
+                reason=str(payload.get("reason") or "登记或更新发票流转状态"),
+            )
+        return saved.to_dict()

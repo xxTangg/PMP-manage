@@ -102,7 +102,7 @@ ALLOWED_STATUS_TRANSITIONS: Dict[str, List[str]] = {
     "已终止": [],
 }
 
-RULE_ENGINE_VERSION = "2.8.0"
+RULE_ENGINE_VERSION = "3.0.0"
 POLICY_PROCESS_VERSION = "2.0"
 COST_LEDGER_EVIDENCE = "附件 13 实际成本"
 DATED_CUMULATIVE_RECEIPT = "回款台账已列实际回款日"
@@ -113,6 +113,30 @@ ACCOUNTING_STATUSES = ("已发生未入账", "已结算未入账", "财务已入
 EVIDENCE_STATUSES = ("已确认完成", "确认未完成", "缺少证据待核实", "特批豁免")
 CONTRACT_TYPES = ("主合同", "补充协议", "分包合同")
 CLUE_REVIEW_STATUSES = ("待核实", "已采纳", "已驳回")
+CLUE_TYPES = (
+    "付款条件",
+    "验收标准",
+    "管理承诺",
+    "变更线索",
+    "风险线索",
+    "质量返工",
+    "范围蔓延",
+    "发票流转",
+    "客户异动",
+)
+INVOICE_FLOW_STATUSES = (
+    "未寄出",
+    "已寄出待签收",
+    "客户待入账",
+    "客户审批中",
+    "待付款",
+    "已核销",
+    "待确认",
+)
+RECONCILIATION_STATUSES = ("", "财务已核销", "业务已到账待核销")
+AI_ATTENTION_LEVELS = ("立即干预", "重点观察", "业务常态降噪", "数据不足")
+STAGNANT_SNAPSHOT_THRESHOLD = 2
+CHURN_ALERT_PCT = 30.0
 ENTITY_LINK_KINDS = ("hard_dependency", "observed_association")
 TIMESHEET_MONTHLY_DEADLINE_DAY = 3
 ACCEPTANCE_ARCHIVE_WORKDAYS = 10

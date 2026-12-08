@@ -28,6 +28,10 @@ class AIToolRegistry:
             "get_risk_impact_graph": lambda project_id: self.queries.get_project_impact_graph(int(project_id)),
             "get_portfolio_correlations": lambda **_: self.queries.get_portfolio_correlations(),
             "get_policy_rules": lambda **_: self.queries.get_metadata()["rule_governance"],
+            "get_project_attribution_tree": lambda project_id: self.queries.get_project_attribution(int(project_id)),
+            "get_portfolio_forecast_sandbox": lambda **_: self._portfolio_forecast_sandbox(),
+            "get_program_group_consolidation": lambda program_group: self.queries.get_program_group_consolidation(str(program_group)),
+            "get_project_ai_triage": lambda project_id: self._project_ai_triage(int(project_id)),
         }
 
     def _compact_dashboard(self) -> Dict[str, Any]:
@@ -138,6 +142,24 @@ class AIToolRegistry:
         overdue.sort(key=lambda x: (-float(x["max_overdue_months"]), -float(x["overdue_amount"])))
         loans.sort(key=lambda x: (-int(x["max_loan_days"]), -float(x["unrepaid_loan_amount"])))
         return {"overdue_projects": overdue, "active_subcontract_loans": loans}
+
+    def _portfolio_forecast_sandbox(self) -> Dict[str, Any]:
+        dash = self.queries.get_dashboard()
+        return {
+            "as_of_date": dash["kpi"]["as_of_date"],
+            "portfolio_forecast": dash.get("portfolio_forecast") or {},
+            "supervision_summary": dash.get("supervision_summary") or {},
+        }
+
+    def _project_ai_triage(self, project_id: int) -> Dict[str, Any]:
+        report = self.queries.get_latest_ai_triage(project_id)
+        if not report:
+            return {
+                "project_id": project_id,
+                "cached": False,
+                "message": "该项目尚未生成 AI 情境研判报告，可在项目详情页点击「AI 情境研判」触发。",
+            }
+        return {"cached": True, **report}
 
     @staticmethod
     def tool_schemas() -> List[Dict[str, Any]]:
@@ -276,6 +298,50 @@ class AIToolRegistry:
                     "name": "get_policy_rules",
                     "description": "获取《销售项目管理办法》当前生效的确定性规则版本、阈值与条款说明。",
                     "parameters": {"type": "object", "properties": {}},
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "get_project_attribution_tree",
+                    "description": "获取单项目 4 条归因定位树（利润/成本归因、回款核销与发票卡点、交付过程与反线下循环信号、跨期停滞项）及关联项目群并表信息。",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"project_id": {"type": "integer"}},
+                        "required": ["project_id"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "get_portfolio_forecast_sandbox",
+                    "description": "获取全公司 30/60/90 天不作为恶化沙盘（预计新增红灯/转亏数、逾期爬坡、联动资金缺口、恶化 Top 5 项目）及四级督办统计。",
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "get_program_group_consolidation",
+                    "description": "获取同一项目群（program_group）内多合同/多项目合并口径与单项目口径的盈亏毛利对照。",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"program_group": {"type": "string"}},
+                        "required": ["program_group"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "get_project_ai_triage",
+                    "description": "读取单项目最近一次缓存的 AI 情境研判报告（含双态归因假设、不作为演进剧本与分角色动作）。",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"project_id": {"type": "integer"}},
+                        "required": ["project_id"],
+                    },
                 },
             },
         ]

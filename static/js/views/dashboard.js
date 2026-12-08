@@ -1,14 +1,15 @@
 /** 界面 1：经营关注事项（去报表化：首屏聚焦流程倒挂、证据缺口与重点风险，图表下沉至「经营分析」Tab） */
 
 import { state } from "../state.js?v=2.10.1";
-import { alertBadge, api, esc, fmtMoney } from "../api.js?v=2.5.0";
-import { openAnomalyDrawer } from "../anomaly_drawer.js?v=2.9.0";
+import { alertBadge, api, esc, fmtMoney, toast } from "../api.js?v=2.5.0";
+import { openAnomalyDrawer } from "../anomaly_drawer.js?v=3.1.4";
 import {
   renderDashboardForecastCharts,
   renderMonthlyTrendChart,
   renderOverdueAgingChart,
+  renderOverdueClimbingChart,
   renderRiskMatrixChart,
-} from "../charts.js?v=2.9.0";
+} from "../charts.js?v=3.1.1";
 
 let showAllFocus = false;
 const SEV_WEIGHT = { "红": 3, "橙": 2, "黄": 1, "未评估": 0.5, "蓝": 0 };
@@ -34,23 +35,34 @@ function summarizeProjectRow(item) {
   const isNew = changeStatuses.includes("新增");
   const isWorsened = changeStatuses.includes("恶化");
   const isImprovedOpen = trend.includes("部分改善") || (trend.includes("改善") && findings.length > 0);
+  const stagnantItems = (item.attribution && item.attribution.stagnant_items) || [];
+  const hasFalseGreenOrRecGap = findings.some((f) => f.finding_key === "commercial:false_green_cash_ratio" || f.finding_key === "receivable:reconciliation_gap");
 
-  let coreIssue = "暂无预警异常";
+  const coreWarning = item.lifecycle_attention?.core_warning || "";
+  let coreIssue = coreWarning || "暂无预警异常";
   let keyImpact = "—";
+  let policyClause = "";
+  let hotspotStage = null;
   if (inversions.length) {
     coreIssue = inversions[0].title;
-    keyImpact = inversions[0].impact_amount > 0 ? `敞口 ${fmtMoney(inversions[0].impact_amount)}` : "制度前置缺失";
+    policyClause = inversions[0].policy_clause || "";
+    keyImpact = inversions[0].impact_amount > 0 ? `${coreIssue} · 敞口 ${fmtMoney(inversions[0].impact_amount)}` : `${coreIssue} · 制度前置缺失`;
   } else if (topFinding) {
-    coreIssue = `${topFinding.risk_type}：${topFinding.title}`;
+    coreIssue = coreWarning || topFinding.title;
+    policyClause = topFinding.policy_clause || "";
+    if (topFinding.stage_order && topFinding.stage_name) {
+      hotspotStage = { order: topFinding.stage_order, name: topFinding.stage_name, key: topFinding.stage_key };
+    }
     const parts = [];
     if (costVar > 0) parts.push(`超支 ${fmtMoney(costVar)}`);
     if (overdueAmt > 0) parts.push(`逾期 ${fmtMoney(overdueAmt)}`);
     if (delayDays > 0) parts.push(`延期 ${delayDays}天`);
     else if (delayPct >= 25) parts.push(`滞后 +${delayPct}%`);
-    keyImpact = parts.slice(0, 2).join(" / ") || (topFinding.impact_amount > 0 ? fmtMoney(topFinding.impact_amount) : "见依据");
+    const numSummary = parts.slice(0, 2).join(" / ") || (topFinding.impact_amount > 0 ? fmtMoney(topFinding.impact_amount) : "");
+    keyImpact = numSummary ? `${coreIssue}（${numSummary}）` : coreIssue;
   } else if (evidenceGaps.length || m.overall_alert_level === "未评估" || gaps.length > 0) {
     coreIssue = evidenceGaps.length ? evidenceGaps[0].title : `数据待补（缺 ${gaps.length} 项）`;
-    keyImpact = "—";
+    keyImpact = coreIssue;
   }
 
   const impactWan = (overdueAmt + costVar + (inversions[0]?.impact_amount || 0)) / 10000;
@@ -71,12 +83,18 @@ function summarizeProjectRow(item) {
     alertLevel: m.overall_alert_level,
     coreIssue,
     keyImpact,
+    policyClause,
+    hotspotStage,
     trend,
     isNew,
     isWorsened,
 
     isImprovedOpen,
     isStale,
+    stagnantCount: stagnantItems.length,
+    stagnantMaxPeriods: stagnantItems.length ? Math.max(...stagnantItems.map((s) => s.stagnant_periods || 0)) : 0,
+    hasFalseGreenOrRecGap,
+    aiAttentionLevel: item.ai_attention_level || "",
     gapsCount: gaps.length,
     inversionsCount: inversions.length,
     evidenceGapsCount: evidenceGaps.length,
@@ -111,6 +129,12 @@ export async function renderDashboard(switchView) {
     ["evidence_gap", "证据缺口", (r) => r.evidenceGapsCount > 0 || r.gapsCount > 0 || r.alertLevel === "未评估"],
   ];
   const changeFilters = [
+    ["exec_red", "总办会红灯", (r) => r.alertLevel === "红"],
+    ["pmo_orange", "项目管理部橙灯", (r) => r.alertLevel === "橙"],
+    ["branch_yellow", "分支机构黄灯", (r) => r.alertLevel === "黄"],
+    ["stagnant", "连续停滞", (r) => r.stagnantCount > 0],
+    ["false_green_rec", "虚绿/核销差异", (r) => r.hasFalseGreenOrRecGap],
+    ["ai_immediate", "AI 立即干预", (r) => r.aiAttentionLevel === "立即干预"],
     ["new", "新增", (r) => r.isNew],
     ["worsened", "恶化", (r) => r.isWorsened],
     ["improving", "改善中", (r) => r.isImprovedOpen],
@@ -162,6 +186,37 @@ export async function renderDashboard(switchView) {
       </button>`).join("")}
     </div>
 
+    ${data.portfolio_forecast ? (() => {
+      const pf = data.portfolio_forecast;
+      const top5 = pf.top_worsening_projects || [];
+      return `<section class="card" id="card-portfolio-sandbox">
+        <div class="card-header">
+          <div>
+            <h2>全公司 30/60/90 天不作为恶化沙盘</h2>
+            <span class="muted">基于当前烧钱速率与回款节点推演 · 若不干预的演进敞口</span>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-batch-ai-triage">经营会前批量 AI 研判</button>
+        </div>
+        <div class="kpi-grid" style="margin-bottom:12px;">
+          <div class="kpi-card"><span class="kpi-label">预计新增红灯（30/60/90天）</span><strong class="kpi-value ${pf.projected_new_red_60d > 0 ? "text-red" : ""}">${pf.projected_new_red_30d} / ${pf.projected_new_red_60d} / ${pf.projected_new_red_90d} 项</strong><span class="kpi-sub">60天内预计转亏 ${pf.projected_new_loss_60d} 项</span></div>
+          <div class="kpi-card"><span class="kpi-label">逾期应收爬坡（30天 → 60天）</span><strong class="kpi-value ${pf.projected_overdue_60d > pf.current_overdue ? "text-red" : ""}">${fmtMoney(pf.projected_overdue_30d)} → ${fmtMoney(pf.projected_overdue_60d)}</strong><span class="kpi-sub">90天预计达 ${fmtMoney(pf.projected_overdue_90d)}</span></div>
+          <div class="kpi-card"><span class="kpi-label">60天联动资金缺口</span><strong class="kpi-value ${pf.projected_cash_gap_60d > 0 ? "text-orange" : ""}">${fmtMoney(pf.projected_cash_gap_60d)}</strong><span class="kpi-sub">含里程碑顺延导致的垫资放大</span></div>
+          <div class="kpi-card"><span class="kpi-label">经营会督办项</span><strong class="kpi-value ${(data.supervision_summary?.stagnant_projects || 0) + (data.supervision_summary?.ai_immediate_intervention || 0) > 0 ? "text-red" : ""}">${(data.supervision_summary?.stagnant_projects || 0) + (data.supervision_summary?.false_green_or_reconciliation || 0) + (data.supervision_summary?.ai_immediate_intervention || 0)} 项</strong><span class="kpi-sub">停滞 ${data.supervision_summary?.stagnant_projects || 0} · 核销差 ${data.supervision_summary?.false_green_or_reconciliation || 0} · AI干预 ${data.supervision_summary?.ai_immediate_intervention || 0}</span></div>
+        </div>
+        <div id="chart-overdue-climbing" style="height:175px; margin-bottom:${top5.length ? "12px" : "0"};"></div>
+        ${top5.length ? `<div class="table-wrap"><table>
+          <thead><tr><th>恶化 Top 5 项目</th><th>趋势 / 水位</th><th>第一定位病灶</th><th>最近制度撞线</th></tr></thead>
+          <tbody>${top5.map((w) => `<tr class="clickable" data-drill-forecast="${w.id}">
+            <td><strong>${esc(w.name)}</strong><div class="muted">${esc(w.project_code)} · ${esc(w.project_manager)}</div></td>
+            <td>${alertBadge(w.overall_alert_level)} <span class="badge badge-status">${esc(w.trajectory_verdict)} ${w.slippage_score}分</span>
+              ${w.budget_waterline_pct != null ? `<div class="muted">水位 ${w.budget_waterline_pct}%${w.etc_understatement_flag ? " · <strong class=\"text-red\">ETC疑似低估</strong>" : ""}</div>` : ""}</td>
+            <td style="font-size:12.5px;">${esc(w.primary_lesion)}</td>
+            <td style="font-size:12.5px;">${w.next_breach ? `<span class="badge badge-${esc(w.next_breach.projected_alert_level || "橙")}">${esc(w.next_breach.horizon)}</span> ${esc(w.next_breach.event_title)}` : `<span class="muted">暂无90天内撞线</span>`}</td>
+          </tr>`).join("")}</tbody>
+        </table></div>` : ""}
+      </section>`;
+    })() : ""}
+
     ${state.dashboardMainTab === "focus" ? `
       <section class="card" id="card-dash-focus">
         <div class="card-header"><h2>关注事项（${focusCandidates.length}）</h2></div>
@@ -189,10 +244,14 @@ export async function renderDashboard(switchView) {
             <td><button type="button" class="focus-project" data-anomaly-btn="${r.id}">${esc(r.name)}</button>
               <span class="muted">${esc(r.code)} · ${esc(r.manager)}</span></td>
             <td><div class="focus-alerts">${alertBadge(r.alertLevel)}
+              ${r.aiAttentionLevel === "立即干预" ? `<span class="badge badge-红">AI 立即干预</span>` : r.aiAttentionLevel === "业务常态降噪" ? `<span class="badge badge-ok">AI 降噪</span>` : ""}
+              ${r.stagnantCount > 0 ? `<span class="badge badge-红">连续 ${r.stagnantMaxPeriods} 期停滞</span>` : ""}
+              ${r.hasFalseGreenOrRecGap ? `<span class="badge badge-橙">虚绿/核销差</span>` : ""}
               ${r.forecast ? `<button type="button" class="filter-pill slip-label" data-drill-forecast="${r.id}" title="${esc(r.forecast.primary_reason)}">${r.forecast.is_hidden_warning ? "隐性滑坡" : "潜在滑坡"} ${r.forecast.slippage_score}</button>` : ""}
+              ${r.policyClause ? `<span class="badge badge-status" style="font-size:11px;">${esc(r.policyClause.replace("《销售项目管理办法》", ""))}</span>` : ""}
               ${r.isNew || r.isWorsened || r.isImprovedOpen ? `<span class="muted">${esc(r.trend)}</span>` : ""}</div>
               <span class="focus-impact">${esc(r.keyImpact === "—" || r.keyImpact === "见依据" ? r.coreIssue : r.keyImpact)}</span></td>
-            <td>${r.lifecycle.current_stage.order} · ${esc(r.lifecycle.current_stage.name)}</td>
+            <td><div>${r.lifecycle.current_stage.order} · ${esc(r.lifecycle.current_stage.name)}</div>${r.hotspotStage && r.hotspotStage.order !== r.lifecycle.current_stage.order ? `<div class="muted" style="font-size:11.5px;margin-top:2px;">卡点：第${r.hotspotStage.order}步·${esc(r.hotspotStage.name)}</div>` : ""}</td>
             <td>${r.lifecycle.prerequisite_missing_count ? `<strong class="text-orange">前置缺 ${r.lifecycle.prerequisite_missing_count} 项</strong>` : ""}
               <div class="lc-focus-links">${r.lifecycle.attention.filter((item) => !step || item.stage_key === step)
                 .sort((a, b) => ["red", "orange", "yellow"].indexOf(a.color) - ["red", "orange", "yellow"].indexOf(b.color))
@@ -237,6 +296,26 @@ export async function renderDashboard(switchView) {
       </div>
     `}
   `;
+
+  if (data.portfolio_forecast) {
+    renderOverdueClimbingChart("chart-overdue-climbing", data.portfolio_forecast);
+  }
+  const batchBtn = document.getElementById("btn-batch-ai-triage");
+  if (batchBtn) {
+    batchBtn.addEventListener("click", async () => {
+      batchBtn.disabled = true;
+      batchBtn.textContent = "批量研判扫描中...";
+      try {
+        const res = await api("/api/ai/triage/batch", { method: "POST", body: JSON.stringify({ force_refresh: false, limit: 10 }) });
+        toast(`批量 AI 研判完成：扫描 ${res.total} 项（命中缓存 ${res.cache_hits} · 新研判 ${res.refreshed}）`);
+        renderDashboard(switchView);
+      } catch (err) {
+        toast(err.message, "err");
+        batchBtn.disabled = false;
+        batchBtn.textContent = "经营会前批量 AI 研判";
+      }
+    });
+  }
 
   el.querySelectorAll("[data-main-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {

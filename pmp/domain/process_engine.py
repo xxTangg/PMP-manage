@@ -96,7 +96,8 @@ def _earliest(*dates):
 
 def evaluate_project_process(project, baseline, ledgers, changes_risks, settlement, cost_eval, schedule_eval,
                              receivable_eval, *, contracts=None, evidences=None, entity_links=None,
-                             timesheets=None, labor_rows=None, process_settlements=None, as_of=None):
+                             timesheets=None, labor_rows=None, process_settlements=None, invoices=None,
+                             delivery_signals=None, as_of=None):
     cutoff = as_of or _parse_date(project.data_as_of) or date.today()
     def visible(value):
         return _visible_date(value, cutoff)
@@ -305,11 +306,12 @@ def evaluate_project_process(project, baseline, ledgers, changes_risks, settleme
     record("final_account", bool(settlement_day), fact="须登记实际决算完成日。" if current >= 11 else "")
     post_spending = [row for row in spending if settlement_day and row.amount_scope == "transaction"
                      and row.date_is_actual and _parse_date(row.occurred_date) > settlement_day]
-    post_changes = [row for row in changes if settlement_day and (day := visible(row.occurred_date)) and day > settlement_day]
+    post_changes = [row for row in changes if settlement_day and (day := visible(row.occurred_date or row.created_at)) and day > settlement_day]
+    post_change_amt = sum(abs(float(r.impact_budget_delta or 0.0)) for r in post_changes)
     record("settlement_seal", not (post_spending or post_changes), applicable=bool(settlement_day),
            violation=f"实际决算日 {settlement_day} 后发生 {len(post_spending)} 笔成本/支出、{len(post_changes)} 项变更。"
            if post_spending or post_changes else "", level="红", kind="倒挂",
-           amount=round(sum(row.amount for row in post_spending), 2))
+           amount=round(sum(row.amount for row in post_spending) + post_change_amt, 2))
     archive_check("full_archive", _next_month(settlement_day) if settlement_day else None, archive_day)
     record("retrospective", bool(settlement and settlement.retrospective_notes), applicable=(
         project.scale_level == "重大" or bool(settlement and settlement.typical_project)
@@ -326,7 +328,8 @@ def evaluate_project_process(project, baseline, ledgers, changes_risks, settleme
 
     policy_signals = _special_warnings(schedule_eval, cost_eval, changes)
     return _result(project, cutoff, current, reports, verified, schedule_eval, receivable_eval,
-                   cost_eval, contract_list, evidence_list, entity_links or [], policy_signals)
+                   cost_eval, contract_list, evidence_list, entity_links or [], policy_signals,
+                   invoices or [], delivery_signals=delivery_signals)
 
 
 def _special_warnings(schedule, cost, changes):
@@ -348,7 +351,7 @@ def _special_warnings(schedule, cost, changes):
 
 
 def _result(project, cutoff, current, reports, verified, schedule_eval, receivable_eval, cost_eval,
-            contract_list, evidence_list, custom_links, policy_signals):
+            contract_list, evidence_list, custom_links, policy_signals, invoices=None, delivery_signals=None):
     stages_output, inversions, evidence_gaps, sla_alerts, impact_chains = [], [], [], [], []
     labels = {"green": "已确认完成", "yellow": "缺少证据待核实", "red": "确认未完成", "orange": "规则预警", "gray": "未到期"}
     severity = {"gray": 0, "green": 1, "yellow": 2, "orange": 3, "red": 4}
@@ -393,14 +396,17 @@ def _result(project, cutoff, current, reports, verified, schedule_eval, receivab
             checks.append(check)
             if color not in ("yellow", "orange", "red"):
                 continue
-            issue = {"stage_key": stage["key"], "check_key": key, "title": definition["title"],
+            issue_title = "决算封口后新增违规支出/变更" if key == "settlement_seal" else definition["title"]
+            issue_impact = ("突破第50条决算封口红线，破坏成本决算与绩效考核严肃性" if key == "settlement_seal" else definition["title"])
+            issue_actions = (["核查封口后新增支出与变更的审批依据，退回或转入维保/新项目单独核算。"] if key == "settlement_seal" else [f"核实或补充{definition['title']}。"])
+            issue = {"stage_key": stage["key"], "check_key": key, "title": issue_title,
                      "policy_clause": check["policy_clause"], "fact": fact,
-                     "verify_actions": [f"核实或补充{definition['title']}。"]}
+                     "verify_actions": issue_actions}
             if missing:
                 evidence_gaps.append({**issue, "gap_key": f"evidence:{key}"})
             if color == "yellow":
                 continue
-            issue.update(alert_level=item["level"], impact_amount=item["amount"], impact=definition["title"],
+            issue.update(alert_level=item["level"], impact_amount=item["amount"], impact=issue_impact,
                          impact_chain=[fact], risk_kind=item["kind"])
             if item["kind"] == "时限":
                 sla_alerts.append({**issue, "sla_key": f"sla:{key}"})
@@ -430,7 +436,7 @@ def _result(project, cutoff, current, reports, verified, schedule_eval, receivab
     graph = _build_impact_graph(
         project, cutoff, current, schedule_eval, receivable_eval, cost_eval, contract_list, evidence_list,
         {check["key"]: check for stage in stages_output for check in stage["checks"]},
-        inversions, custom_links, impact_chains,
+        inversions, custom_links, impact_chains, invoices=invoices or [], delivery_signals=delivery_signals,
     )
 
     return {
@@ -472,7 +478,7 @@ def _infer_payment_milestone(payment, milestones):
 
 
 def _build_impact_graph(project, cutoff, current, schedule, receivable, cost, contracts, evidence,
-                        checks, inversions, custom_links, chains):
+                        checks, inversions, custom_links, chains, invoices=None, delivery_signals=None):
     nodes, edges = {}, {}
     manager = project.project_manager or "项目经理"
     sales = project.sales_owner or "销售负责人"
@@ -636,6 +642,34 @@ def _build_impact_graph(project, cutoff, current, schedule, receivable, cost, co
                        fact=payment["overdue_root_cause"] or ("前置节点确认未完成。" if confirmed_block else "已到计划回款日，款项未结清。"))
             edge(pid, oid, "payment_exposure", "形成逾期敞口" if overdue else "影响回款", "第49条", active=True)
 
+    # 发票流转卡点节点接入影响图（payment -> invoice_stall -> impact）
+    for inv in (invoices or []):
+        if getattr(inv, "is_voided", False) or inv.customer_flow_status == "已核销":
+            continue
+        upd_dt = _visible_date(inv.status_updated_at or inv.invoice_date, cutoff)
+        stalled_days = (cutoff - upd_dt).days if upd_dt and cutoff >= upd_dt else 0
+        is_stalled = inv.customer_flow_status in ("客户待入账", "客户审批中", "待付款") and stalled_days > 30
+        is_blackbox = stalled_days > 15 and (not (inv.customer_recipient or "").strip() or inv.customer_flow_status in ("待确认", "未寄出"))
+        if not (is_stalled or is_blackbox):
+            continue
+        inv_key = f"invoice:{inv.invoice_no or inv.id}"
+        tone = "red" if stalled_days >= 60 else "amber"
+        lbl = f"发票 {inv.invoice_no or inv.id} · {inv.customer_flow_status}"
+        st_text = f"停滞 {stalled_days} 天" if is_stalled else "去向待确认"
+        node(inv_key, 3.5, "invoice_stall", lbl, st_text, tone, amount=inv.amount,
+             clause="第49条", owner=inv.follow_up_owner or sales,
+             action=f"联系客户接收人（{inv.customer_recipient or '待核实'}）疏通审批或入账卡点。",
+             fact=f"发票 {inv.invoice_no or inv.id} 处于「{inv.customer_flow_status}」已 {stalled_days} 天。",
+             customer_recipient=inv.customer_recipient, customer_flow_status=inv.customer_flow_status,
+             stalled_days=stalled_days)
+        pm_name = (inv.payment_milestone or "").strip()
+        if pm_name and f"payment:{pm_name}" in nodes:
+            edge(f"payment:{pm_name}", inv_key, "invoice_tracking", "发票卡点", "第49条", active=is_stalled)
+            if f"impact:payment:{pm_name}" in nodes:
+                edge(inv_key, f"impact:payment:{pm_name}", "invoice_stall_exposure", "导致回款滞留", "第49条", active=is_stalled)
+        elif main:
+            edge(main, inv_key, "invoice_tracking", "发票流转", "第49条", active=is_stalled)
+
     for item in inversions:
         if item["risk_kind"] != "倒挂":
             continue
@@ -682,6 +716,36 @@ def _build_impact_graph(project, cutoff, current, schedule, receivable, cost, co
                        "超出预算", tone, amount=cost_variance, clause="第37条", owner=f"{manager} / {finance}",
                        action="核对累计成本和剩余成本预测。")
             edge(rid, oid, "margin_erosion", "侵蚀项目毛利", "第36、37条", active=tone == "red")
+
+    # 交付返工 / 人员高频折损信号节点接入影响图（delivery_signal -> milestone/impact）
+    ds = delivery_signals or {}
+    if ds.get("resource_churn_or_surge") or ds.get("suspected_rework_or_creep"):
+        if "impact:margin" not in nodes:
+            node("impact:margin", 4, "impact", "交付成本与毛利侵蚀", "需专项复核", "amber",
+                 amount=cost.get("actual_cost") or None, clause="第28–30、37条", owner=f"{manager} / {finance}",
+                 action="核查人员流转折损、返工工时与成本水位变化。")
+        if ds.get("resource_churn_or_surge"):
+            churn_pct = float(ds.get("monthly_churn_rate_pct") or 0.0)
+            delta_pct = float(ds.get("monthly_headcount_delta_pct") or 0.0)
+            ds_id = node(
+                "delivery:churn_surge", 1.5, "delivery_signal",
+                f"人员流转折损/突增（流动{churn_pct:.0f}%）",
+                "交付异常信号", "amber",
+                clause="第28–30、57条", owner=f"{manager} / {tech}",
+                action="核查核心骨干流失与应急加人效率，未锁边界前暂停盲目增派人手。",
+                fact=f"月度离出率 {churn_pct:.1f}%，人头环比变动 {delta_pct:+.1f}%。",
+            )
+            edge(ds_id, "impact:margin", "delivery_cost_erosion", "推高人力返工成本", "第28–30条", kind=observed, active=True)
+        if ds.get("suspected_rework_or_creep"):
+            rw_id = node(
+                "delivery:rework_creep", 1.5, "delivery_signal",
+                "疑似质量返工 / 范围蔓延",
+                "线下循环信号", "red",
+                clause="第11–14、18–22条", owner=f"{manager} / {tech}",
+                action="对照缺陷单与会议纪要，区分内部质量返工与客户私下增项并及时补签变更。",
+                fact="无正式变更而人工/外协连月激增或验收后持续大额修补投入。",
+            )
+            edge(rw_id, "impact:margin", "rework_cost_erosion", "拉高成本水位侵蚀毛利", "第12、37条", kind=observed, active=True)
 
     for link in custom_links:
         source = f"{link.src_type}:{link.src_id}"

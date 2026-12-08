@@ -43,6 +43,7 @@ class Project:
     bid_budget: float = 0.0
     contract_signed_date: str = ""
     formal_initiation_date: str = ""
+    program_group: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -128,6 +129,8 @@ class CostAndCashLedger:
     batch_as_of: str = ""
     source_ref: str = ""  # 如 "项目经营台账.xlsx / 成本明细!Row 12"
     date_is_actual: bool = True
+    service_period: str = ""  # 业务实际归属月份 YYYY-MM（空值默认同 occurred_date）
+    reconciliation_status: str = ""  # '' | 财务已核销 | 业务已到账待核销
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -445,6 +448,53 @@ class ExtractedClue:
     reviewed_by: str = ""
     reviewed_at: str = ""
     review_note: str = ""
+    created_at: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class InvoiceTracking:
+    """发票流转追踪台账（精准定位发票在客户内部的卡点环节与停滞天数）。"""
+
+    id: Optional[int]
+    project_id: int
+    invoice_no: str = ""
+    payment_milestone: str = ""
+    invoice_date: str = ""
+    amount: float = 0.0
+    customer_recipient: str = ""
+    customer_flow_status: str = "待确认"
+    status_updated_at: str = ""
+    follow_up_owner: str = ""
+    note: str = ""
+    source_ref: str = ""
+    import_batch_id: Optional[int] = None
+    is_voided: bool = False
+    created_at: str = ""
+    updated_at: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class AITriageReport:
+    """AI 情境研判缓存报告（基于 ProjectFactPacket SHA-256 哈希去重缓存）。"""
+
+    id: Optional[int]
+    project_id: int
+    as_of_date: str
+    fact_packet_hash: str
+    model: str = ""
+    ai_attention_level: str = "重点观察"
+    hard_alert_level: str = "未评估"
+    noise_reduction_note: str = ""
+    root_cause_hypotheses: List[Dict[str, Any]] = field(default_factory=list)
+    unadjusted_outlook: List[Dict[str, Any]] = field(default_factory=list)
+    tailored_actions: Dict[str, Any] = field(default_factory=dict)
+    raw_summary: str = ""
     created_at: str = ""
 
     def to_dict(self) -> Dict[str, Any]:

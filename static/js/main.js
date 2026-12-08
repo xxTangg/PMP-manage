@@ -2,14 +2,14 @@
 
 import { state, VIEW_META } from "./state.js?v=2.10.1";
 import { alertBadge, api, esc, refreshProjectsCache, toast } from "./api.js?v=2.5.0";
-import { initAnomalyDrawer, openAnomalyDrawer } from "./anomaly_drawer.js?v=2.9.0";
+import { initAnomalyDrawer, openAnomalyDrawer } from "./anomaly_drawer.js?v=3.1.4";
 import { initAIAssistant } from "./assistant.js?v=2.5.0";
 import { setupAIBriefingModal, setupNewProjectModal } from "./modals.js?v=2.5.0";
-import { renderDashboard } from "./views/dashboard.js?v=2.10.1";
+import { renderDashboard } from "./views/dashboard.js?v=3.1.4";
 import { renderImportsView } from "./views/imports.js?v=2.9.0";
 import { renderProjectsList } from "./views/projects.js?v=2.9.0";
-import { renderProjectDetail } from "./views/detail.js?v=2.9.2";
-import { renderImpactGraphView } from "./views/impact_graph.js?v=2.10.0";
+import { renderProjectDetail } from "./views/detail.js?v=3.1.4";
+import { renderImpactGraphView } from "./views/impact_graph.js?v=3.1.4";
 import { renderTimesheetView } from "./views/timesheet.js?v=2.9.0";
 import { renderSettlementView } from "./views/settlement.js?v=2.9.0";
 import { renderGovernanceView } from "./views/governance.js?v=2.9.0";

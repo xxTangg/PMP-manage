@@ -2,7 +2,7 @@
 
 import { state, todayStr } from "./state.js?v=2.10.1";
 import { alertBadge, api, confirmAction, esc, getOperator, toast } from "./api.js?v=2.5.0";
-import { operatingFindings, projectVerdict, renderOperatingFindings } from "./project_summary.js?v=2.9.0";
+import { operatingFindings, projectVerdict, renderOperatingFindings } from "./project_summary.js?v=3.1.4";
 
 let onNavigateToDetail = () => {};
 let onAfterMutate = () => {};
@@ -65,15 +65,17 @@ export async function openAnomalyDrawer(projectId, { review = false, draft = nul
     if (state.drawerProjectId !== Number(projectId) || drawer.classList.contains("hidden")) return;
     const p = detail.project;
     const records = detail.changes_and_risks.filter((item) => item.record_type === "风险预警");
-    const findings = operatingFindings(detail.findings).slice(0, 3);
+    const allFindings = operatingFindings(detail.findings);
+    const findings = allFindings.slice(0, 3);
     document.getElementById("drawer-anomaly-title").textContent = p.name;
     document.getElementById("drawer-anomaly-sub").innerHTML =
       `${esc(p.project_code || "未编号")} · ${esc(p.project_manager)} · ${alertBadge(detail.metrics.overall_alert_level)}`;
 
     body.innerHTML = `
       <p class="drawer-verdict">${esc(projectVerdict(detail))}</p>
-      <h3>主要经营异常</h3>
+      <h3>主要经营异常（${allFindings.length}）</h3>
       ${renderOperatingFindings(findings)}
+      ${allFindings.length > 3 ? `<details class="compact-disclosure"><summary>查看其余 ${allFindings.length - 3} 项异常</summary>${renderOperatingFindings(allFindings.slice(3))}</details>` : ""}
       <details id="drawer-rect-details" class="sub-panel drawer-review" ${review || draft ? "open" : ""}>
         <summary style="cursor:pointer; font-weight:600; font-size:12.5px; color:var(--text-secondary);">风险跟踪复核记录（附件 18 · ${records.length}）</summary>
         <div style="margin-top:10px;">

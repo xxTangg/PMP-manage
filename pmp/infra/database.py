@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS projects (
     low_margin_approved INTEGER NOT NULL DEFAULT 0,
     satisfaction_score REAL,
     custom_fields_json TEXT NOT NULL DEFAULT '{}',
+    program_group TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT '商机筹备',
     data_as_of TEXT NOT NULL DEFAULT '',
     last_import_batch_id INTEGER,
@@ -126,6 +127,8 @@ CREATE TABLE IF NOT EXISTS cost_and_cash_ledger (
     operator TEXT NOT NULL DEFAULT '',
     data_source_trust TEXT NOT NULL DEFAULT '填报数据',
     batch_as_of TEXT NOT NULL DEFAULT '',
+    service_period TEXT NOT NULL DEFAULT '',
+    reconciliation_status TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
 );
@@ -388,14 +391,54 @@ CREATE TABLE IF NOT EXISTS extracted_clues (
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS invoice_trackings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL,
+    invoice_no TEXT NOT NULL DEFAULT '',
+    payment_milestone TEXT NOT NULL DEFAULT '',
+    invoice_date TEXT NOT NULL DEFAULT '',
+    amount REAL NOT NULL DEFAULT 0,
+    customer_recipient TEXT NOT NULL DEFAULT '',
+    customer_flow_status TEXT NOT NULL DEFAULT '待确认',
+    status_updated_at TEXT NOT NULL DEFAULT '',
+    follow_up_owner TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    source_ref TEXT NOT NULL DEFAULT '',
+    import_batch_id INTEGER,
+    is_voided INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS ai_triage_reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL,
+    as_of_date TEXT NOT NULL,
+    fact_packet_hash TEXT NOT NULL,
+    model TEXT NOT NULL DEFAULT '',
+    ai_attention_level TEXT NOT NULL DEFAULT '重点观察',
+    hard_alert_level TEXT NOT NULL DEFAULT '未评估',
+    noise_reduction_note TEXT NOT NULL DEFAULT '',
+    root_cause_hypotheses_json TEXT NOT NULL DEFAULT '[]',
+    unadjusted_outlook_json TEXT NOT NULL DEFAULT '[]',
+    tailored_actions_json TEXT NOT NULL DEFAULT '{}',
+    raw_summary TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_audit_project ON audit_logs(project_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_snapshot_project ON project_snapshots(project_id, snapshot_date, id);
 CREATE INDEX IF NOT EXISTS idx_contracts_project ON contracts(project_id, contract_type);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_contract_number ON contracts(project_id, contract_no) WHERE contract_no <> '';
-PRAGMA user_version = 280;
+CREATE INDEX IF NOT EXISTS idx_projects_program_group ON projects(program_group) WHERE program_group <> '';
 CREATE INDEX IF NOT EXISTS idx_evidence_project ON evidence_items(project_id, stage_key);
 CREATE INDEX IF NOT EXISTS idx_links_project ON entity_links(project_id, src_type, dst_type);
 CREATE INDEX IF NOT EXISTS idx_clues_project ON extracted_clues(project_id, review_status);
+CREATE INDEX IF NOT EXISTS idx_invoice_trackings_project ON invoice_trackings(project_id, customer_flow_status, is_voided);
+CREATE INDEX IF NOT EXISTS idx_ai_triage_project_hash ON ai_triage_reports(project_id, fact_packet_hash, id DESC);
+PRAGMA user_version = 300;
 """
 
 
@@ -435,11 +478,22 @@ class Database:
         finally:
             conn.close()
 
+    @staticmethod
+    def _ensure_column(conn: sqlite3.Connection, table: str, column: str, ddl: str) -> None:
+        cols = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        if column not in cols:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+
     def init_schema(self) -> None:
         with self.transaction() as conn:
             version = conn.execute("PRAGMA user_version").fetchone()[0]
-            if version != 280 and conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'projects'"
-            ).fetchone():
+            has_projects = bool(
+                conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'projects'").fetchone()
+            )
+            if has_projects and version not in (280, 300):
                 raise ValueError("数据库使用旧版结构，请为 12 步生命周期指定新的 SQLite 文件。")
+            if has_projects and version == 280:
+                self._ensure_column(conn, "projects", "program_group", "TEXT NOT NULL DEFAULT ''")
+                self._ensure_column(conn, "cost_and_cash_ledger", "service_period", "TEXT NOT NULL DEFAULT ''")
+                self._ensure_column(conn, "cost_and_cash_ledger", "reconciliation_status", "TEXT NOT NULL DEFAULT ''")
             conn.executescript(SCHEMA_SQL)
