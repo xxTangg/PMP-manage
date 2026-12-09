@@ -4,7 +4,7 @@ import { state, todayStr } from "../../state.js?v=2.10.1";
 import { esc, fmtFullMoney, fmtMoney } from "../../api.js?v=2.5.0";
 
 function renderProgressTaskTable(tasks) {
-  return `<div class="table-wrap"><table>
+  return `<div class="table-wrap"><table class="data-table">
     <thead><tr><th>任务 / 责任人</th><th>计划开始 / 完成</th><th>实际开始 / 完成</th><th>执行状态</th><th>Excel 来源</th></tr></thead>
     <tbody>${tasks.map((task) => `<tr>
       <td><strong>${esc(task.task_name)}</strong><div class="muted">${esc(task.owner || task.stage || "—")}</div></td>
@@ -22,9 +22,10 @@ export function buildPeriodAndSettlementHtml(detail, m) {
   const months = [...new Set([...Object.keys(monthlyPlan), ...Object.keys(monthlyActual)])].sort();
   return `
     <div class="grid-2">
-      <div class="card">
-        <div class="card-header"><h2>分期成本计划与当期实际</h2></div>
-        ${months.length ? `<div class="table-wrap"><table>
+      <div class="data-panel detail-data-panel">
+        <div class="data-panel-header"><h2 class="data-panel-title">分期成本计划与当期实际</h2></div>
+        <div class="detail-panel-body">
+        ${months.length ? `<div class="table-wrap"><table class="data-table">
           <thead><tr><th>期间</th><th>分期计划</th><th>填报本期计划</th><th>本期实际</th></tr></thead>
           <tbody>${months.map((month) => `<tr>
             <td>${esc(month)}</td>
@@ -32,10 +33,12 @@ export function buildPeriodAndSettlementHtml(detail, m) {
             <td>${monthlyActual[month]?.planned == null ? "—" : fmtMoney(monthlyActual[month].planned)}</td>
             <td>${monthlyActual[month]?.actual == null ? "—" : fmtMoney(monthlyActual[month].actual)}</td>
           </tr>`).join("")}</tbody></table></div>` : `<p class="muted">缺少可评估的分期计划或本期成本台账。</p>`}
+        </div>
       </div>
-      <div class="card">
-        <div class="card-header"><h2>过程结算明细</h2></div>
-        ${detail.process_settlements.length ? `<div class="table-wrap"><table>
+      <div class="data-panel detail-data-panel">
+        <div class="data-panel-header"><h2 class="data-panel-title">过程结算明细</h2></div>
+        <div class="detail-panel-body">
+        ${detail.process_settlements.length ? `<div class="table-wrap"><table class="data-table">
           <thead><tr><th>阶段</th><th>期间 / 日期</th><th>申报</th><th>审定</th><th>审减</th><th>可信等级</th></tr></thead>
           <tbody>${detail.process_settlements.map((row) => `<tr>
             <td title="${esc(row.source_ref)}"><strong>${esc(row.stage_name)}</strong>${row.remark ? `<div class="muted">${esc(row.remark)}</div>` : ""}</td>
@@ -43,6 +46,7 @@ export function buildPeriodAndSettlementHtml(detail, m) {
             <td>${fmtMoney(row.approved_amount)}</td><td>${fmtMoney(row.deducted_amount)}</td>
             <td>${esc(row.data_source_trust)}</td>
           </tr>`).join("")}</tbody></table></div>` : `<p class="muted">暂无过程结算记录。</p>`}
+        </div>
       </div>
     </div>`;
 }
@@ -52,13 +56,13 @@ export function buildMilestonesAndReceivablesHtml(m, bl) {
   const unaligned = bl?.source_meta?.unaligned_tasks || [];
   return `
     <div class="grid-2">
-      <div class="card">
-        <div class="card-header">
-          <h2>关键里程碑明细</h2>
+      <div class="data-panel detail-data-panel">
+        <div class="data-panel-header">
+          <h2 class="data-panel-title">关键里程碑明细</h2>
           <span class="muted">延期 ${m.schedule.delayed_milestones_count || 0} 项 · 最长 ${m.schedule.max_milestone_delay_days || 0} 天</span>
         </div>
         <div class="table-wrap">
-          <table>
+          <table class="data-table">
             <thead><tr><th>里程碑</th><th>计划完成日</th><th>实际完成日</th><th>状态</th><th>延期</th></tr></thead>
             <tbody>
               ${msList.length === 0 ? `<tr><td colspan="5" class="muted">暂无里程碑数据</td></tr>` :
@@ -77,19 +81,19 @@ export function buildMilestonesAndReceivablesHtml(m, bl) {
             </tbody>
           </table>
         </div>
-        ${unaligned.length ? `<details style="margin-top:12px;">
+        ${unaligned.length ? `<details class="detail-spaced-top">
           <summary>未归属阶段的任务（${unaligned.length}）</summary>
           ${renderProgressTaskTable(unaligned)}
         </details>` : ""}
       </div>
 
-      <div class="card">
-        <div class="card-header">
-          <h2>回款计划与核销明细</h2>
+      <div class="data-panel detail-data-panel">
+        <div class="data-panel-header">
+          <h2 class="data-panel-title">回款计划与核销明细</h2>
           <span class="muted">匹配方式：${esc(m.receivable.allocation_mode || "—")}</span>
         </div>
         <div class="table-wrap">
-          <table>
+          <table class="data-table">
             <thead><tr><th>回款节点</th><th>计划日期</th><th>计划金额</th><th>已开票</th><th>已核销</th><th>逾期</th></tr></thead>
             <tbody>
               ${(m.receivable.items || []).length === 0 ? `<tr><td colspan="6" class="muted">暂无回款计划</td></tr>` :
@@ -113,14 +117,14 @@ export function buildInvoicesAndLaborHtml(detail, p, m) {
   const laborRows = detail.labor_allocations;
   const isOpen = p.status !== "已关闭" && p.status !== "已终止";
   return `
-    <div class="card">
-      <div class="card-header">
-        <h2>发票流转卡点台账（${(detail.invoices || []).length}）</h2>
+    <div class="data-panel detail-data-panel">
+      <div class="data-panel-header">
+        <h2 class="data-panel-title">发票流转卡点台账（${(detail.invoices || []).length}）</h2>
         <span class="muted">精准定位已开票但在客户内部停滞的回款卡点（停滞超 30 天高亮预警）</span>
       </div>
-      <div class="table-wrap" style="margin-bottom:10px;">
-        <table>
-          <thead><tr><th>发票号 / 对应节点</th><th>开票日期</th><th class="num">金额</th><th>客户接收人</th><th>客户流转状态 / 停滞</th><th>跟进人 / 更新日</th><th style="width:68px;">操作</th></tr></thead>
+      <div class="table-wrap detail-spaced-bottom">
+        <table class="data-table">
+          <thead><tr><th>发票号 / 对应节点</th><th>开票日期</th><th class="num">金额</th><th>客户接收人</th><th>客户流转状态 / 停滞</th><th>跟进人 / 更新日</th><th class="col-actions">操作</th></tr></thead>
           <tbody>
             ${(detail.invoices || []).length === 0 ? `<tr><td colspan="7" class="muted">暂无发票流转追踪记录，可通过下方表单登记或导入「发票流转台账」工作表。</td></tr>` :
               detail.invoices.map((inv) => {
@@ -128,13 +132,13 @@ export function buildInvoicesAndLaborHtml(detail, p, m) {
                 const updMs = Date.parse(inv.status_updated_at || inv.invoice_date || "");
                 const stalledDays = (!Number.isNaN(refMs) && !Number.isNaN(updMs) && refMs >= updMs) ? Math.floor((refMs - updMs) / 86400000) : 0;
                 const isStalled30 = inv.customer_flow_status !== "已核销" && ["客户待入账", "客户审批中", "待付款"].includes(inv.customer_flow_status) && stalledDays > 30;
-                return `<tr style="${isStalled30 ? "background:var(--red-bg);" : ""}">
+                return `<tr class="${isStalled30 ? "is-danger" : ""}">
                   <td><strong>${esc(inv.invoice_no || "未编号")}</strong><div class="muted">${esc(inv.payment_milestone || "—")}</div></td>
                   <td>${esc(inv.invoice_date || "—")}</td>
                   <td class="num">${fmtMoney(inv.amount)}</td>
                   <td>${isStalled30 ? `<strong class="text-red">${esc(inv.customer_recipient || "未登记")}</strong>` : esc(inv.customer_recipient || "未登记")}</td>
                   <td><span class="badge ${inv.customer_flow_status === "已核销" ? "badge-ok" : isStalled30 ? "badge-红" : ["客户待入账", "客户审批中", "待付款"].includes(inv.customer_flow_status) ? "badge-橙" : "badge-黄"}">${esc(inv.customer_flow_status)}</span>
-                    ${isStalled30 ? `<span class="badge badge-红" style="margin-left:4px;">停滞 ${stalledDays} 天</span>` : (inv.customer_flow_status !== "已核销" && stalledDays > 0 ? `<span class="muted" style="font-size:11.5px; margin-left:4px;">${stalledDays}天</span>` : "")}</td>
+                    ${isStalled30 ? `<span class="badge badge-红 detail-spaced-left">停滞 ${stalledDays} 天</span>` : (inv.customer_flow_status !== "已核销" && stalledDays > 0 ? `<span class="muted detail-caption detail-spaced-left">${stalledDays}天</span>` : "")}</td>
                   <td class="muted">${esc(inv.follow_up_owner || "—")} · ${esc(inv.status_updated_at || inv.invoice_date || "—")}</td>
                   <td>${isOpen ? `<button type="button" class="btn btn-danger btn-sm" data-void-invoice="${inv.id}" data-invoice-no="${esc(inv.invoice_no || "")}">作废</button>` : `<span class="muted">—</span>`}</td>
                 </tr>`;
@@ -143,7 +147,7 @@ export function buildInvoicesAndLaborHtml(detail, p, m) {
         </table>
       </div>
       ${isOpen ? `
-        <form id="form-invoice-tracking" class="sub-panel form-grid" style="margin-top:0;">
+        <form id="form-invoice-tracking" class="sub-panel form-grid detail-flush">
           <div class="form-field"><label>发票号 *</label><input name="invoice_no" required placeholder="如：FP-2026-0088" /></div>
           <div class="form-field"><label>对应回款节点</label><input name="payment_milestone" placeholder="如：初验款" /></div>
           <div class="form-field"><label>开票日期</label><input name="invoice_date" type="date" value="${todayStr()}" /></div>
@@ -155,12 +159,12 @@ export function buildInvoicesAndLaborHtml(detail, p, m) {
             </select>
           </div>
           <div class="form-field"><label>内部跟进人</label><input name="follow_up_owner" value="${esc(p.project_manager || "")}" /></div>
-          <div class="form-field" style="justify-content:flex-end;"><button class="btn btn-secondary btn-sm" type="submit">登记 / 更新发票状态</button></div>
+          <div class="form-field form-actions"><button class="btn btn-secondary btn-sm" type="submit">登记 / 更新发票状态</button></div>
         </form>` : ""}
     </div>
 
-    <div class="card">
-      <div class="card-header"><h2>人工成本与工时交叉核查</h2></div>
+    <div class="data-panel detail-data-panel">
+      <div class="data-panel-header"><h2 class="data-panel-title">人工成本与工时交叉核查</h2></div>
       ${laborRows.length ? `
         <div class="meta-strip">
           <span>累计投入 <strong>${labor.used_person_days}</strong> 人天</span>
@@ -168,14 +172,14 @@ export function buildInvoicesAndLaborHtml(detail, p, m) {
           ${labor.burn_rate_pct == null ? "" : `<span>人天消耗率 <strong>${labor.burn_rate_pct}%</strong></span>`}
           ${labor.unconfirmed_months.length ? `<span class="text-orange">待复核双签 ${esc(labor.unconfirmed_months.join("、"))}</span>` : ""}
         </div>
-        ${labor.has_allocations ? `<div class="table-wrap"><table>
+        ${labor.has_allocations ? `<div class="table-wrap"><table class="data-table">
           <thead><tr><th>用工类型</th><th>附件 9 分摊额</th><th>附件 13 人工成本</th><th>差额</th></tr></thead>
           <tbody>${labor.staff_amounts.map((row) => `<tr><td>${esc(row.staff_type)}</td><td>${fmtMoney(row.allocated_amount)}</td>
             <td>${labor.has_cost_ledger ? fmtMoney(row.cost_ledger_amount) : "待补传"}</td>
             <td>${labor.has_cost_ledger ? fmtMoney(row.difference_amount) : "—"}</td></tr>`).join("")}</tbody>
         </table></div>` : ""}
-        <details style="margin-top:10px;"><summary>附件 9/12 明细（${laborRows.length} 条）</summary>
-          <div class="table-wrap"><table>
+        <details class="detail-spaced-top"><summary>附件 9/12 明细（${laborRows.length} 条）</summary>
+          <div class="table-wrap"><table class="data-table">
             <thead><tr><th>分摊年月</th><th>人员 / 岗位</th><th>用工类型</th><th>工时 / 人天</th><th>分摊金额</th><th>双签</th><th>来源</th></tr></thead>
             <tbody>${laborRows.map((row) => `<tr>
               <td>${esc(row.allocation_month)}</td><td>${esc(row.employee_name)} · ${esc(row.role_name || "—")}</td>
@@ -191,10 +195,10 @@ export function buildInvoicesAndLaborHtml(detail, p, m) {
 
 export function buildCluesAndBaselinesHtml(detail) {
   return `
-    <details class="card">
-      <summary>单项目文本线索与人工复核（${(detail.clues || []).length}）</summary>
-      <form id="form-extract-clues" class="sub-panel" style="margin-top:0; margin-bottom:12px;">
-        <div class="form-grid" style="margin-bottom:8px;">
+    <details class="data-panel detail-data-panel detail-disclosure">
+      <summary class="data-panel-title detail-disclosure-summary">单项目文本线索与人工复核（${(detail.clues || []).length}）</summary>
+      <form id="form-extract-clues" class="sub-panel detail-flush detail-spaced-bottom">
+        <div class="form-grid detail-spaced-bottom-sm">
           <div class="form-field"><label>材料类型</label>
             <select name="source_doc_type">
               <option value="会议纪要">会议纪要</option>
@@ -205,27 +209,27 @@ export function buildCluesAndBaselinesHtml(detail) {
           </div>
           <div class="form-field"><label>材料名称</label><input name="source_doc_name" placeholder="如：12月生产经营会纪要.docx" /></div>
         </div>
-        <div class="form-field" style="margin-bottom:8px;">
+        <div class="form-field detail-spaced-bottom-sm">
           <label>材料正文（AI 仅抽取待核实线索，严禁直接改写正式台账）</label>
           <textarea name="raw_text" rows="3" required placeholder="粘贴合同付款条款、会议承诺或验收沟通原文..."></textarea>
         </div>
-        <div style="display:flex; gap:8px; justify-content:flex-end;">
+        <div class="detail-actions detail-actions-end">
           <button type="submit" class="btn btn-primary btn-sm" id="btn-run-clue-extract">AI 抽取待核实线索</button>
         </div>
       </form>
-      ${(detail.clues || []).length ? `<div class="table-wrap"><table>
-        <thead><tr><th>线索 / 原文摘录</th><th>类别</th><th>建议责任人 / 期限</th><th>状态</th><th style="width:220px;">人工复核</th></tr></thead>
+      ${(detail.clues || []).length ? `<div class="table-wrap"><table class="data-table">
+        <thead><tr><th>线索 / 原文摘录</th><th>类别</th><th>建议责任人 / 期限</th><th>状态</th><th class="detail-col-review">人工复核</th></tr></thead>
         <tbody>${(detail.clues || []).map((cl) => `<tr>
           <td>
             <strong>${esc(cl.title)}</strong>
-            <div style="font-size:12px; color:var(--text-secondary);">${esc(cl.content)}</div>
-            ${cl.excerpt ? `<div class="muted" style="font-size:11.5px;">摘录：“${esc(cl.excerpt)}”</div>` : ""}
+            <div class="detail-caption detail-copy">${esc(cl.content)}</div>
+            ${cl.excerpt ? `<div class="muted detail-caption">摘录：“${esc(cl.excerpt)}”</div>` : ""}
           </td>
           <td><span class="badge badge-status">${esc(cl.clue_type)}</span><div class="muted">${esc(cl.source_doc_type)}</div></td>
           <td>${esc(cl.suggested_owner || "—")}<div class="muted">${esc(cl.suggested_due_date || "无期限")}</div></td>
           <td><span class="badge ${cl.review_status === "已采纳" ? "badge-ok" : cl.review_status === "已驳回" ? "badge-status" : "badge-黄"}">${esc(cl.review_status)}</span></td>
           <td>
-            ${cl.review_status === "待核实" ? `<div style="display:flex; gap:5px; flex-wrap:wrap;">
+            ${cl.review_status === "待核实" ? `<div class="detail-actions detail-actions-wrap">
               <button type="button" class="btn btn-primary btn-sm" data-review-clue="${cl.id}" data-clue-status="已采纳" data-clue-action="to_risk">转整改</button>
               <button type="button" class="btn btn-secondary btn-sm" data-review-clue="${cl.id}" data-clue-status="已采纳" data-clue-action="to_evidence">转证据</button>
               <button type="button" class="btn btn-ghost btn-sm" data-review-clue="${cl.id}" data-clue-status="已驳回" data-clue-action="record_only">驳回</button>
@@ -235,13 +239,13 @@ export function buildCluesAndBaselinesHtml(detail) {
       </table></div>` : `<p class="muted">暂无抽取或登记的非结构化线索。</p>`}
     </details>
 
-    <div class="card">
-      <div class="card-header">
-        <h2>预算基线版本（原始基线 v1 vs 当前批准基线）</h2>
+    <div class="data-panel detail-data-panel">
+      <div class="data-panel-header">
+        <h2 class="data-panel-title">预算基线版本（原始基线 v1 vs 当前批准基线）</h2>
         <span class="muted">共 ${detail.baselines.length} 个版本</span>
       </div>
       <div class="table-wrap">
-        <table>
+        <table class="data-table">
           <thead><tr><th>版本</th><th>状态</th><th>目标总成本</th><th>计划工期</th><th>调整依据</th><th>记录时间</th></tr></thead>
           <tbody>
             ${detail.baselines.length === 0 ? `<tr><td colspan="6" class="muted">暂无基线记录</td></tr>` :
@@ -273,12 +277,12 @@ export function buildProfileChangesLedgersHtml(detail, p, m, bl, costCats) {
   const canCreateChange = p.status !== "商机筹备" && p.status !== "决算中" && !isSealed;
 
   return `
-    <details id="card-custom-fields-edit" class="card" ${missingReq.length ? "open" : ""} style="${missingReq.length ? "border-color:#d97706;" : ""}">
-      <summary style="cursor:pointer; font-weight:600;">
+    <details id="card-custom-fields-edit" class="data-panel detail-data-panel detail-disclosure ${missingReq.length ? "is-warning" : ""}" ${missingReq.length ? "open" : ""}>
+      <summary class="data-panel-title detail-disclosure-summary">
         项目主档与管理字段编辑（${applicableFields.length} 项专项字段${missingReq.length ? ` · <span class="text-red">待补充 ${missingReq.length} 项：${esc(missingReq.join("、"))}</span>` : " · 已完整"}）
       </summary>
-      <form id="form-profile-fields" style="margin-top:12px;">
-        <div class="sub-panel" style="margin-top:0; margin-bottom:12px;">
+      <form id="form-profile-fields" class="detail-spaced-top">
+        <div class="sub-panel detail-flush detail-spaced-bottom">
           <h3>项目基础主档信息</h3>
           <div class="form-grid">
             <div class="form-field"><label>项目名称 *</label><input name="name" required value="${esc(p.name || "")}" ${isSealed ? "disabled" : ""} /></div>
@@ -293,8 +297,8 @@ export function buildProfileChangesLedgersHtml(detail, p, m, bl, costCats) {
             <div class="form-field"><label>合同金额（元）</label><input name="contract_amount" type="number" step="1000" value="${p.contract_amount ?? 0}" ${isSealed ? "disabled" : ""} /></div>
             <div class="form-field"><label>毛利控制线（%）</label><input name="target_margin_rate" type="number" step="0.5" value="${p.target_margin_rate ?? 20}" ${isSealed ? "disabled" : ""} /></div>
             <div class="form-field"><label>客户满意度评分（0~100）</label><input name="satisfaction_score" type="number" step="0.5" min="0" max="100" value="${p.satisfaction_score ?? ""}" placeholder="留空表示未评" ${isSealed ? "disabled" : ""} /></div>
-            <div class="form-field" style="justify-content:flex-end;">
-              <label style="display:flex; gap:8px; align-items:center; font-size:12.5px;">
+            <div class="form-field form-actions">
+              <label class="detail-checkbox">
                 <input type="checkbox" name="confidential_approved" ${p.confidential_approved ? "checked" : ""} ${isSealed ? "disabled" : ""} /> 已通过保密办定密审核
               </label>
             </div>
@@ -318,17 +322,17 @@ export function buildProfileChangesLedgersHtml(detail, p, m, bl, costCats) {
             }).join("")}
           </div>
         `}
-        ${!isSealed ? `<div style="margin-top:10px;"><button class="btn btn-primary btn-sm" type="submit">保存主档与管理字段</button></div>` : ""}
+        ${!isSealed ? `<div class="detail-spaced-top"><button class="btn btn-primary btn-sm" type="submit">保存主档与管理字段</button></div>` : ""}
       </form>
     </details>
 
-    <div class="card">
-      <div class="card-header">
-        <h2>已批变更登记（附件 10）</h2>
+    <div class="data-panel detail-data-panel">
+      <div class="data-panel-header">
+        <h2 class="data-panel-title">已批变更登记（附件 10）</h2>
         <span class="muted">共 ${changeList.length} 条变更 · 登记预算或工期调整后生成新版基线</span>
       </div>
-      <div class="table-wrap" style="margin-bottom:${canCreateChange ? "12px" : "0"};">
-        <table>
+      <div class="table-wrap ${canCreateChange ? "detail-spaced-bottom" : "detail-flush"}">
+        <table class="data-table">
           <thead><tr><th>标题 / 类别</th><th>变更分级</th><th>预算 / 工期影响</th><th>审批状态</th><th>时间</th><th>登记人</th></tr></thead>
           <tbody>
             ${changeList.length === 0 ? `<tr><td colspan="6" class="muted">暂无变更记录</td></tr>` :
@@ -337,14 +341,14 @@ export function buildProfileChangesLedgersHtml(detail, p, m, bl, costCats) {
                 <td><span class="badge ${c.change_level === "重大变更" ? "badge-红" : c.change_level === "重要变更" ? "badge-橙" : "badge-status"}">${esc(c.change_level || "一般变更")}</span></td>
                 <td>预算 ${c.impact_budget_delta >= 0 ? "+" : ""}${fmtMoney(c.impact_budget_delta)} / 工期 ${c.impact_days_delta >= 0 ? "+" : ""}${c.impact_days_delta}天</td>
                 <td><span class="badge ${c.approval_status === "已批准" ? "badge-ok" : c.approval_status === "已驳回" ? "badge-红" : "badge-黄"}">${esc(c.approval_status)}</span></td>
-                <td class="muted" style="font-size:12px;">${esc(c.created_at)}</td>
+                <td class="muted detail-caption">${esc(c.created_at)}</td>
                 <td class="muted">${esc(c.operator || "—")}</td>
               </tr>`).join("")}
           </tbody>
         </table>
       </div>
       ${canCreateChange ? `
-        <form id="form-new-change" class="sub-panel form-grid" style="margin-top:0;">
+        <form id="form-new-change" class="sub-panel form-grid detail-flush">
           <div class="form-field"><label>变更标题 *</label><input name="title" required placeholder="例如：新增二期接口开发预算调整" /></div>
           <div class="form-field"><label>变更类别</label>
             <select name="category">
@@ -361,27 +365,27 @@ export function buildProfileChangesLedgersHtml(detail, p, m, bl, costCats) {
           <div class="form-field"><label>工期变动（天，正延负缩）</label><input name="impact_days_delta" type="number" value="0" /></div>
           <div class="form-field"><label>审批依据 *</label><input name="approval_basis" required placeholder="已批准的审批单或协议编号" /></div>
           <div class="form-field"><label>变更说明</label><input name="description" placeholder="变更原因" /></div>
-          <div class="form-field" style="justify-content:flex-end;"><button class="btn btn-primary btn-sm" type="submit">登记已批变更</button></div>
+          <div class="form-field form-actions"><button class="btn btn-primary btn-sm" type="submit">登记已批变更</button></div>
         </form>
       ` : ""}
     </div>
 
-    <div class="card">
-      <div class="card-header">
-        <h2>成本与收支记录（含原始 Excel 来源定位）</h2>
+    <div class="data-panel detail-data-panel">
+      <div class="data-panel-header">
+        <h2 class="data-panel-title">成本与收支记录（含原始 Excel 来源定位）</h2>
         <span class="muted">共 ${detail.ledgers.length} 条记录</span>
       </div>
       <div class="table-wrap">
-        <table>
-          <thead><tr><th>发生日期</th><th>类型</th><th>科目</th><th>金额</th><th>口径 / 来源定位</th><th style="width:72px;">操作</th></tr></thead>
+        <table class="data-table">
+          <thead><tr><th>发生日期</th><th>类型</th><th>科目</th><th>金额</th><th>口径 / 来源定位</th><th class="col-actions">操作</th></tr></thead>
           <tbody>
             ${detail.ledgers.length === 0 ? `<tr><td colspan="6" class="muted">暂无收支记录</td></tr>` :
               detail.ledgers.map((l) => `<tr>
-                <td style="white-space:nowrap;">${esc(l.occurred_date)}</td>
+                <td class="detail-nowrap">${esc(l.occurred_date)}</td>
                 <td><span class="badge badge-status">${esc(l.entry_type)}</span></td>
                 <td>${esc(l.category)}</td>
                 <td><strong>${fmtFullMoney(l.amount)}</strong></td>
-                <td class="muted" style="font-size:12px;">${esc(l.source_ref || l.description || "手工录入")}</td>
+                <td class="muted detail-caption">${esc(l.source_ref || l.description || "手工录入")}</td>
                 <td>
                   ${!l.import_batch_id && !isSealed ? `<button type="button" class="btn btn-danger btn-sm" data-void-ledger="${l.id}" data-ledger-desc="${esc(l.entry_type + " · " + l.category)}">作废</button>` : `<span class="muted">—</span>`}
                 </td>
@@ -391,13 +395,13 @@ export function buildProfileChangesLedgersHtml(detail, p, m, bl, costCats) {
       </div>
     </div>
 
-    <details class="card">
-      <summary style="cursor:pointer; font-weight:600; color:var(--text-secondary);">手工数据修正入口（优先通过「上传 / 更新 Excel」维护数据）</summary>
-      <div style="margin-top:14px;">
+    <details class="data-panel detail-data-panel detail-disclosure">
+      <summary class="data-panel-title detail-disclosure-summary">手工数据修正入口（优先通过「上传 / 更新 Excel」维护数据）</summary>
+      <div class="detail-spaced-top">
         ${bl ? `
-          <form id="form-progress" class="sub-panel" style="display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap; margin-top:0;">
-            <div class="form-field"><label>实际已耗工期（天）</label><input name="actual_elapsed_days" type="number" value="${bl.actual_elapsed_days}" style="width:140px;" /></div>
-            <div class="form-field"><label>剩余完工成本 ETC（元，留空为未提供）</label><input name="etc_cost" type="number" step="1000" value="${bl.etc_cost ?? ""}" style="width:180px;" /></div>
+          <form id="form-progress" class="sub-panel form-grid detail-flush">
+            <div class="form-field"><label>实际已耗工期（天）</label><input name="actual_elapsed_days" type="number" value="${bl.actual_elapsed_days}" /></div>
+            <div class="form-field"><label>剩余完工成本 ETC（元，留空为未提供）</label><input name="etc_cost" type="number" step="1000" value="${bl.etc_cost ?? ""}" /></div>
             <button class="btn btn-secondary btn-sm" type="submit">保存进度与 ETC</button>
           </form>
         ` : ""}
@@ -411,7 +415,7 @@ export function buildProfileChangesLedgersHtml(detail, p, m, bl, costCats) {
           <div class="form-field"><label>金额（元）*</label><input name="amount" type="number" step="0.01" required /></div>
           <div class="form-field"><label>发生日期</label><input name="occurred_date" type="date" value="${todayStr()}" /></div>
           <div class="form-field"><label>说明</label><input name="description" placeholder="凭证或摘要" /></div>
-          <div class="form-field" style="justify-content:flex-end;"><button class="btn btn-secondary btn-sm" type="submit">记入台账</button></div>
+          <div class="form-field form-actions"><button class="btn btn-secondary btn-sm" type="submit">记入台账</button></div>
         </form>
       </div>
     </details>`;

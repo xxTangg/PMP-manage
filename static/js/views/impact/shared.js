@@ -1,6 +1,6 @@
 /** 关联诊断中心共享常量、项目胶囊与 AI 联动辅助 */
 
-import { ALERT_COLORS, state } from "../../state.js?v=2.10.1";
+import { state } from "../../state.js?v=2.10.1";
 import { esc } from "../../api.js?v=2.5.0";
 
 export const COLUMNS_SHORT = ["前置原因", "交付环节", "回款环节", "经营影响"];
@@ -93,7 +93,7 @@ export function sendPromptToAi(promptText) {
 }
 
 export function projectPillHtml(proj, extraText = "", dimKey = "") {
-  const dot = ALERT_COLORS[proj.overall_alert_level] || "#94a3b8";
+  const dotTone = { "红": "red", "橙": "orange", "黄": "yellow", "蓝": "blue", "未评估": "gray" }[proj.overall_alert_level] || "gray";
   const code = esc(proj.project_code || "未编号");
   const rawName = String(proj.name || "");
   const cleanExtra =
@@ -104,7 +104,7 @@ export function projectPillHtml(proj, extraText = "", dimKey = "") {
   const dimAttr = dimKey ? ` data-corr-dim="${esc(dimKey)}"` : "";
   return `
     <button type="button" class="corr-pill" data-corr-pid="${proj.id}"${dimAttr} title="点击查看「${esc(rawName)}」卡点线路图">
-      <span class="corr-pill-dot" style="background:${dot};" aria-hidden="true"></span>
+      <span class="corr-pill-dot corr-pill-dot-${dotTone}" aria-hidden="true"></span>
       <span>${code} · ${esc(rawName)}${suffix}</span>
     </button>
   `;

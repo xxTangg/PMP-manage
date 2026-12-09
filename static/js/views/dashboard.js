@@ -155,26 +155,31 @@ export async function renderDashboard(switchView) {
   const displayFocus = showAllFocus ? focusCandidates : focusCandidates.slice(0, 12);
 
   el.innerHTML = `
-    <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:14px;">
-      <div class="seg-tabs" id="dash-main-tabs">
-        <button type="button" class="seg-tab ${state.dashboardMainTab === "analytics" ? "active" : ""}" data-main-tab="analytics">经营分析图表与对标</button>
-        <button type="button" class="seg-tab ${state.dashboardMainTab === "focus" ? "active" : ""}" data-main-tab="focus">经营关注事项</button>
+    <div class="page-stack">
+      <div class="filter-bar filter-bar-spread">
+        <div class="seg-tabs" id="dash-main-tabs">
+          <button type="button" class="seg-tab ${state.dashboardMainTab === "analytics" ? "active" : ""}" data-main-tab="analytics">经营分析图表与对标</button>
+          <button type="button" class="seg-tab ${state.dashboardMainTab === "focus" ? "active" : ""}" data-main-tab="focus">经营关注事项</button>
+        </div>
+        <p class="dashboard-asof">在管 <strong>${k.total_projects} 个</strong> · 截止 <time>${esc(k.as_of_date)}</time></p>
       </div>
-      <p class="dashboard-asof">在管 <strong>${k.total_projects} 个</strong> · 截止 <time>${esc(k.as_of_date)}</time></p>
-    </div>
 
-    ${state.dashboardMainTab === "focus" ? `<section class="card">
-      <div class="card-header"><h2>12 步项目分布</h2></div>
-      <div class="lc-stage-grid" aria-label="按生命周期步骤筛选">
-        ${data.lifecycle_distribution.map((stage) => `<button class="lc-stage" type="button" data-dashboard-stage="${esc(stage.key)}"
-          aria-pressed="${state.dashboardLifecycleStage === stage.key}">
-          <strong>${stage.order} · ${esc(stage.name)}</strong>
-          <small>${stage.current_count} 项目 · 前置缺 ${stage.missing_count} · 倒挂 ${stage.inversion_count}</small>
-        </button>`).join("")}
-      </div>
-      ${state.dashboardLifecycleStage ? `<button class="btn btn-ghost btn-sm" data-dashboard-stage="">清除步骤筛选</button>` : ""}
-    </section>` : ""}
-    <div class="kpi-grid">
+      ${state.dashboardMainTab === "focus" ? `<section class="data-panel" aria-label="生命周期步骤筛选">
+        <div class="data-panel-header">
+          <div class="data-panel-title">12 步项目分布</div>
+        </div>
+        <div class="panel-body">
+          <div class="lc-stage-grid" aria-label="按生命周期步骤筛选">
+            ${data.lifecycle_distribution.map((stage) => `<button class="lc-stage" type="button" data-dashboard-stage="${esc(stage.key)}"
+              aria-pressed="${state.dashboardLifecycleStage === stage.key}">
+              <strong>${stage.order} · ${esc(stage.name)}</strong>
+              <small>${stage.current_count} 项目 · 前置缺 ${stage.missing_count} · 倒挂 ${stage.inversion_count}</small>
+            </button>`).join("")}
+          </div>
+        </div>
+        ${state.dashboardLifecycleStage ? `<div class="filter-footer"><button type="button" class="btn btn-ghost btn-sm" data-dashboard-stage="">清除步骤筛选</button></div>` : ""}
+      </section>` : ""}
+      <div class="kpi-grid kpi-grid-flush">
       ${[
         ["red", "高风险项目", `${k.red_count} 红 / ${k.orange_count} 橙`, k.red_count > 0 ? "text-red" : k.orange_count > 0 ? "text-orange" : "", ""],
         ["overdue", "逾期回款（满一自然月）", fmtMoney(k.total_overdue_amount), k.total_overdue_amount > 0 ? "text-red" : "", `回款率 ${k.overall_collection_rate_pct}%`],
@@ -189,56 +194,68 @@ export async function renderDashboard(switchView) {
     ${data.portfolio_forecast ? (() => {
       const pf = data.portfolio_forecast;
       const top5 = pf.top_worsening_projects || [];
-      return `<section class="card" id="card-portfolio-sandbox">
-        <div class="card-header">
+      return `<section class="data-panel" id="card-portfolio-sandbox">
+        <div class="data-panel-header">
           <div>
-            <h2>全公司 30/60/90 天不作为恶化沙盘</h2>
-            <span class="muted">基于当前烧钱速率与回款节点推演 · 若不干预的演进敞口</span>
+            <div class="data-panel-title">全公司 30/60/90 天不作为恶化沙盘</div>
+            <div class="data-panel-caption">基于当前烧钱速率与回款节点推演 · 若不干预的演进敞口</div>
           </div>
-          <button type="button" class="btn btn-secondary btn-sm" id="btn-batch-ai-triage">经营会前批量 AI 研判</button>
+          <div class="panel-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-batch-ai-triage">经营会前批量 AI 研判</button>
+          </div>
         </div>
-        <div class="kpi-grid" style="margin-bottom:12px;">
-          <div class="kpi-card"><span class="kpi-label">预计新增红灯（30/60/90天）</span><strong class="kpi-value ${pf.projected_new_red_60d > 0 ? "text-red" : ""}">${pf.projected_new_red_30d} / ${pf.projected_new_red_60d} / ${pf.projected_new_red_90d} 项</strong><span class="kpi-sub">60天内预计转亏 ${pf.projected_new_loss_60d} 项</span></div>
-          <div class="kpi-card"><span class="kpi-label">逾期应收爬坡（30天 → 60天）</span><strong class="kpi-value ${pf.projected_overdue_60d > pf.current_overdue ? "text-red" : ""}">${fmtMoney(pf.projected_overdue_30d)} → ${fmtMoney(pf.projected_overdue_60d)}</strong><span class="kpi-sub">90天预计达 ${fmtMoney(pf.projected_overdue_90d)}</span></div>
-          <div class="kpi-card"><span class="kpi-label">60天联动资金缺口</span><strong class="kpi-value ${pf.projected_cash_gap_60d > 0 ? "text-orange" : ""}">${fmtMoney(pf.projected_cash_gap_60d)}</strong><span class="kpi-sub">含里程碑顺延导致的垫资放大</span></div>
-          <div class="kpi-card"><span class="kpi-label">经营会督办项</span><strong class="kpi-value ${(data.supervision_summary?.stagnant_projects || 0) + (data.supervision_summary?.ai_immediate_intervention || 0) > 0 ? "text-red" : ""}">${(data.supervision_summary?.stagnant_projects || 0) + (data.supervision_summary?.false_green_or_reconciliation || 0) + (data.supervision_summary?.ai_immediate_intervention || 0)} 项</strong><span class="kpi-sub">停滞 ${data.supervision_summary?.stagnant_projects || 0} · 核销差 ${data.supervision_summary?.false_green_or_reconciliation || 0} · AI干预 ${data.supervision_summary?.ai_immediate_intervention || 0}</span></div>
+        <div class="panel-body">
+          <div class="kpi-grid kpi-grid-flush">
+            <div class="kpi-card"><span class="kpi-label">预计新增红灯（30/60/90天）</span><strong class="kpi-value ${pf.projected_new_red_60d > 0 ? "text-red" : ""}">${pf.projected_new_red_30d} / ${pf.projected_new_red_60d} / ${pf.projected_new_red_90d} 项</strong><span class="kpi-sub">60天内预计转亏 ${pf.projected_new_loss_60d} 项</span></div>
+            <div class="kpi-card"><span class="kpi-label">逾期应收爬坡（30天 → 60天）</span><strong class="kpi-value ${pf.projected_overdue_60d > pf.current_overdue ? "text-red" : ""}">${fmtMoney(pf.projected_overdue_30d)} → ${fmtMoney(pf.projected_overdue_60d)}</strong><span class="kpi-sub">90天预计达 ${fmtMoney(pf.projected_overdue_90d)}</span></div>
+            <div class="kpi-card"><span class="kpi-label">60天联动资金缺口</span><strong class="kpi-value ${pf.projected_cash_gap_60d > 0 ? "text-orange" : ""}">${fmtMoney(pf.projected_cash_gap_60d)}</strong><span class="kpi-sub">含里程碑顺延导致的垫资放大</span></div>
+            <div class="kpi-card"><span class="kpi-label">经营会督办项</span><strong class="kpi-value ${(data.supervision_summary?.stagnant_projects || 0) + (data.supervision_summary?.ai_immediate_intervention || 0) > 0 ? "text-red" : ""}">${(data.supervision_summary?.stagnant_projects || 0) + (data.supervision_summary?.false_green_or_reconciliation || 0) + (data.supervision_summary?.ai_immediate_intervention || 0)} 项</strong><span class="kpi-sub">停滞 ${data.supervision_summary?.stagnant_projects || 0} · 核销差 ${data.supervision_summary?.false_green_or_reconciliation || 0} · AI干预 ${data.supervision_summary?.ai_immediate_intervention || 0}</span></div>
+          </div>
+          <div id="chart-overdue-climbing" class="chart-box-compact"></div>
         </div>
-        <div id="chart-overdue-climbing" style="height:175px; margin-bottom:${top5.length ? "12px" : "0"};"></div>
-        ${top5.length ? `<div class="table-wrap"><table>
+        ${top5.length ? `<div class="table-wrap"><table class="data-table">
           <thead><tr><th>恶化 Top 5 项目</th><th>趋势 / 水位</th><th>第一定位病灶</th><th>最近制度撞线</th></tr></thead>
           <tbody>${top5.map((w) => `<tr class="clickable" data-drill-forecast="${w.id}">
             <td><strong>${esc(w.name)}</strong><div class="muted">${esc(w.project_code)} · ${esc(w.project_manager)}</div></td>
             <td>${alertBadge(w.overall_alert_level)} <span class="badge badge-status">${esc(w.trajectory_verdict)} ${w.slippage_score}分</span>
               ${w.budget_waterline_pct != null ? `<div class="muted">水位 ${w.budget_waterline_pct}%${w.etc_understatement_flag ? " · <strong class=\"text-red\">ETC疑似低估</strong>" : ""}</div>` : ""}</td>
-            <td style="font-size:12.5px;">${esc(w.primary_lesion)}</td>
-            <td style="font-size:12.5px;">${w.next_breach ? `<span class="badge badge-${esc(w.next_breach.projected_alert_level || "橙")}">${esc(w.next_breach.horizon)}</span> ${esc(w.next_breach.event_title)}` : `<span class="muted">暂无90天内撞线</span>`}</td>
+            <td>${esc(w.primary_lesion)}</td>
+            <td>${w.next_breach ? `<span class="badge badge-${esc(w.next_breach.projected_alert_level || "橙")}">${esc(w.next_breach.horizon)}</span> ${esc(w.next_breach.event_title)}` : `<span class="muted">暂无90天内撞线</span>`}</td>
           </tr>`).join("")}</tbody>
         </table></div>` : ""}
       </section>`;
     })() : ""}
 
     ${state.dashboardMainTab === "focus" ? `
-      <section class="card" id="card-dash-focus">
-        <div class="card-header"><h2>关注事项（${focusCandidates.length}）</h2></div>
-        <div class="focus-controls">
-          <div class="seg-tabs" aria-label="关注类型">${filters.map(([key, label, matches]) =>
-            `<button type="button" class="seg-tab ${!step && filter[0] === key ? "active" : ""}" data-focus-flt="${key}"
-              aria-pressed="${!step && filter[0] === key}">${label}${key === "all" ? "" : ` ${branchRows.filter(matches).length}`}</button>`).join("")}</div>
-          <div class="filter-bar focus-selects">
+      <section class="filter-panel" aria-label="关注事项筛选">
+        <div class="seg-tabs" aria-label="关注类型">${filters.map(([key, label, matches]) =>
+          `<button type="button" class="seg-tab ${!step && filter[0] === key ? "active" : ""}" data-focus-flt="${key}"
+            aria-pressed="${!step && filter[0] === key}">${label}${key === "all" ? "" : ` ${branchRows.filter(matches).length}`}</button>`).join("")}</div>
+        <div class="filter-grid filter-grid-half">
+          <div class="filter-field">
             <select id="focus-branch-select" aria-label="按分支机构筛选">
               <option value="">全部分支</option>
               ${branches.map((b) => `<option value="${esc(b)}" ${b === state.dashboardFocusBranch ? "selected" : ""}>${esc(b)}</option>`).join("")}
             </select>
+          </div>
+          <div class="filter-field">
             <select id="focus-sort-select" aria-label="排序依据">
               ${[["composite", "综合影响优先"], ["overdue", "逾期金额优先"], ["cost", "成本超支优先"],
                 ["delay", "里程碑延期优先"]].map(([key, label]) =>
                   `<option value="${key}" ${state.dashboardFocusSort === key ? "selected" : ""}>${label}</option>`).join("")}
             </select>
           </div>
+        </div>
+        <div class="filter-footer">
           <div class="focus-change-filters" aria-label="跨期变化">${changeFilters.map(([key, label, matches]) =>
             `<button type="button" class="filter-pill" data-focus-flt="${key}" aria-pressed="${!step && filter[0] === key}">${label} <strong>${branchRows.filter(matches).length}</strong></button>`).join("")}</div>
         </div>
-        ${displayFocus.length ? `<div class="table-wrap"><table class="focus-table">
+      </section>
+      <section class="data-panel" id="card-dash-focus">
+        <div class="data-panel-header">
+          <div class="data-panel-title">关注事项（${focusCandidates.length}）</div>
+        </div>
+        ${displayFocus.length ? `<div class="table-wrap"><table class="data-table focus-table">
           <thead><tr><th scope="col">项目与责任人</th><th scope="col">风险与影响</th><th scope="col">当前步骤</th><th scope="col">核查入口</th></tr></thead>
           <tbody>${displayFocus.map((r) => `<tr class="clickable" data-anomaly-id="${r.id}">
             <td><button type="button" class="focus-project" data-anomaly-btn="${r.id}">${esc(r.name)}</button>
@@ -248,10 +265,10 @@ export async function renderDashboard(switchView) {
               ${r.stagnantCount > 0 ? `<span class="badge badge-红">连续 ${r.stagnantMaxPeriods} 期停滞</span>` : ""}
               ${r.hasFalseGreenOrRecGap ? `<span class="badge badge-橙">虚绿/核销差</span>` : ""}
               ${r.forecast ? `<button type="button" class="filter-pill slip-label" data-drill-forecast="${r.id}" title="${esc(r.forecast.primary_reason)}">${r.forecast.is_hidden_warning ? "隐性滑坡" : "潜在滑坡"} ${r.forecast.slippage_score}</button>` : ""}
-              ${r.policyClause ? `<span class="badge badge-status" style="font-size:11px;">${esc(r.policyClause.replace("《销售项目管理办法》", ""))}</span>` : ""}
+              ${r.policyClause ? `<span class="badge badge-status">${esc(r.policyClause.replace("《销售项目管理办法》", ""))}</span>` : ""}
               ${r.isNew || r.isWorsened || r.isImprovedOpen ? `<span class="muted">${esc(r.trend)}</span>` : ""}</div>
               <span class="focus-impact">${esc(r.keyImpact === "—" || r.keyImpact === "见依据" ? r.coreIssue : r.keyImpact)}</span></td>
-            <td><div>${r.lifecycle.current_stage.order} · ${esc(r.lifecycle.current_stage.name)}</div>${r.hotspotStage && r.hotspotStage.order !== r.lifecycle.current_stage.order ? `<div class="muted" style="font-size:11.5px;margin-top:2px;">卡点：第${r.hotspotStage.order}步·${esc(r.hotspotStage.name)}</div>` : ""}</td>
+            <td><div>${r.lifecycle.current_stage.order} · ${esc(r.lifecycle.current_stage.name)}</div>${r.hotspotStage && r.hotspotStage.order !== r.lifecycle.current_stage.order ? `<div class="muted">卡点：第${r.hotspotStage.order}步·${esc(r.hotspotStage.name)}</div>` : ""}</td>
             <td>${r.lifecycle.prerequisite_missing_count ? `<strong class="text-orange">前置缺 ${r.lifecycle.prerequisite_missing_count} 项</strong>` : ""}
               <div class="lc-focus-links">${r.lifecycle.attention.filter((item) => !step || item.stage_key === step)
                 .sort((a, b) => ["red", "orange", "yellow"].indexOf(a.color) - ["red", "orange", "yellow"].indexOf(b.color))
@@ -260,41 +277,49 @@ export async function renderDashboard(switchView) {
                 <button type="button" class="btn btn-ghost btn-sm" data-detail-btn="${r.id}">项目体检</button>
               </div></td>
           </tr>`).join("")}</tbody>
-        </table></div>` : '<p class="empty-state">当前筛选没有待关注项目。</p>'}
-        ${focusCandidates.length > 12 ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-toggle-focus-all">
-          ${showAllFocus ? "收起至前 12 项" : `展开全部 ${focusCandidates.length} 项`}</button>` : ""}
+        </table></div>` : '<div class="panel-body"><p class="empty-state">当前筛选没有待关注项目。</p></div>'}
+        ${focusCandidates.length > 12 ? `<div class="filter-footer"><button type="button" class="btn btn-secondary btn-sm" id="btn-toggle-focus-all">
+          ${showAllFocus ? "收起至前 12 项" : `展开全部 ${focusCandidates.length} 项`}</button></div>` : ""}
       </section>
     ` : `
       <!-- 次级 Tab：经营分析图表与分支机构对标 -->
-      <div class="card">
-        <div class="card-header">
-          <h2>专题分析图表</h2>
-          <div class="seg-tabs" id="dash-chart-tabs">
-            <button type="button" class="seg-tab ${state.dashboardChartTab === "risk_receivable" ? "active" : ""}" data-chart-tab="risk_receivable">风险分布与回款账龄</button>
-            <button type="button" class="seg-tab ${state.dashboardChartTab === "cost_trend" ? "active" : ""}" data-chart-tab="cost_trend">成本利润预测与月度趋势</button>
+      <section class="data-panel">
+        <div class="data-panel-header">
+          <div class="data-panel-title">专题分析图表</div>
+          <div class="panel-actions">
+            <div class="seg-tabs" id="dash-chart-tabs">
+              <button type="button" class="seg-tab ${state.dashboardChartTab === "risk_receivable" ? "active" : ""}" data-chart-tab="risk_receivable">风险分布与回款账龄</button>
+              <button type="button" class="seg-tab ${state.dashboardChartTab === "cost_trend" ? "active" : ""}" data-chart-tab="cost_trend">成本利润预测与月度趋势</button>
+            </div>
           </div>
         </div>
-        <div id="dash-chart-panel"></div>
-      </div>
+        <div class="panel-body" id="dash-chart-panel"></div>
+      </section>
 
-      <div class="card">
-        <div class="card-header"><h2>分支机构经营与毛利对标</h2><span class="muted">附件 1 部门利润率考核 · 点击行下钻分公司项目</span></div>
-        ${data.by_branch.length ? `<div class="table-wrap"><table>
+      <section class="data-panel">
+        <div class="data-panel-header">
+          <div>
+            <div class="data-panel-title">分支机构经营与毛利对标</div>
+            <div class="data-panel-caption">附件 1 部门利润率考核 · 点击行下钻分公司项目</div>
+          </div>
+        </div>
+        ${data.by_branch.length ? `<div class="table-wrap"><table class="data-table">
           <thead><tr><th>分支机构</th><th>项目数 · 红 / 橙</th><th class="num">合同总额</th><th class="num">实际 / EAC 成本</th>
             <th class="num">加权预计毛利率 / 控制线</th><th class="num">回款率 / 逾期额</th><th class="num">净现金流</th></tr></thead>
           <tbody>${data.by_branch.map((branch) => `
-            <tr data-branch-drilldown="${esc(branch.branch)}" style="cursor:pointer;">
+            <tr class="clickable" data-branch-drilldown="${esc(branch.branch)}">
               <td><strong>${esc(branch.branch)}</strong></td>
               <td>${branch.count} 项 · <span class="${branch.red_count > 0 ? "text-red" : ""}">${branch.red_count}</span> / <span class="${branch.orange_count > 0 ? "text-orange" : ""}">${branch.orange_count}</span></td>
-              <td class="num" style="font-weight:600;">${fmtMoney(branch.contract_amount)}</td>
+              <td class="num cell-strong">${fmtMoney(branch.contract_amount)}</td>
               <td class="num">${fmtMoney(branch.actual_cost)} / ${branch.eac_missing_count === branch.count ? "—" : fmtMoney(branch.eac_cost)}</td>
               <td class="num"><strong class="${branch.weighted_margin_rate_pct != null && branch.weighted_margin_rate_pct < branch.weighted_target_margin_rate_pct ? "text-orange" : ""}">${branch.weighted_margin_rate_pct == null ? "待评估" : `${branch.weighted_margin_rate_pct}%`}</strong> / ${branch.weighted_target_margin_rate_pct == null ? "—" : `${branch.weighted_target_margin_rate_pct}%`}</td>
               <td class="num">${branch.collection_rate_pct == null ? "—" : `${branch.collection_rate_pct}%`} / <span class="${branch.overdue_amount > 0 ? "text-red" : ""}">${fmtMoney(branch.overdue_amount)}</span></td>
               <td class="num ${branch.net_cash_flow < 0 ? "text-red" : ""}">${fmtMoney(branch.net_cash_flow)}</td>
             </tr>`).join("")}</tbody>
-        </table></div>` : `<div class="empty-state">暂无分支机构经营数据。</div>`}
-      </div>
+        </table></div>` : `<div class="panel-body"><div class="empty-state">暂无分支机构经营数据。</div></div>`}
+      </section>
     `}
+    </div>
   `;
 
   if (data.portfolio_forecast) {
@@ -330,13 +355,13 @@ export async function renderDashboard(switchView) {
       if (!panel) return;
       if (state.dashboardChartTab === "risk_receivable") {
         panel.innerHTML = `
-          <div class="grid-2" style="margin-bottom:0;">
+          <div class="grid-2">
             <div>
-              <div style="font-weight:600; font-size:13px; margin-bottom:6px;">项目风险分布（进度滞后 vs 成本超支）</div>
+              <div class="data-panel-title chart-title">项目风险分布（进度滞后 vs 成本超支）</div>
               <div id="chart-risk-matrix" class="chart-box"></div>
             </div>
             <div>
-              <div style="font-weight:600; font-size:13px; margin-bottom:6px;">回款逾期账龄分布（自然月四档）</div>
+              <div class="data-panel-title chart-title">回款逾期账龄分布（自然月四档）</div>
               <div id="chart-overdue-aging" class="chart-box"></div>
             </div>
           </div>
@@ -347,16 +372,16 @@ export async function renderDashboard(switchView) {
         panel.innerHTML = `
           <div class="grid-2">
             <div>
-              <div style="font-weight:600; font-size:13px; margin-bottom:6px;">重点项目成本预测对比</div>
+              <div class="data-panel-title chart-title">重点项目成本预测对比</div>
               <div id="chart-cost-forecast" class="chart-box-sm"></div>
             </div>
             <div>
-              <div style="font-weight:600; font-size:13px; margin-bottom:6px;">重点项目收入与毛利对比</div>
+              <div class="data-panel-title chart-title">重点项目收入与毛利对比</div>
               <div id="chart-profit-forecast" class="chart-box-sm"></div>
             </div>
           </div>
           <div>
-            <div style="font-weight:600; font-size:13px; margin-bottom:6px;">月度收入、成本与现金流趋势</div>
+            <div class="data-panel-title chart-title">月度收入、成本与现金流趋势</div>
             <div id="chart-monthly-trend" class="chart-box"></div>
             ${charts.monthly_trend_note ? `<div class="muted">${esc(charts.monthly_trend_note)}</div>` : ""}
           </div>

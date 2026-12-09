@@ -30,21 +30,23 @@ export async function renderImpactGraphView(switchView) {
   const el = document.getElementById("view-impact");
   state.selectedProjectId ||= state.projectsCache[0]?.project.id;
   if (!state.projectsCache.length) {
-    el.innerHTML = '<div class="card"><p class="empty-state">暂无项目，上传经营台账后即可查看关联诊断。</p></div>';
+    el.innerHTML = '<div class="page-stack"><div class="data-panel"><div class="data-panel-body"><p class="empty-state">暂无项目，上传经营台账后即可查看关联诊断。</p></div></div></div>';
     return;
   }
 
   const reloadView = () => renderImpactGraphView(switchView);
   const tab = state.impactTab === "project" ? "project" : "portfolio";
   el.innerHTML = `
-    <div class="corr-view-bar">
-      <div class="seg-tabs" id="impact-view-tabs" role="tablist" aria-label="关联诊断视角">
-        <button type="button" class="seg-tab ${tab === "portfolio" ? "active" : ""}" role="tab" id="impact-tab-portfolio" aria-selected="${tab === "portfolio"}" data-impact-tab="portfolio">公司共性雷区</button>
-        <button type="button" class="seg-tab ${tab === "project" ? "active" : ""}" role="tab" id="impact-tab-project" aria-selected="${tab === "project"}" data-impact-tab="project">单项目卡点线路图</button>
+    <div class="page-stack">
+      <div class="filter-bar corr-view-bar">
+        <div class="seg-tabs" id="impact-view-tabs" role="tablist" aria-label="关联诊断视角">
+          <button type="button" class="seg-tab ${tab === "portfolio" ? "active" : ""}" role="tab" id="impact-tab-portfolio" aria-selected="${tab === "portfolio"}" data-impact-tab="portfolio">公司共性雷区</button>
+          <button type="button" class="seg-tab ${tab === "project" ? "active" : ""}" role="tab" id="impact-tab-project" aria-selected="${tab === "project"}" data-impact-tab="project">单项目卡点线路图</button>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-impact-page-ai">让 AI 总结重点</button>
       </div>
-      <button type="button" class="btn btn-secondary btn-sm" id="btn-impact-page-ai">让 AI 总结重点</button>
+      <div id="impact-tab-body" class="page-stack">${skeletonHtml(tab)}</div>
     </div>
-    <div id="impact-tab-body">${skeletonHtml(tab)}</div>
   `;
 
   el.querySelectorAll("[data-impact-tab]").forEach((btn) => {
@@ -83,9 +85,11 @@ export async function renderImpactGraphView(switchView) {
     }
   } catch (err) {
     body.innerHTML = `
-      <div class="card corr-error-state" role="alert">
-        <p style="margin:0 0 10px;"><strong>关联诊断加载失败：</strong>${esc(err?.message || "网络或服务异常")}</p>
-        <button type="button" class="btn btn-primary btn-sm" id="btn-impact-retry">重新加载</button>
+      <div class="data-panel corr-error-state" role="alert">
+        <div class="data-panel-body">
+          <p class="corr-error-copy"><strong>关联诊断加载失败：</strong>${esc(err?.message || "网络或服务异常")}</p>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-impact-retry">重新加载</button>
+        </div>
       </div>
     `;
     body.querySelector("#btn-impact-retry")?.addEventListener("click", () => {

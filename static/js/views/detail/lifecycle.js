@@ -101,25 +101,25 @@ function renderStageAttributionHtml(active) {
   const up = active.upstream_impacts || [];
   if (!sigs.length && !down.length && !up.length) return "";
   return `
-    <div class="sub-panel" style="margin:10px 0 12px;">
+    <section class="lc-attribution detail-flush-top detail-spaced-bottom">
       ${sigs.length ? `
-        <h4 style="margin:0 0 8px;">本阶段实时经营归因（${sigs.length} 项）</h4>
-        <ul style="margin:0;padding-left:18px;font-size:12.5px;line-height:1.65;">
+        <h4 class="lc-section-title">本阶段实时经营归因（${sigs.length} 项）</h4>
+        <ul class="lc-signal-list">
           ${sigs.map((s) => `
-            <li style="margin-bottom:5px;">
+            <li class="lc-signal-item">
               <span class="badge badge-${esc(s.alert_level || "黄")}">${esc(s.alert_level || "黄")}灯</span>
               <strong>${esc(s.title)}</strong>
-              ${s.impact_amount > 0 ? `<span class="text-red" style="margin-left:4px;">${fmtMoney(s.impact_amount)}</span>` : ""}
-              <span class="muted" style="margin-left:6px;">责任：${esc(s.owner_name || s.owner_role || "—")} · ${esc(s.policy_clause || "")}</span>
-              ${s.fact ? `<div class="muted" style="margin-top:2px;">${esc(s.fact)}</div>` : ""}
+              ${s.impact_amount > 0 ? `<span class="text-red lc-signal-amount">${fmtMoney(s.impact_amount)}</span>` : ""}
+              <span class="muted lc-signal-meta">责任：${esc(s.owner_name || s.owner_role || "—")} · ${esc(s.policy_clause || "")}</span>
+              ${s.fact ? `<div class="muted lc-signal-fact">${esc(s.fact)}</div>` : ""}
             </li>
           `).join("")}
         </ul>
       ` : ""}
       ${up.length ? `
-        <div style="margin-top:${sigs.length ? "10px" : "0"};padding-top:${sigs.length ? "10px" : "0"};${sigs.length ? "border-top:1px dashed var(--border-strong);" : ""}">
-          <div style="font-size:12px;font-weight:600;color:#c2410c;margin-bottom:6px;">来自上游阶段的制度传导风险（点上游步骤溯源）：</div>
-          <div style="display:flex;flex-wrap:wrap;gap:6px;">
+        <div class="lc-impact-section ${sigs.length ? "is-divided" : ""}">
+          <div class="lc-impact-title is-upstream">来自上游阶段的制度传导风险（点上游步骤溯源）：</div>
+          <div class="lc-impact-pills">
             ${up.map((u) => `
               <button type="button" class="corr-pill" data-lc-jump="${esc(u.source_stage_key)}" title="${esc(u.policy_clause)} · 源头：${esc(u.source_title)}">
                 <span>← 来自第 ${u.source_stage_order} 步 · ${esc(u.source_stage_name)}：${esc(u.effect)}</span>
@@ -129,9 +129,9 @@ function renderStageAttributionHtml(active) {
         </div>
       ` : ""}
       ${down.length ? `
-        <div style="margin-top:${sigs.length || up.length ? "10px" : "0"};padding-top:${sigs.length || up.length ? "10px" : "0"};${sigs.length || up.length ? "border-top:1px dashed var(--border-strong);" : ""}">
-          <div style="font-size:12px;font-weight:600;color:var(--text-secondary);margin-bottom:6px;">按制度向下游传导的后果（点下游步骤直接联动查看）：</div>
-          <div style="display:flex;flex-wrap:wrap;gap:6px;">
+        <div class="lc-impact-section ${sigs.length || up.length ? "is-divided" : ""}">
+          <div class="lc-impact-title">按制度向下游传导的后果（点下游步骤直接联动查看）：</div>
+          <div class="lc-impact-pills">
             ${down.map((d) => `
               <button type="button" class="corr-pill" data-lc-jump="${esc(d.target_stage_key)}" title="${esc(d.policy_clause)} · 来源：${esc(d.source_title)}">
                 <span>→ 第 ${d.target_stage_order} 步 · ${esc(d.target_stage_name)}：${esc(d.effect)}</span>
@@ -140,7 +140,7 @@ function renderStageAttributionHtml(active) {
           </div>
         </div>
       ` : ""}
-    </div>
+    </section>
   `;
 }
 
@@ -163,10 +163,11 @@ export function renderLifecycleRail(cardEl, detail, reload) {
   }).join("");
 
   cardEl.innerHTML = `
-    <div class="card-header">
-      <h2>12 步项目生命周期与归因传导</h2>
-      <time class="muted">截止 ${esc(lc.as_of_date)} · 点击任意步骤查看经营归因、下游传导与证据核验</time>
+    <div class="data-panel-header">
+      <h2 class="data-panel-title">12 步项目生命周期与归因传导</h2>
+      <time class="data-panel-caption">截止 ${esc(lc.as_of_date)} · 点击任意步骤查看经营归因、下游传导与证据核验</time>
     </div>
+    <div class="detail-panel-body">
     <div class="lc-stage-grid" aria-label="生命周期步骤">
       ${lc.stages.map((stage) => {
         const priorMissing = stage.order < current.order && stage.missing_count;
@@ -198,6 +199,7 @@ export function renderLifecycleRail(cardEl, detail, reload) {
         ${showChecks(active.checks.filter((check) => check.track === track.key))}</section>`).join("") : showChecks(active.checks)}
       <p class="muted">${esc(lc.working_days_note)}</p>
     </section>` : ""}
+    </div>
   `;
 
   cardEl.querySelectorAll("[data-lc-stage]").forEach((btn) => btn.addEventListener("click", () => {

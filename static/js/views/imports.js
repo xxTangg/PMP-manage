@@ -156,80 +156,88 @@ export async function renderImportsView(switchView) {
   const el = document.getElementById("view-imports");
 
   el.innerHTML = `
-    <div class="meta-strip">
-      <span>操作路径：<strong>1. 直接粘贴 / 在线改表或上传 .xlsx / .csv</strong> → <strong>2. 核对口径与原地纠错</strong> → <strong>3. 生成体检并留存快照</strong></span>
-      <span>安全提示：请仅录入脱敏经营数据，严禁上传盖章扫描件。</span>
-    </div>
-
-    ${state.importTargetProject ? `
-      <div class="banner banner-blue" style="align-items:center;">
-        <span>定向更新上下文：已为项目 <strong>[${esc(state.importTargetProject.project_code || "未编号")}] ${esc(state.importTargetProject.name)}</strong> 自动载入当前经营数据，可直接在下方在线表格中修改后提交。</span>
-        <button type="button" class="btn btn-secondary btn-sm" id="btn-clear-import-target">清除定向</button>
+    <div class="page-stack">
+      <div class="meta-strip">
+        <span>操作路径：<strong>1. 直接粘贴 / 在线改表或上传 .xlsx / .csv</strong> → <strong>2. 核对口径与原地纠错</strong> → <strong>3. 生成体检并留存快照</strong></span>
+        <span>安全提示：请仅录入脱敏经营数据，严禁上传盖章扫描件。</span>
       </div>
-    ` : ""}
 
-    <div class="card">
-      <div class="card-header">
-        <div>
-          <h2>数据接入工作台（在线粘贴编辑 / 上传 Excel）</h2>
-          <div class="muted">支持从 Excel / WPS / 飞书直接 Ctrl+C → Ctrl+V 粘贴一整块数据，也支持上传 .xlsx / .csv 文件并原地修改</div>
+      ${state.importTargetProject ? `
+        <div class="banner banner-blue">
+          <span>定向更新上下文：已为项目 <strong>[${esc(state.importTargetProject.project_code || "未编号")}] ${esc(state.importTargetProject.name)}</strong> 自动载入当前经营数据，可直接在下方在线表格中修改后提交。</span>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-clear-import-target">清除定向</button>
         </div>
-        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-          <div class="seg-tabs">
-            <button type="button" class="seg-tab ${inputMode === "grid" ? "active" : ""}" data-import-mode="grid">在线粘贴 / 表格编辑</button>
-            <button type="button" class="seg-tab ${inputMode === "upload" ? "active" : ""}" data-import-mode="upload">上传 .xlsx / .csv 文件</button>
+      ` : ""}
+
+      <section class="data-panel" aria-label="数据接入工作台">
+        <div class="data-panel-header">
+          <div>
+            <div class="data-panel-title">数据接入工作台（在线粘贴编辑 / 上传 Excel）</div>
+            <div class="data-panel-caption">支持从 Excel / WPS / 飞书直接 Ctrl+C → Ctrl+V 粘贴一整块数据，也支持上传 .xlsx / .csv 文件并原地修改</div>
           </div>
-          <a class="btn btn-secondary btn-sm" href="/api/imports/template" download>下载标准样例 .xlsx</a>
-        </div>
-      </div>
-
-      ${inputMode === "grid" ? `
-        <div class="filter-bar" style="margin-bottom:10px; justify-content:space-between;">
-          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-            <select id="sel-load-proj-grid" style="min-width:230px;">
-              <option value="">— 选择已有项目载入当前数据 —</option>
-              ${state.projectsCache.map((x) => `<option value="${x.project.id}" ${loadedTargetProjectId === x.project.id ? "selected" : ""}>[${esc(x.project.project_code || "未编号")}] ${esc(x.project.name)}</option>`).join("")}
-            </select>
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-load-proj-grid">载入该项目数据</button>
-            <button type="button" class="btn btn-ghost btn-sm" id="btn-load-blank-grid">载入空白标准表</button>
-            <button type="button" class="btn btn-ghost btn-sm" id="btn-load-sample-grid">载入演示样例</button>
+          <div class="panel-actions">
+            <div class="seg-tabs">
+              <button type="button" class="seg-tab ${inputMode === "grid" ? "active" : ""}" data-import-mode="grid">在线粘贴 / 表格编辑</button>
+              <button type="button" class="seg-tab ${inputMode === "upload" ? "active" : ""}" data-import-mode="upload">上传 .xlsx / .csv 文件</button>
+            </div>
+            <a class="btn btn-secondary btn-sm" href="/api/imports/template" download>下载标准样例 .xlsx</a>
           </div>
-          <button type="button" class="btn btn-primary" id="btn-parse-online-grid">解析在线表格并核对映射</button>
         </div>
-        <div id="online-sheet-editor-host"></div>
-      ` : `
-        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-          <input type="file" id="inp-excel-file" accept=".xlsx,.csv" />
-          <button class="btn btn-primary" id="btn-parse-excel">解析并识别字段</button>
+
+        ${inputMode === "grid" ? `
+          <div class="panel-body">
+            <div class="filter-bar filter-bar-spread">
+              <div class="panel-actions">
+                <select id="sel-load-proj-grid">
+                  <option value="">— 选择已有项目载入当前数据 —</option>
+                  ${state.projectsCache.map((x) => `<option value="${x.project.id}" ${loadedTargetProjectId === x.project.id ? "selected" : ""}>[${esc(x.project.project_code || "未编号")}] ${esc(x.project.name)}</option>`).join("")}
+                </select>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-load-proj-grid">载入该项目数据</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-load-blank-grid">载入空白标准表</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-load-sample-grid">载入演示样例</button>
+              </div>
+              <button type="button" class="btn btn-primary" id="btn-parse-online-grid">解析在线表格并核对映射</button>
+            </div>
+            <div id="online-sheet-editor-host"></div>
+          </div>
+        ` : `
+          <div class="panel-body">
+            <div class="filter-bar">
+              <input type="file" id="inp-excel-file" accept=".xlsx,.csv" />
+              <button class="btn btn-primary" id="btn-parse-excel">解析并识别字段</button>
+            </div>
+          </div>
+        `}
+      </section>
+
+      ${currentDraft ? renderDraftConfirmCard(currentDraft) : ""}
+      ${lastImportResult ? renderImportResultCard(lastImportResult) : ""}
+
+      <section class="data-panel" aria-label="历史导入批次">
+        <div class="data-panel-header">
+          <div>
+            <div class="data-panel-title">历史导入批次留痕</div>
+            <div class="data-panel-caption">共 ${batches.length} 条记录 · 已归档上传文件或在线表格</div>
+          </div>
         </div>
-      `}
-    </div>
-
-    ${currentDraft ? renderDraftConfirmCard(currentDraft) : ""}
-    ${lastImportResult ? renderImportResultCard(lastImportResult) : ""}
-
-    <div class="card">
-      <div class="card-header">
-        <h2>历史导入批次留痕</h2>
-        <span class="muted">共 ${batches.length} 条记录 · 已归档上传文件或在线表格</span>
-      </div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>批次</th><th>原始文件名</th><th>数据截止日</th><th>单位 / 口径</th><th>工作表</th><th>操作人 / 时间</th><th style="width:96px;">操作</th></tr></thead>
-          <tbody>
-            ${batches.length === 0 ? `<tr><td colspan="7" class="muted">尚无导入记录，可直接在上方粘贴数据或载入样例体验完整闭环。</td></tr>` :
-              batches.map((b) => `<tr>
-                <td>#${b.id}</td>
-                <td><strong>${esc(b.filename)}</strong></td>
-                <td>${esc(b.data_as_of)}</td>
-                <td>${esc(b.amount_unit)} · ${esc(b.amount_scope)}</td>
-                <td class="muted">${esc((b.sheet_names || []).join("、"))}</td>
-                <td class="muted">${esc(b.operator)} · ${esc(b.created_at)}</td>
-                <td><a class="btn btn-secondary btn-sm" href="/api/imports/batches/${b.id}/download" download>下载原件</a></td>
-              </tr>`).join("")}
-          </tbody>
-        </table>
-      </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>批次</th><th>原始文件名</th><th>数据截止日</th><th>单位 / 口径</th><th>工作表</th><th>操作人 / 时间</th><th class="col-actions">操作</th></tr></thead>
+            <tbody>
+              ${batches.length === 0 ? `<tr><td colspan="7" class="muted">尚无导入记录，可直接在上方粘贴数据或载入样例体验完整闭环。</td></tr>` :
+                batches.map((b) => `<tr>
+                  <td>#${b.id}</td>
+                  <td><strong>${esc(b.filename)}</strong></td>
+                  <td>${esc(b.data_as_of)}</td>
+                  <td>${esc(b.amount_unit)} · ${esc(b.amount_scope)}</td>
+                  <td class="muted">${esc((b.sheet_names || []).join("、"))}</td>
+                  <td class="muted">${esc(b.operator)} · ${esc(b.created_at)}</td>
+                  <td><a class="btn btn-secondary btn-sm" href="/api/imports/batches/${b.id}/download" download>下载原件</a></td>
+                </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
   `;
 
@@ -516,16 +524,17 @@ export async function renderImportsView(switchView) {
 
 function renderDraftConfirmCard(draft) {
   return `
-    <div id="card-confirm-import" class="card" style="border-color:var(--primary);">
-      <div class="card-header">
-        <h2>确认数据口径与字段映射：${esc(draft.filename)}</h2>
+    <section id="card-confirm-import" class="data-panel data-panel-accent" aria-label="确认数据口径与字段映射">
+      <div class="data-panel-header">
+        <div class="data-panel-title">确认数据口径与字段映射：${esc(draft.filename)}</div>
         <span class="badge ${draft.reused_mapping_profile ? "badge-ok" : "badge-status"}">${draft.reused_mapping_profile ? "已自动复用上次映射" : "首次自动识别"}</span>
       </div>
+      <div class="panel-body">
 
       ${draft.missing_warnings.length ? `
         <div class="banner banner-yellow">
           <div><strong>数据完整性预检（缺失项将标为数据不足，不强制拦截）：</strong>
-            ${draft.missing_warnings.map((w) => `<div style="margin-top:2px;">• ${esc(w)}</div>`).join("")}
+            ${draft.missing_warnings.map((w) => `<div>• ${esc(w)}</div>`).join("")}
           </div>
         </div>
       ` : ""}
@@ -539,7 +548,7 @@ function renderDraftConfirmCard(draft) {
         </div>`).join("")}
       </details>` : ""}
       <form id="form-confirm-import">
-        <div class="form-grid" style="margin-bottom:14px;">
+        <div class="form-grid form-section">
           <div class="form-field"><label>数据统计截止日 *</label><input name="data_as_of" type="date" required value="${esc(draft.data_as_of)}" /></div>
           <div class="form-field"><label>未标明单位时</label>
             <select name="amount_unit">
@@ -563,11 +572,11 @@ function renderDraftConfirmCard(draft) {
         </div>
 
         ${draft.sheets.some((sheet) => sheet.role === "labor_allocation" && sheet.attachment_hint === "识别为附件 9") ? `
-          <div class="sub-panel" style="margin:0 0 12px;">
+          <div class="sub-panel form-section">
             <label><input type="checkbox" name="labor_dual_signed"> 附件 9 已完成项目管理部与企管或经营管理部双签</label>
           </div>` : ""}
         ${draft.business_type_previews.some((project) => project.message) ? `
-          <div class="sub-panel" style="margin:0 0 12px;">
+          <div class="sub-panel form-section">
             <h3>核对业务类型</h3>
             <div class="form-grid">
               ${draft.business_type_previews.filter((project) => project.message).map((project) => `
@@ -583,7 +592,7 @@ function renderDraftConfirmCard(draft) {
             </div>
           </div>` : ""}
         ${draft.matched_projects.length ? `
-          <div class="meta-strip" style="margin-bottom:12px;">
+          <div class="meta-strip form-section">
             <span>识别项目：</span>
             ${draft.matched_projects.map((p) => `<span class="badge ${p.action === "update_existing" ? "badge-ok" : "badge-status"}">
               ${p.action === "update_existing" ? "更新已有" : "新建"} · ${esc(p.project_code || "")} ${esc(p.name)}
@@ -592,7 +601,7 @@ function renderDraftConfirmCard(draft) {
         ` : ""}
 
         ${draft.baseline_drift_warnings.length ? `
-          <div class="banner banner-yellow" style="margin-bottom:12px;">
+          <div class="banner banner-yellow">
             <div>
               <strong>检测到批准基线与导入计划存在差异</strong>
               ${draft.baseline_drift_warnings.map((warning) => `
@@ -611,7 +620,7 @@ function renderDraftConfirmCard(draft) {
             </div>
           </div>` : ""}
 
-        <div class="finding-list" style="margin-bottom:14px;">
+        <div class="finding-list form-section">
           ${(() => {
             const rolesSet = new Set(draft.sheets.map((x) => x.role));
             const derivedHints = {
@@ -636,7 +645,7 @@ function renderDraftConfirmCard(draft) {
                     <div class="finding-summary-main">
                       <strong>${esc(s.sheet_name)}</strong>
                       <span class="muted">(${s.row_count} 行)</span>
-                      <select data-sheet-role="${idx}" onclick="event.stopPropagation()" style="padding:3px 7px; border:1px solid var(--border-strong); border-radius:5px; font-size:12px;">
+                      <select data-sheet-role="${idx}" onclick="event.stopPropagation()" class="compact-select">
                         ${Object.entries(ROLE_LABELS).map(([k, v]) => `<option value="${k}" ${s.role === k ? "selected" : ""}>${esc(v)}</option>`).join("")}
                       </select>
                       <select data-sheet-unit="${idx}" aria-label="${esc(s.sheet_name)} 金额单位" onclick="event.stopPropagation()">
@@ -652,12 +661,12 @@ function renderDraftConfirmCard(draft) {
                   </summary>
                   <div class="finding-body">
                     ${s.grid_rows && s.grid_rows.length ? `
-                      <div style="margin-bottom:12px;">
+                      <div>
                         <div id="draft-sheet-editor-${idx}"></div>
                       </div>
                     ` : ""}
-                    ${progressRows.length ? `<div class="table-wrap" style="margin-bottom:12px;">
-                      <table>
+                    ${progressRows.length ? `<div class="table-wrap">
+                      <table class="data-table data-table-compact">
                         <thead><tr><th>任务 / 原表阶段</th><th>阶段归属</th></tr></thead>
                         <tbody>${progressRows.map((task) => `
                           <tr>
@@ -677,7 +686,7 @@ function renderDraftConfirmCard(draft) {
                       <div class="form-grid">
                         ${fields.map(([fkey, flbl]) => {
                           const curCol = (s.mapping || {})[fkey] || "";
-                          const hint = !curCol && s.role === "project_summary" && derivedHints[fkey] ? ` <span class="muted" style="font-weight:400;">(${derivedHints[fkey]})</span>` : "";
+                          const hint = !curCol && s.role === "project_summary" && derivedHints[fkey] ? ` <span class="muted">(${derivedHints[fkey]})</span>` : "";
                           return `<div class="form-field">
                             <label>${esc(flbl)}${hint}</label>
                             <select data-col-map-sheet="${idx}" data-col-map-field="${esc(fkey)}">
@@ -695,23 +704,28 @@ function renderDraftConfirmCard(draft) {
           })()}
         </div>
 
-        <button class="btn btn-secondary" type="submit" data-preview="true">重算导入预览</button>
-        <button class="btn btn-primary" type="submit">确认导入并生成项目经营体检</button>
+        <div class="filter-footer">
+          <div class="filter-footer-actions">
+            <button class="btn btn-secondary" type="submit" data-preview="true">重算导入预览</button>
+            <button class="btn btn-primary" type="submit">确认导入并生成项目经营体检</button>
+          </div>
+        </div>
       </form>
-    </div>
+      </div>
+    </section>
   `;
 }
 
 function renderImportResultCard(res) {
   return `
-    <div class="card" style="border-color:#15803d;">
-      <div class="card-header">
-        <h2>导入完成（批次 #${res.import_batch_id} · 截止 ${esc(res.data_as_of)}）</h2>
+    <section class="data-panel data-panel-success" aria-label="导入完成结果">
+      <div class="data-panel-header">
+        <div class="data-panel-title">导入完成（批次 #${res.import_batch_id} · 截止 ${esc(res.data_as_of)}）</div>
         <span class="badge badge-ok">新建 ${res.created_count} / 更新 ${res.updated_count} · ${esc(res.data_source_trust)}</span>
       </div>
-      ${res.warnings.length ? `<div class="banner banner-yellow"><ul>${res.warnings.map((message) => `<li>${esc(message)}</li>`).join("")}</ul></div>` : ""}
+      ${res.warnings.length ? `<div class="panel-body"><div class="banner banner-yellow"><ul>${res.warnings.map((message) => `<li>${esc(message)}</li>`).join("")}</ul></div></div>` : ""}
       <div class="table-wrap">
-        <table>
+        <table class="data-table">
           <thead><tr><th>项目名称 / 编号</th><th>最新风险等级</th><th>当前位置与缺项</th><th>较上期变化</th><th>操作</th></tr></thead>
           <tbody>
             ${(res.projects || []).map((p) => `<tr>
@@ -724,6 +738,6 @@ function renderImportResultCard(res) {
           </tbody>
         </table>
       </div>
-    </div>
+    </section>
   `;
 }

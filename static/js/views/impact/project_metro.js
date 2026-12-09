@@ -25,15 +25,15 @@ function openNodeDrawer(page, node, nodeMap, edges) {
   const related = edges.filter((e) => e.source === node.id || e.target === node.id);
 
   const bodyHtml = `
-    ${node.fact ? `<div class="drawer-verdict" style="margin:0;">${esc(node.fact)}</div>` : ""}
-    <dl style="display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px 14px;margin:0;font-size:13px;">
-      ${fields.map(([k, v]) => `<dt class="muted" style="margin:0;">${esc(k)}</dt><dd style="margin:0;font-weight:500;">${esc(v)}</dd>`).join("")}
+    ${node.fact ? `<div class="drawer-verdict drawer-verdict-flush">${esc(node.fact)}</div>` : ""}
+    <dl class="drawer-field-grid">
+      ${fields.map(([k, v]) => `<dt class="muted drawer-field-term">${esc(k)}</dt><dd class="drawer-field-value">${esc(v)}</dd>`).join("")}
     </dl>
     ${
       related.length
-        ? `<div class="sub-panel" style="margin:0;">
+        ? `<div class="sub-panel drawer-subpanel-flush">
             <h4>上下游传导关系（${related.length} 条）</h4>
-            <ul style="margin:0;padding-left:18px;font-size:12.5px;line-height:1.6;">
+            <ul class="drawer-relation-list">
               ${related
                 .map((e) => {
                   const isOut = e.source === node.id;
@@ -45,7 +45,7 @@ function openNodeDrawer(page, node, nodeMap, edges) {
           </div>`
         : ""
     }
-    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
+    <div class="detail-secondary-actions">
       ${node.meta?.attachment_name ? `<a class="btn btn-secondary btn-sm" href="/api/projects/${page.project_id}/evidences/${node.meta.evidence_id}/file" target="_blank" rel="noopener">预览原件</a>` : ""}
       <button type="button" class="btn btn-primary btn-sm" id="btn-drawer-ask-node">让 AI 帮我追问这个卡点</button>
     </div>
@@ -222,8 +222,8 @@ export function renderProjectSection(container, page, switchView, reloadView, sh
         : ""
     }
 
-    <section class="card" style="margin-bottom:14px;">
-      <div class="card-header" style="margin-bottom:12px;">
+    <section class="data-panel">
+      <div class="data-panel-header">
         <div class="corr-project-identity">
           ${alertBadge(page.overall_alert_level || "未评估")}
           <select id="impact-project-picker" class="project-picker-select" aria-label="切换项目">
@@ -236,70 +236,73 @@ export function renderProjectSection(container, page, switchView, reloadView, sh
           </select>
           <span class="help-tip" title="各卡片金额按不同风险口径单独测算，不可直接相加；截止日 ${esc(page.as_of_date)}">?</span>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-          <span class="muted" style="font-size:12px;">PM：${esc(page.project_manager || "-")}</span>
+        <div class="row-actions">
+          <span class="muted data-panel-caption">PM：${esc(page.project_manager || "-")}</span>
           <button type="button" class="btn btn-secondary btn-sm" id="btn-impact-to-detail">查看项目详情</button>
         </div>
       </div>
 
-      <div class="metro-summary-strip">
-        <div class="metro-stat ${summary.affected_receivable > 0 ? "is-danger" : ""}">
-          <span class="metro-stat-label">当前被卡住的回款</span>
-          <span class="metro-stat-value ${summary.affected_receivable > 0 ? "text-red" : ""}">${fmtMoney(summary.affected_receivable)}</span>
-          <span class="metro-stat-sub">${summary.affected_receivable > 0 ? "解决前置卡点才能收回" : "暂无被阻塞回款"}</span>
+      <div class="data-panel-body">
+        <div class="metro-summary-strip">
+          <div class="metro-stat ${summary.affected_receivable > 0 ? "is-danger" : ""}">
+            <span class="metro-stat-label">当前被卡住的回款</span>
+            <span class="metro-stat-value ${summary.affected_receivable > 0 ? "text-red" : ""}">${fmtMoney(summary.affected_receivable)}</span>
+            <span class="metro-stat-sub">${summary.affected_receivable > 0 ? "解决前置卡点才能收回" : "暂无被阻塞回款"}</span>
+          </div>
+          <div class="metro-stat ${blockerCount > 0 ? "is-danger" : pending.length > 0 ? "is-warn" : ""}">
+            <span class="metro-stat-label">明确卡点</span>
+            <span class="metro-stat-value ${blockerCount > 0 ? "text-red" : ""}">${blockerCount} 处</span>
+            <span class="metro-stat-sub">${blockedPaths.length ? `图内 ${blockedPaths.length} 条红线阻塞` : (pending.length ? `另有 ${pending.length} 条待核实线索` : "无其他待核实线索")}</span>
+          </div>
+          <div class="metro-stat ${variance > 0 ? "is-warn" : ""}">
+            <span class="metro-stat-label">预计成本偏差</span>
+            <span class="metro-stat-value ${variance > 0 ? "text-red" : ""}">${variance == null ? "待补数" : (variance > 0 ? "+" : "") + fmtMoney(variance)}</span>
+            <span class="metro-stat-sub">${variance == null ? "缺剩余成本估算" : variance > 0 ? "按目前节奏将超预算" : "目前在预算控制内"}</span>
+          </div>
         </div>
-        <div class="metro-stat ${blockerCount > 0 ? "is-danger" : pending.length > 0 ? "is-warn" : ""}">
-          <span class="metro-stat-label">明确卡点</span>
-          <span class="metro-stat-value ${blockerCount > 0 ? "text-red" : ""}">${blockerCount} 处</span>
-          <span class="metro-stat-sub">${blockedPaths.length ? `图内 ${blockedPaths.length} 条红线阻塞` : (pending.length ? `另有 ${pending.length} 条待核实线索` : "无其他待核实线索")}</span>
-        </div>
-        <div class="metro-stat ${variance > 0 ? "is-warn" : ""}">
-          <span class="metro-stat-label">预计成本偏差</span>
-          <span class="metro-stat-value ${variance > 0 ? "text-red" : ""}">${variance == null ? "待补数" : (variance > 0 ? "+" : "") + fmtMoney(variance)}</span>
-          <span class="metro-stat-sub">${variance == null ? "缺剩余成本估算" : variance > 0 ? "按目前节奏将超预算" : "目前在预算控制内"}</span>
-        </div>
-      </div>
 
-      <div class="card-header" style="margin:6px 0 10px;">
-        <div>
-          <h3 style="margin:0;font-size:15px;">卡点因果线路图</h3>
-          <p class="muted" style="margin:2px 0 0;font-size:12px;">从左到右看「原因 → 卡在哪个环节 → 影响多少钱」，点击任意站点查看条款和追问话术</p>
+        <div class="card-header">
+          <div>
+            <h3 class="data-panel-title">卡点因果线路图</h3>
+            <p class="muted data-panel-caption">从左到右看「原因 → 卡在哪个环节 → 影响多少钱」，点击任意站点查看条款和追问话术</p>
+          </div>
+          <label class="metro-edge-toggle">
+            <input type="checkbox" id="chk-show-all-edges" ${showAllEdges ? "checked" : ""} />
+            <span>显示正常路径（${edges.length}）</span>
+          </label>
         </div>
-        <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);cursor:pointer;">
-          <input type="checkbox" id="chk-show-all-edges" ${showAllEdges ? "checked" : ""} />
-          <span>显示正常路径（${edges.length}）</span>
-        </label>
-      </div>
 
-      ${
-        paths.length
-          ? `<div class="metro-board" id="metro-board">
-              ${renderMetroLinesHtml(primaryPaths, null)}
-            </div>
-            ${
-              extraPaths.length
-                ? `<details class="compact-disclosure" style="margin-top:10px;">
-                    <summary class="muted" style="font-size:12.5px;">展开其余 ${extraPaths.length} 条因果路径</summary>
-                    <div class="metro-board" id="metro-board-extra" style="margin-top:10px;">
-                      ${renderMetroLinesHtml(extraPaths, null)}
-                    </div>
-                  </details>`
-                : ""
-            }`
-          : `<div class="corr-clear-strip">✓ 当前项目没有卡住的风险传导链${edges.length ? "（勾选右上角可看正常合同路径）" : ""}。</div>`
-      }
+        ${
+          paths.length
+            ? `<div class="metro-board" id="metro-board">
+                ${renderMetroLinesHtml(primaryPaths, null)}
+              </div>
+              ${
+                extraPaths.length
+                  ? `<details class="compact-disclosure">
+                      <summary class="muted data-panel-caption">展开其余 ${extraPaths.length} 条因果路径</summary>
+                      <div class="metro-board metro-extra-board" id="metro-board-extra">
+                        ${renderMetroLinesHtml(extraPaths, null)}
+                      </div>
+                    </details>`
+                  : ""
+              }`
+            : `<div class="corr-clear-strip">✓ 当前项目没有卡住的风险传导链${edges.length ? "（勾选右上角可看正常合同路径）" : ""}。</div>`
+        }
+      </div>
     </section>
 
     ${
       confirmed.length
-        ? `<section class="card" style="margin-bottom:14px;">
-            <div class="card-header" style="margin-bottom:10px;">
-              <h3 style="margin:0;font-size:15px;">当下最该先办的 ${confirmed.length} 件事</h3>
+        ? `<section class="data-panel">
+            <div class="data-panel-header">
+              <h3 class="data-panel-title">当下最该先办的 ${confirmed.length} 件事</h3>
               <span class="badge badge-红">已有合同/制度依据</span>
             </div>
-            <div class="corr-tier-list">
-              ${confirmed
-                .map((c, i) => `
+            <div class="data-panel-body">
+              <div class="corr-tier-list">
+                ${confirmed
+                  .map((c, i) => `
                   <article class="corr-blocker-card">
                     <div class="corr-item-head">
                       <div class="corr-item-tags">
@@ -314,7 +317,8 @@ export function renderProjectSection(container, page, switchView, reloadView, sh
                     </div>
                   </article>
                 `)
-                .join("")}
+                  .join("")}
+              </div>
             </div>
           </section>`
         : ""
@@ -328,10 +332,10 @@ export function renderProjectSection(container, page, switchView, reloadView, sh
               ${pending
                 .map(
                   (c) => `
-                  <div class="corr-ref-row" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-                    <div style="min-width:0;flex:1;">
+                  <div class="corr-ref-row corr-ref-row-split">
+                    <div class="corr-ref-row-main">
                       <strong>${esc(c.pattern)}</strong>
-                      <p class="corr-ref-note" style="margin-top:3px;">${esc(formatPlainFactSentence(c))}</p>
+                      <p class="corr-ref-note">${esc(formatPlainFactSentence(c))}</p>
                     </div>
                     <button type="button" class="btn btn-ghost btn-sm" data-open-corr-drawer="${correlations.indexOf(c)}">核查要点 ›</button>
                   </div>
@@ -353,7 +357,7 @@ export function renderProjectSection(container, page, switchView, reloadView, sh
                   (chain) => `
                   <article class="impact-chain-card">
                     <strong>${esc(chain.trigger)}</strong> · <span class="badge ${chain.blocked ? "badge-红" : "badge-黄"}">${chain.blocked ? "阻塞" : "待核实"}</span>
-                    <ol style="padding-left:20px;margin:6px 0 0;font-size:12.5px;">${chain.steps.map((item) => `<li>${esc(item)}</li>`).join("")}</ol>
+                    <ol class="impact-chain-ordered-steps">${chain.steps.map((item) => `<li>${esc(item)}</li>`).join("")}</ol>
                   </article>
                 `
                 )
@@ -414,12 +418,12 @@ export function renderProjectSection(container, page, switchView, reloadView, sh
         subtitle: `${page.project_name} · ${item.category || "卡点核查"}`,
         badgeHtml: `<span class="badge ${item.certainty === "已确认阻塞" ? "badge-红" : "badge-黄"}">${esc(item.certainty)}</span>`,
         bodyHtml: `
-          <div class="drawer-verdict" style="margin:0;">${esc(formatPlainFactSentence(item))}</div>
-          ${item.hypothesis_to_verify ? `<div class="sub-panel" style="margin:0;"><h4>需要核对什么</h4><p style="margin:0;font-size:13px;">${esc(item.hypothesis_to_verify)}</p></div>` : ""}
-          <dl style="display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px 14px;margin:0;font-size:13px;">
-            <dt class="muted" style="margin:0;">建议动作</dt><dd style="margin:0;font-weight:600;">${esc(item.verify_direction || "—")}</dd>
-            <dt class="muted" style="margin:0;">责任人</dt><dd style="margin:0;">${esc(item.owner || "—")}</dd>
-            <dt class="muted" style="margin:0;">制度条款</dt><dd style="margin:0;">${esc(item.policy_clause || "《销售项目管理办法》")}</dd>
+          <div class="drawer-verdict drawer-verdict-flush">${esc(formatPlainFactSentence(item))}</div>
+          ${item.hypothesis_to_verify ? `<div class="sub-panel drawer-subpanel-flush"><h4>需要核对什么</h4><p class="corr-plain-fact">${esc(item.hypothesis_to_verify)}</p></div>` : ""}
+          <dl class="drawer-field-grid">
+            <dt class="muted drawer-field-term">建议动作</dt><dd class="drawer-field-value drawer-field-value-strong">${esc(item.verify_direction || "—")}</dd>
+            <dt class="muted drawer-field-term">责任人</dt><dd class="drawer-field-value">${esc(item.owner || "—")}</dd>
+            <dt class="muted drawer-field-term">制度条款</dt><dd class="drawer-field-value">${esc(item.policy_clause || "《销售项目管理办法》")}</dd>
           </dl>
           <button type="button" class="btn btn-primary btn-sm" id="btn-drawer-ask-corr">让 AI 生成追问清单</button>
         `,

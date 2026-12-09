@@ -12,7 +12,7 @@ export async function renderSettlementView() {
     state.selectedProjectId = prefer ? prefer.project.id : null;
   }
   if (!state.selectedProjectId) {
-    document.getElementById("view-settlement").innerHTML = `<div class="card">暂无已立项项目。</div>`;
+    document.getElementById("view-settlement").innerHTML = `<div class="data-panel"><div class="empty-state">暂无已立项项目。</div></div>`;
     return;
   }
 
@@ -25,85 +25,95 @@ export async function renderSettlementView() {
   const el = document.getElementById("view-settlement");
 
   el.innerHTML = `
-    <div class="card" style="padding:12px 16px;">
-      <div class="filter-bar" style="margin-bottom:0; justify-content:space-between;">
-        <div style="display:flex; gap:10px; align-items:center;">
-          <strong>选择决算项目：</strong>
-          <select id="settlement-project-picker" style="min-width:300px;">
-            ${candidates.map((x) => `<option value="${x.project.id}" ${x.project.id === p.id ? "selected" : ""}>[${esc(x.project.project_code)}] ${esc(x.project.name)} (${esc(x.project.status)})</option>`).join("")}
-          </select>
-          <span class="badge ${p.status === "决算中" || p.status === "已关闭" ? "badge-sealed" : "badge-status"}">${esc(p.status)}</span>
+    <div class="page-stack settlement-page">
+      <section class="filter-panel" aria-label="决算项目选择">
+        <div class="filter-grid">
+          <div class="filter-field filter-field-wide">
+            <label for="settlement-project-picker">选择决算项目：</label>
+            <select id="settlement-project-picker">
+              ${candidates.map((x) => `<option value="${x.project.id}" ${x.project.id === p.id ? "selected" : ""}>[${esc(x.project.project_code)}] ${esc(x.project.name)} (${esc(x.project.status)})</option>`).join("")}
+            </select>
+            <span class="badge ${p.status === "决算中" || p.status === "已关闭" ? "badge-sealed" : "badge-status"}">${esc(p.status)}</span>
+          </div>
         </div>
-        <div style="display:flex; gap:8px;">
-          ${(p.status === "已立项执行" || p.status === "验收中") ? `<button class="btn btn-danger btn-sm" id="btn-seal-settlement">进入决算封口（第50条）</button>` : ""}
-          ${p.status === "决算中" ? `<button class="btn btn-primary btn-sm" id="btn-close-project">执行项目关闭（第51条）</button>` : ""}
-        </div>
+        ${(p.status === "已立项执行" || p.status === "验收中" || p.status === "决算中") ? `
+          <div class="filter-footer">
+            <div class="filter-footer-actions">
+              ${(p.status === "已立项执行" || p.status === "验收中") ? `<button class="btn btn-danger btn-sm" id="btn-seal-settlement">进入决算封口（第50条）</button>` : ""}
+              ${p.status === "决算中" ? `<button class="btn btn-primary btn-sm" id="btn-close-project">执行项目关闭（第51条）</button>` : ""}
+            </div>
+          </div>
+        ` : ""}
+      </section>
+
+      <div class="kpi-grid">
+        <div class="kpi-card info"><div class="kpi-label">合同金额 / 已确认收入</div><div class="kpi-value">${fmtMoney(m.contract_amount)}</div><div class="kpi-sub">已确认收入 ${fmtMoney(m.recognized_revenue)}</div></div>
+        <div class="kpi-card"><div class="kpi-label">累计实际成本 / EAC</div><div class="kpi-value">${fmtMoney(m.actual_cost)}</div><div class="kpi-sub">目标成本 ${fmtMoney(m.target_cost)}</div></div>
+        <div class="kpi-card ${m.uncollected_amount > 0 ? "warn" : "ok"}"><div class="kpi-label">已回款 / 未收余额</div><div class="kpi-value">${fmtMoney(m.received_amount)}</div><div class="kpi-sub">未收余额 ${fmtMoney(m.uncollected_amount)}（回款率 ${m.collection_rate_pct}%）</div></div>
+        <div class="kpi-card ok"><div class="kpi-label">决算利润 / 决算毛利率</div><div class="kpi-value">${fmtMoney(s.final_profit)}</div><div class="kpi-sub">决算毛利率 ${s.final_margin_rate}%</div></div>
       </div>
-    </div>
 
-    <div class="kpi-grid">
-      <div class="kpi-card info"><div class="kpi-label">合同金额 / 已确认收入</div><div class="kpi-value">${fmtMoney(m.contract_amount)}</div><div class="kpi-sub">已确认收入 ${fmtMoney(m.recognized_revenue)}</div></div>
-      <div class="kpi-card"><div class="kpi-label">累计实际成本 / EAC</div><div class="kpi-value">${fmtMoney(m.actual_cost)}</div><div class="kpi-sub">目标成本 ${fmtMoney(m.target_cost)}</div></div>
-      <div class="kpi-card ${m.uncollected_amount > 0 ? "warn" : "ok"}"><div class="kpi-label">已回款 / 未收余额</div><div class="kpi-value">${fmtMoney(m.received_amount)}</div><div class="kpi-sub">未收余额 ${fmtMoney(m.uncollected_amount)}（回款率 ${m.collection_rate_pct}%）</div></div>
-      <div class="kpi-card ok"><div class="kpi-label">决算利润 / 决算毛利率</div><div class="kpi-value">${fmtMoney(s.final_profit)}</div><div class="kpi-sub">决算毛利率 ${s.final_margin_rate}%</div></div>
-    </div>
-
-    <div class="card">
-      <div class="card-header">
-        <h2>验收、决算核算、利润偏差归因（附件 17）与归档清单</h2>
-        <button type="button" class="btn btn-secondary btn-sm" id="btn-ai-settlement-review">AI 起草决算复盘摘要</button>
-      </div>
-      <div id="settlement-ai-review-box" class="ai-advice-card" style="display:none;"></div>
-      <form id="form-settlement">
-        <div class="form-grid">
-          <div class="form-field"><label>内部预验收状态</label>
-            <select name="pre_acceptance_status">${["未开始", "待整改", "已通过"].map((v) => `<option value="${v}" ${s.pre_acceptance_status === v ? "selected" : ""}>${v}</option>`).join("")}</select>
-          </div>
-          <div class="form-field"><label>客户正式验收状态</label>
-            <select name="final_acceptance_status">${["未开始", "待整改", "已通过"].map((v) => `<option value="${v}" ${s.final_acceptance_status === v ? "selected" : ""}>${v}</option>`).join("")}</select>
-          </div>
-          <div class="form-field"><label>项目决算报告状态</label>
-            <select name="settlement_status">${["未开始", "核算中", "已完成"].map((v) => `<option value="${v}" ${s.settlement_status === v ? "selected" : ""}>${v}</option>`).join("")}</select>
-          </div>
-          <div class="form-field"><label>决算最终收入（元）</label><input name="final_revenue" type="number" step="0.01" value="${s.final_revenue || m.recognized_revenue || m.contract_amount}" /></div>
-          <div class="form-field"><label>决算最终成本（元）</label><input name="final_cost" type="number" step="0.01" value="${s.final_cost || m.actual_cost}" /></div>
-          <div class="form-field" style="justify-content:center;"><label><input type="checkbox" name="receivable_cleared" ${s.receivable_cleared ? "checked" : ""} /> 确认回款已结清</label></div>
+      <section class="data-panel form-panel" aria-label="决算核算与归档">
+        <div class="data-panel-header">
+          <div class="data-panel-title">验收、决算核算、利润偏差归因（附件 17）与归档清单</div>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-ai-settlement-review">AI 起草决算复盘摘要</button>
         </div>
+        <div class="panel-body">
+          <div id="settlement-ai-review-box" class="ai-advice-card is-collapsed"></div>
+          <form id="form-settlement">
+            <div class="form-grid">
+              <div class="form-field"><label>内部预验收状态</label>
+                <select name="pre_acceptance_status">${["未开始", "待整改", "已通过"].map((v) => `<option value="${v}" ${s.pre_acceptance_status === v ? "selected" : ""}>${v}</option>`).join("")}</select>
+              </div>
+              <div class="form-field"><label>客户正式验收状态</label>
+                <select name="final_acceptance_status">${["未开始", "待整改", "已通过"].map((v) => `<option value="${v}" ${s.final_acceptance_status === v ? "selected" : ""}>${v}</option>`).join("")}</select>
+              </div>
+              <div class="form-field"><label>项目决算报告状态</label>
+                <select name="settlement_status">${["未开始", "核算中", "已完成"].map((v) => `<option value="${v}" ${s.settlement_status === v ? "selected" : ""}>${v}</option>`).join("")}</select>
+              </div>
+              <div class="form-field"><label>决算最终收入（元）</label><input name="final_revenue" type="number" step="0.01" value="${s.final_revenue || m.recognized_revenue || m.contract_amount}" /></div>
+              <div class="form-field"><label>决算最终成本（元）</label><input name="final_cost" type="number" step="0.01" value="${s.final_cost || m.actual_cost}" /></div>
+              <div class="form-field form-field-check"><label><input type="checkbox" name="receivable_cleared" ${s.receivable_cleared ? "checked" : ""} /> 确认回款已结清</label></div>
+            </div>
 
-        <h3 style="margin:16px 0 6px;">利润偏差归因勾选（附件 17）</h3>
-        <div id="settlement-pvr-group" style="display:flex; gap:14px; flex-wrap:wrap; margin-bottom:14px;">
-          ${allReasons.map((r) => `<label style="display:flex; align-items:center; gap:5px; padding:5px 10px; border:1px solid var(--border); border-radius:6px; background:#f8fafc;">
-            <input type="checkbox" data-pvr="${esc(r)}" ${selectedReasons.has(r) ? "checked" : ""} /><span>${esc(r)}</span>
-          </label>`).join("")}
-        </div>
+            <h3 class="form-section-title">利润偏差归因勾选（附件 17）</h3>
+            <div id="settlement-pvr-group" class="checklist-grid">
+              ${allReasons.map((r) => `<label class="check-item">
+                <input type="checkbox" data-pvr="${esc(r)}" ${selectedReasons.has(r) ? "checked" : ""} /><span>${esc(r)}</span>
+              </label>`).join("")}
+            </div>
 
-        <div class="form-grid">
-          <label class="form-field">内部预验收实际日<input type="date" name="pre_acceptance_date" value="${esc(s.pre_acceptance_date || "")}" /></label>
-          <label class="form-field">客户正式验收实际日<input type="date" name="final_acceptance_date" value="${esc(s.final_acceptance_date || "")}" /></label>
-          <label class="form-field">实际决算完成日<input type="date" name="settlement_completed_date" value="${esc(s.settlement_completed_date || "")}" /></label>
-          <label class="form-field">全套归档实际日<input type="date" name="archive_completed_date" value="${esc(s.archive_completed_date || "")}" /></label>
-        </div>
-        <h3 style="margin:14px 0 6px;">决算归档清单勾选（第 50/53 条 · 需全部勾选方可正常关闭）</h3>
-        <div class="checklist-grid">
-          ${s.archive_checklist.map((item, idx) => `<label class="check-item"><input type="checkbox" data-arch-idx="${idx}" ${item.checked ? "checked" : ""} /><span>${esc(item.label)}</span></label>`).join("")}
-        </div>
+            <div class="form-grid">
+              <label class="form-field">内部预验收实际日<input type="date" name="pre_acceptance_date" value="${esc(s.pre_acceptance_date || "")}" /></label>
+              <label class="form-field">客户正式验收实际日<input type="date" name="final_acceptance_date" value="${esc(s.final_acceptance_date || "")}" /></label>
+              <label class="form-field">实际决算完成日<input type="date" name="settlement_completed_date" value="${esc(s.settlement_completed_date || "")}" /></label>
+              <label class="form-field">全套归档实际日<input type="date" name="archive_completed_date" value="${esc(s.archive_completed_date || "")}" /></label>
+            </div>
+            <h3 class="form-section-title">决算归档清单勾选（第 50/53 条 · 需全部勾选方可正常关闭）</h3>
+            <div class="checklist-grid">
+              ${s.archive_checklist.map((item, idx) => `<label class="check-item"><input type="checkbox" data-arch-idx="${idx}" ${item.checked ? "checked" : ""} /><span>${esc(item.label)}</span></label>`).join("")}
+            </div>
 
-        <div class="form-field" style="margin-bottom:12px;">
-          <label><input type="checkbox" name="typical_project" ${s.typical_project ? "checked" : ""} /> 典型项目</label>
-          <label>项目经营复盘要点（第 52 条 · 重大与典型项目必做）</label>
-          <textarea id="settlement-retro-notes" name="retrospective_notes" rows="4" placeholder="记录盈利情况、成本管控问题、回款问题与流程改进建议">${esc(s.retrospective_notes)}</textarea>
-        </div>
+            <div class="form-grid">
+              <div class="form-field form-field-full">
+                <label><input type="checkbox" name="typical_project" ${s.typical_project ? "checked" : ""} /> 典型项目</label>
+                <label>项目经营复盘要点（第 52 条 · 重大与典型项目必做）</label>
+                <textarea id="settlement-retro-notes" name="retrospective_notes" rows="4" placeholder="记录盈利情况、成本管控问题、回款问题与流程改进建议">${esc(s.retrospective_notes)}</textarea>
+              </div>
+            </div>
 
-        <div class="sub-panel">
-          <h3>异常关闭专项 / 总经理办公会审批通道（第 10/51 条）</h3>
-          <div class="form-grid">
-            <div class="form-field" style="justify-content:center;"><label><input type="checkbox" name="abnormal_close_approved" ${s.abnormal_close_approved ? "checked" : ""} /> 已获公司专项 / 总经理办公会异常关闭审批</label></div>
-            <div class="form-field"><label>异常关闭审批依据</label><input name="abnormal_close_reason" value="${esc(s.abnormal_close_reason)}" placeholder="例如：经总经理办公会纪要批准转法务追偿并异常关闭" /></div>
-          </div>
-        </div>
+            <div class="sub-panel">
+              <h3>异常关闭专项 / 总经理办公会审批通道（第 10/51 条）</h3>
+              <div class="form-grid">
+                <div class="form-field form-field-check"><label><input type="checkbox" name="abnormal_close_approved" ${s.abnormal_close_approved ? "checked" : ""} /> 已获公司专项 / 总经理办公会异常关闭审批</label></div>
+                <div class="form-field"><label>异常关闭审批依据</label><input name="abnormal_close_reason" value="${esc(s.abnormal_close_reason)}" placeholder="例如：经总经理办公会纪要批准转法务追偿并异常关闭" /></div>
+              </div>
+            </div>
 
-        <div style="margin-top:14px;"><button class="btn btn-primary" type="submit">保存决算与归档记录</button></div>
-      </form>
+            <div class="form-actions"><button class="btn btn-primary" type="submit">保存决算与归档记录</button></div>
+          </form>
+        </div>
+      </section>
     </div>
   `;
 
@@ -118,7 +128,7 @@ export async function renderSettlementView() {
     btn.disabled = true;
     btn.textContent = "正在起草复盘摘要...";
     box.style.display = "block";
-    box.innerHTML = `<p class="muted" style="margin:0;">正在汇总该项目收支毛利、成本分项偏差与回款数据起草复盘初稿...</p>`;
+    box.innerHTML = `<div class="muted">正在汇总该项目收支毛利、成本分项偏差与回款数据起草复盘初稿...</div>`;
     try {
       const res = await api(`/api/ai/settlement-review/${p.id}`, { method: "POST" });
       const modeLabel = `DeepSeek · ${esc(res.model)}`;
@@ -130,7 +140,7 @@ export async function renderSettlementView() {
       const sug = res.suggested_settlement || null;
       box.innerHTML = `
         <div class="ai-advice-header">
-          <div style="display:flex; gap:8px; align-items:center;">
+          <div class="ai-meta-group">
             <span class="badge ${modeCls}">${modeLabel}</span>
             ${latencyText ? `<span class="muted">${latencyText}</span>` : ""}
           </div>
@@ -158,7 +168,7 @@ export async function renderSettlementView() {
         });
       }
     } catch (err) {
-      box.innerHTML = `<div class="banner banner-red" style="margin:0;">${esc(err.message)}</div>`;
+      box.innerHTML = `<div class="banner banner-red banner-flush">${esc(err.message)}</div>`;
       toast(err.message, "err");
     } finally {
       btn.disabled = false;

@@ -104,48 +104,51 @@ function renderPortfolioDimensionPanel(panelEl, dimKey, data, reloadView) {
 
   if (!items.length) {
     panelEl.innerHTML = `
-      <div class="card-header" style="margin-bottom:8px;">
-        <h2 style="margin:0;font-size:15.5px;">${esc(meta.label)} <span class="help-tip" title="${esc(meta.help)}">?</span></h2>
+      <div class="data-panel-header">
+        <h2 class="data-panel-title">${esc(meta.label)} <span class="help-tip" title="${esc(meta.help)}">?</span></h2>
         <span class="badge badge-ok">全部正常</span>
       </div>
-      <div class="corr-clear-strip">✓ 这一项目前干干净净，没有跨项目异常。</div>
+      <div class="data-panel-body">
+        <div class="corr-clear-strip">✓ 这一项目前干干净净，没有跨项目异常。</div>
+      </div>
     `;
     return;
   }
 
   const topItems = items.slice(0, 6);
-  const chartHeight = Math.max(170, topItems.length * 36 + 34);
 
   panelEl.innerHTML = `
-    <div class="card-header" style="margin-bottom:12px;">
-      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-        <h2 style="margin:0;font-size:15.5px;">${esc(meta.label)}</h2>
+    <div class="data-panel-header">
+      <h2 class="data-panel-title corr-item-tags">
+        <span>${esc(meta.label)}</span>
         <span class="help-tip" title="${esc(meta.help)}">?</span>
         <span class="badge badge-${esc(items[0].severity || "橙")}">共 ${items.length} 项</span>
-      </div>
-      <span class="muted" style="font-size:12px;">点击左侧柱子或条目，右侧直接看涉及哪些项目 · 截止 ${esc(data.as_of_date)}</span>
+      </h2>
+      <span class="data-panel-caption">点击左侧柱子或条目，右侧直接看涉及哪些项目 · 截止 ${esc(data.as_of_date)}</span>
     </div>
 
-    <div class="spot-split">
-      <div>
-        <div id="portfolio-rank-chart" style="width:100%;height:${chartHeight}px;" role="img" aria-label="${esc(meta.label)}排行图"></div>
-        <div class="spot-rank-list" id="portfolio-rank-list">
-          ${topItems
-            .map(
-              (it, i) => `
+    <div class="data-panel-body">
+      <div class="spot-split">
+        <div>
+          <div id="portfolio-rank-chart" class="chart-box chart-box-sm" role="img" aria-label="${esc(meta.label)}排行图"></div>
+          <div class="spot-rank-list" id="portfolio-rank-list">
+            ${topItems
+              .map(
+                (it, i) => `
               <button type="button" class="spot-rank-btn ${i === 0 ? "is-active" : ""}" data-rank-idx="${i}" title="${esc(it.label)}">
-                <span style="display:flex;align-items:center;gap:6px;min-width:0;">
+                <span class="corr-item-tags">
                   <span class="badge badge-${esc(it.severity)}">${esc(it.severity)}</span>
-                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(it.label)}</span>
+                  <span class="spot-rank-text">${esc(it.label)}</span>
                 </span>
-                <span class="num muted" style="flex-shrink:0;">${esc(it.valueLabel)}</span>
+                <span class="num muted spot-rank-value">${esc(it.valueLabel)}</span>
               </button>
             `
-            )
-            .join("")}
+              )
+              .join("")}
+          </div>
         </div>
+        <div class="spot-detail-box" id="portfolio-detail-box"></div>
       </div>
-      <div class="spot-detail-box" id="portfolio-detail-box"></div>
     </div>
   `;
 
@@ -161,14 +164,14 @@ function renderPortfolioDimensionPanel(panelEl, dimKey, data, reloadView) {
     });
 
     detailBox.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+      <div class="corr-item-head">
         <span class="badge badge-${esc(item.severity)}">${esc(item.severity)}风险</span>
-        ${item.clause ? `<span class="muted" style="font-size:11.5px;">${esc(item.clause)}</span>` : ""}
+        ${item.clause ? `<span class="muted corr-inline-meta">${esc(item.clause)}</span>` : ""}
       </div>
-      <div style="font-size:15px;font-weight:700;line-height:1.4;color:var(--text);">${esc(item.headline)}</div>
-      <p style="margin:0;font-size:12.5px;line-height:1.6;color:var(--text-secondary);">${esc(item.conclusion)}</p>
+      <div class="spot-detail-headline">${esc(item.headline)}</div>
+      <p class="corr-plain-fact">${esc(item.conclusion)}</p>
       <div>
-        <div class="muted" style="font-size:12px;margin-bottom:6px;">点项目卡片，直接看它的卡点线路图：</div>
+        <div class="muted corr-inline-meta spot-detail-hint">点项目卡片，直接看它的卡点线路图：</div>
         <div class="corr-pills">
           ${item.projects.map((p) => projectPillHtml(p.proj, p.extra, dimKey)).join("")}
         </div>
@@ -220,46 +223,54 @@ export function renderPortfolioSection(container, data, reloadView) {
   const activeDim = state.impactPortfolioDim;
 
   container.innerHTML = `
-    ${
-      riskCards.length
-        ? `<div class="spot-grid" role="tablist" aria-label="当前有异常的共性维度">
-            ${riskCards
-              .map((k) => {
-                const selected = k.key === activeDim;
-                return `
-                  <button type="button"
-                    class="spot-card ${selected ? "is-active" : ""}"
-                    role="tab"
-                    aria-selected="${selected}"
-                    data-dim="${k.key}">
-                    <span class="spot-card-head">
-                      <span>${esc(k.label)}</span>
-                      <span class="badge ${k.badge}">有异常</span>
-                    </span>
-                    <span class="spot-card-val ${k.tone}">${esc(k.value)}</span>
-                    <span class="spot-card-sub">${esc(k.sub)}</span>
-                  </button>
-                `;
-              })
-              .join("")}
-          </div>`
-        : `<div class="corr-clear-strip" style="margin-bottom:14px;">✓ 全公司 6 项共性体检全部正常，暂无跨项目系统性雷区。</div>`
-    }
+    <section class="data-panel" aria-label="共性风险维度">
+      <div class="data-panel-header">
+        <div class="data-panel-title">共性风险维度</div>
+        <div class="data-panel-caption">选择维度，下钻查看涉及项目与处置线索</div>
+      </div>
+      <div class="data-panel-body">
+        ${
+          riskCards.length
+            ? `<div class="spot-grid" role="tablist" aria-label="当前有异常的共性维度">
+                ${riskCards
+                  .map((k) => {
+                    const selected = k.key === activeDim;
+                    return `
+                      <button type="button"
+                        class="spot-card ${selected ? "is-active" : ""}"
+                        role="tab"
+                        aria-selected="${selected}"
+                        data-dim="${k.key}">
+                        <span class="spot-card-head">
+                          <span>${esc(k.label)}</span>
+                          <span class="badge ${k.badge}">有异常</span>
+                        </span>
+                        <span class="spot-card-val ${k.tone}">${esc(k.value)}</span>
+                        <span class="spot-card-sub">${esc(k.sub)}</span>
+                      </button>
+                    `;
+                  })
+                  .join("")}
+              </div>`
+            : `<div class="corr-clear-strip">✓ 全公司 6 项共性体检全部正常，暂无跨项目系统性雷区。</div>`
+        }
 
-    ${
-      normalCards.length
-        ? `<div class="spot-normal-bar">
-            <span>✓ 其余 ${normalCards.length} 项目前正常</span>
-            <div class="spot-normal-chips">
-              ${normalCards
-                .map((k) => `<button type="button" class="spot-normal-chip ${k.key === activeDim ? "is-active" : ""}" data-dim="${k.key}">${esc(k.label)}</button>`)
-                .join("")}
-            </div>
-          </div>`
-        : ""
-    }
+        ${
+          normalCards.length
+            ? `<div class="spot-normal-bar">
+                <span>✓ 其余 ${normalCards.length} 项目前正常</span>
+                <div class="spot-normal-chips">
+                  ${normalCards
+                    .map((k) => `<button type="button" class="filter-pill spot-normal-chip ${k.key === activeDim ? "is-active" : ""}" data-dim="${k.key}">${esc(k.label)}</button>`)
+                    .join("")}
+                </div>
+              </div>`
+            : ""
+        }
+      </div>
+    </section>
 
-    <section class="card corr-dim-panel" id="impact-dim-panel"></section>
+    <section class="data-panel corr-dim-panel" id="impact-dim-panel"></section>
   `;
 
   const panelEl = container.querySelector("#impact-dim-panel");

@@ -41,135 +41,158 @@ export async function renderTimesheetView() {
   const el = document.getElementById("view-timesheet");
 
   el.innerHTML = `
-    <div class="banner banner-blue">
-      <span>人工成本核查请在「上传 / 更新 Excel」导入附件 9 和 12。本页用于补录零星工时，归集后按附件 13 累计台账截止日自动去重。</span>
-    </div>
+    <div class="page-stack timesheet-page">
+      <div class="banner banner-blue">
+        <span>人工成本核查请在「上传 / 更新 Excel」导入附件 9 和 12。本页用于补录零星工时，归集后按附件 13 累计台账截止日自动去重。</span>
+      </div>
 
-    <div class="card">
-      <div class="card-header">
-        <h2>手工补录工时</h2>
-        <button class="btn btn-secondary btn-sm" id="btn-add-ts-row">+ 增加一行</button>
-      </div>
-      <div id="ts-quick-rows">
-        ${state.quickRows.map((row, idx) => `<div class="form-grid" style="margin-bottom:10px; align-items:end; border-bottom:1px dashed var(--border); padding-bottom:10px;">
-          <div class="form-field">
-            <label>项目（仅显示已立项在建项目）</label>
-            <select data-qrow="${idx}" data-field="project_id">
-              ${activeProjects.map((x) => {
-                const sel = String(row.project_id) === String(x.project.id) || (!row.project_id && activeProjects[0] === x) ? "selected" : "";
-                return `<option value="${x.project.id}" ${sel}>[${esc(x.project.project_code)}] ${esc(x.project.name)}</option>`;
-              }).join("")}
-            </select>
+      <section class="data-panel form-panel" aria-label="手工补录工时">
+        <div class="data-panel-header">
+          <div class="data-panel-title">手工补录工时</div>
+          <button class="btn btn-secondary btn-sm" id="btn-add-ts-row">+ 增加一行</button>
+        </div>
+        <div class="panel-body">
+          <div id="ts-quick-rows">
+            ${state.quickRows.map((row, idx) => `<div class="form-grid quick-row">
+              <div class="form-field">
+                <label>项目（仅显示已立项在建项目）</label>
+                <select data-qrow="${idx}" data-field="project_id">
+                  ${activeProjects.map((x) => {
+                    const sel = String(row.project_id) === String(x.project.id) || (!row.project_id && activeProjects[0] === x) ? "selected" : "";
+                    return `<option value="${x.project.id}" ${sel}>[${esc(x.project.project_code)}] ${esc(x.project.name)}</option>`;
+                  }).join("")}
+                </select>
+              </div>
+              <div class="form-field"><label>人员（留空默认当前操作人）</label><input data-qrow="${idx}" data-field="employee_name" value="${esc(row.employee_name)}" placeholder="${esc(getOperator())}" /></div>
+              <div class="form-field"><label>人员类别（附件9）</label>
+                <select data-qrow="${idx}" data-field="staff_type">
+                  <option value="自有人员" ${row.staff_type !== "劳务外包" ? "selected" : ""}>自有人员</option>
+                  <option value="劳务外包" ${row.staff_type === "劳务外包" ? "selected" : ""}>劳务外包</option>
+                </select>
+              </div>
+              <div class="form-field"><label>日期</label><input type="date" data-qrow="${idx}" data-field="work_date" value="${esc(row.work_date)}" /></div>
+              <div class="form-field"><label>工时（小时）</label><input type="number" step="0.5" data-qrow="${idx}" data-field="hours" value="${row.hours}" /></div>
+              <div class="form-field"><label>人天单价（元/8h）</label><input type="number" step="50" data-qrow="${idx}" data-field="daily_rate" value="${row.daily_rate}" /></div>
+              <div class="form-field"><label>工作内容</label><input data-qrow="${idx}" data-field="work_content" value="${esc(row.work_content)}" placeholder="当日核心交付内容" /></div>
+              ${state.quickRows.length > 1 ? `<div class="quick-row-actions"><button type="button" class="btn btn-secondary btn-sm" data-del-qrow="${idx}">删行</button></div>` : ""}
+            </div>`).join("")}
           </div>
-          <div class="form-field"><label>人员（留空默认当前操作人）</label><input data-qrow="${idx}" data-field="employee_name" value="${esc(row.employee_name)}" placeholder="${esc(getOperator())}" /></div>
-          <div class="form-field"><label>人员类别（附件9）</label>
-            <select data-qrow="${idx}" data-field="staff_type">
-              <option value="自有人员" ${row.staff_type !== "劳务外包" ? "selected" : ""}>自有人员</option>
-              <option value="劳务外包" ${row.staff_type === "劳务外包" ? "selected" : ""}>劳务外包</option>
-            </select>
-          </div>
-          <div class="form-field"><label>日期</label><input type="date" data-qrow="${idx}" data-field="work_date" value="${esc(row.work_date)}" /></div>
-          <div class="form-field"><label>工时（小时）</label><input type="number" step="0.5" data-qrow="${idx}" data-field="hours" value="${row.hours}" /></div>
-          <div class="form-field"><label>人天单价（元/8h）</label><input type="number" step="50" data-qrow="${idx}" data-field="daily_rate" value="${row.daily_rate}" /></div>
-          <div class="form-field"><label>工作内容</label><input data-qrow="${idx}" data-field="work_content" value="${esc(row.work_content)}" placeholder="当日核心交付内容" /></div>
-          ${state.quickRows.length > 1 ? `<div><button type="button" class="btn btn-secondary btn-sm" data-del-qrow="${idx}">删行</button></div>` : ""}
-        </div>`).join("")}
-      </div>
-      <button class="btn btn-primary" id="btn-submit-ts-batch">批量提交工时</button>
-    </div>
+          <button class="btn btn-primary" id="btn-submit-ts-batch">批量提交工时</button>
+        </div>
+      </section>
 
-    <div class="card">
-      <div class="card-header">
-        <div>
-          <h2>工时审核与成本归集（共 ${allItems.length} 条 · 筛选命中 ${visibleItems.length} · 待审核 ${draftIds.length} · 异常 ${abnormalCount} · 待归集 ${unsettledApproved.length}）</h2>
+      <section class="data-panel" aria-label="工时审核与成本归集">
+        <div class="data-panel-header">
+          <div class="data-panel-title">工时审核与成本归集（共 ${allItems.length} 条 · 筛选命中 ${visibleItems.length} · 待审核 ${draftIds.length} · 异常 ${abnormalCount} · 待归集 ${unsettledApproved.length}）</div>
         </div>
-        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-          <select id="ts-project-filter" style="padding:4px 8px; border:1px solid var(--border-strong); border-radius:6px; font-size:12.5px; max-width:200px;">
-            <option value="">全部项目</option>
-            ${state.projectsCache.map((x) => `<option value="${x.project.id}" ${tsProjectFilter === String(x.project.id) ? "selected" : ""}>[${esc(x.project.project_code || "未编号")}] ${esc(x.project.name)}</option>`).join("")}
-          </select>
-          <select id="ts-status-filter" style="padding:4px 8px; border:1px solid var(--border-strong); border-radius:6px; font-size:12.5px;">
-            <option value="" ${tsStatusFilter === "" ? "selected" : ""}>全部状态 (${allItems.length})</option>
-            <option value="草稿" ${tsStatusFilter === "草稿" ? "selected" : ""}>草稿 (${draftIds.length})</option>
-            <option value="已审核" ${tsStatusFilter === "已审核" ? "selected" : ""}>已审核 (${allItems.filter((t) => t.review_status === "已审核").length})</option>
-            <option value="异常" ${tsStatusFilter === "异常" ? "selected" : ""}>异常 (${abnormalCount})</option>
-          </select>
-          <input id="ts-keyword-filter" value="${esc(tsKeyword)}" placeholder="搜索人员/项目/工作内容..." style="padding:4px 8px; border:1px solid var(--border-strong); border-radius:6px; font-size:12.5px; width:170px;" />
-          <button class="btn btn-success btn-sm" id="btn-approve-all-draft" ${draftIds.length === 0 ? "disabled" : ""}>一键审核全部草稿 (${draftIds.length})</button>
-          <button class="btn btn-primary btn-sm" id="btn-settle-all-approved" ${unsettledApproved.length === 0 ? "disabled" : ""}>一键归集已审核工时入账 (${unsettledApproved.length})</button>
+        <div class="filter-panel filter-panel-flush">
+          <div class="filter-grid">
+            <div class="filter-field filter-field-wide">
+              <label for="ts-project-filter">项目</label>
+              <select id="ts-project-filter">
+                <option value="">全部项目</option>
+                ${state.projectsCache.map((x) => `<option value="${x.project.id}" ${tsProjectFilter === String(x.project.id) ? "selected" : ""}>[${esc(x.project.project_code || "未编号")}] ${esc(x.project.name)}</option>`).join("")}
+              </select>
+            </div>
+            <div class="filter-field">
+              <label for="ts-status-filter">审核状态</label>
+              <select id="ts-status-filter">
+                <option value="" ${tsStatusFilter === "" ? "selected" : ""}>全部状态 (${allItems.length})</option>
+                <option value="草稿" ${tsStatusFilter === "草稿" ? "selected" : ""}>草稿 (${draftIds.length})</option>
+                <option value="已审核" ${tsStatusFilter === "已审核" ? "selected" : ""}>已审核 (${allItems.filter((t) => t.review_status === "已审核").length})</option>
+                <option value="异常" ${tsStatusFilter === "异常" ? "selected" : ""}>异常 (${abnormalCount})</option>
+              </select>
+            </div>
+            <div class="filter-field filter-field-wide">
+              <label for="ts-keyword-filter">关键词</label>
+              <input id="ts-keyword-filter" value="${esc(tsKeyword)}" placeholder="搜索人员/项目/工作内容..." />
+            </div>
+          </div>
+          <div class="filter-footer">
+            <div class="filter-footer-actions">
+              <button class="btn btn-success btn-sm" id="btn-approve-all-draft" ${draftIds.length === 0 ? "disabled" : ""}>一键审核全部草稿 (${draftIds.length})</button>
+              <button class="btn btn-primary btn-sm" id="btn-settle-all-approved" ${unsettledApproved.length === 0 ? "disabled" : ""}>一键归集已审核工时入账 (${unsettledApproved.length})</button>
+            </div>
+          </div>
         </div>
-      </div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>日期</th><th>项目</th><th>人员 / 类别</th><th>工时 / 单价</th><th>分摊快照</th><th>工作内容</th><th>状态</th><th>操作</th></tr></thead>
-          <tbody>
-            ${pageItems.length === 0 ? `<tr><td colspan="8" class="muted">当前筛选状态下无工时记录</td></tr>` :
-              pageItems.map((t) => {
-                const isEditing = editingTsId === t.id;
-                const canEditOrDel = !t.settled_to_ledger && (t.review_status === "草稿" || t.review_status === "异常");
-                if (isEditing && canEditOrDel) {
-                  return `<tr style="background:#eff6ff;">
-                    <td><input type="date" id="edit-ts-date" value="${esc(t.work_date)}" style="width:128px; padding:4px 6px;" /></td>
+        <div class="table-wrap">
+          <table class="data-table timesheet-table">
+            <thead><tr><th>日期</th><th>项目</th><th>人员 / 类别</th><th>工时 / 单价</th><th>分摊快照</th><th>工作内容</th><th>状态</th><th>操作</th></tr></thead>
+            <tbody>
+              ${pageItems.length === 0 ? `<tr><td colspan="8"><div class="empty-state">当前筛选状态下无工时记录</div></td></tr>` :
+                pageItems.map((t) => {
+                  const isEditing = editingTsId === t.id;
+                  const canEditOrDel = !t.settled_to_ledger && (t.review_status === "草稿" || t.review_status === "异常");
+                  if (isEditing && canEditOrDel) {
+                    return `<tr class="is-editing">
+                      <td><input class="table-input" type="date" id="edit-ts-date" value="${esc(t.work_date)}" /></td>
+                      <td><strong>${esc(t.project_name)}</strong><div class="muted">${esc(t.project_code)}</div></td>
+                      <td>
+                        <div class="table-input-stack">
+                          <input class="table-input" type="text" id="edit-ts-emp" value="${esc(t.employee_name)}" />
+                          <select class="table-input" id="edit-ts-type">
+                            <option value="自有人员" ${t.staff_type !== "劳务外包" ? "selected" : ""}>自有人员</option>
+                            <option value="劳务外包" ${t.staff_type === "劳务外包" ? "selected" : ""}>劳务外包</option>
+                          </select>
+                        </div>
+                      </td>
+                      <td>
+                        <div class="table-input-stack">
+                          <label class="table-input-unit"><input class="table-input" type="number" step="0.5" id="edit-ts-hours" value="${t.hours}" title="小时" /><span>h</span></label>
+                          <input class="table-input" type="number" step="50" id="edit-ts-rate" value="${t.daily_rate}" title="人天单价" />
+                        </div>
+                      </td>
+                      <td class="muted">保存后重算</td>
+                      <td><input class="table-input" type="text" id="edit-ts-content" value="${esc(t.work_content)}" /></td>
+                      <td><span class="badge ${t.review_status === "异常" ? "badge-红" : "badge-黄"}">${esc(t.review_status)}</span></td>
+                      <td>
+                        <div class="row-actions row-actions-wrap">
+                          <button class="btn btn-primary btn-sm" data-ts-save="${t.id}">保存</button>
+                          <button class="btn btn-ghost btn-sm" id="btn-ts-cancel-edit">取消</button>
+                        </div>
+                      </td>
+                    </tr>`;
+                  }
+                  return `<tr>
+                    <td>${esc(t.work_date)}</td>
                     <td><strong>${esc(t.project_name)}</strong><div class="muted">${esc(t.project_code)}</div></td>
+                    <td>${esc(t.employee_name)}<div class="muted">${esc(t.staff_type || "自有人员")}</div></td>
+                    <td>${t.hours}h<div class="muted">${t.daily_rate}元/天</div></td>
+                    <td>${fmtFullMoney(t.allocated_cost)}</td>
+                    <td>${esc(t.work_content)}</td>
+                    <td><span class="badge ${t.review_status === "已审核" ? "badge-ok" : t.review_status === "异常" ? "badge-红" : "badge-黄"}">${esc(t.review_status)}</span></td>
                     <td>
-                      <input type="text" id="edit-ts-emp" value="${esc(t.employee_name)}" style="width:92px; padding:4px 6px; margin-bottom:4px;" />
-                      <select id="edit-ts-type" style="width:92px; padding:3px 5px; font-size:12px;">
-                        <option value="自有人员" ${t.staff_type !== "劳务外包" ? "selected" : ""}>自有人员</option>
-                        <option value="劳务外包" ${t.staff_type === "劳务外包" ? "selected" : ""}>劳务外包</option>
-                      </select>
-                    </td>
-                    <td>
-                      <input type="number" step="0.5" id="edit-ts-hours" value="${t.hours}" style="width:68px; padding:4px 6px;" title="小时" />h
-                      <input type="number" step="50" id="edit-ts-rate" value="${t.daily_rate}" style="width:78px; padding:4px 6px; margin-top:4px;" title="人天单价" />
-                    </td>
-                    <td class="muted">保存后重算</td>
-                    <td><input type="text" id="edit-ts-content" value="${esc(t.work_content)}" style="width:160px; padding:4px 6px;" /></td>
-                    <td><span class="badge ${t.review_status === "异常" ? "badge-红" : "badge-黄"}">${esc(t.review_status)}</span></td>
-                    <td>
-                      <button class="btn btn-primary btn-sm" data-ts-save="${t.id}">保存</button>
-                      <button class="btn btn-ghost btn-sm" id="btn-ts-cancel-edit">取消</button>
+                      <div class="row-actions row-actions-wrap">
+                        ${t.review_status === "草稿" ? `
+                          <button class="btn btn-success btn-sm" data-ts-review="${t.id}" data-rstatus="已审核">通过</button>
+                          <button class="btn btn-secondary btn-sm" data-ts-review="${t.id}" data-rstatus="异常">异常</button>
+                        ` : (t.review_status === "异常" ? `
+                          <button class="btn btn-success btn-sm" data-ts-review="${t.id}" data-rstatus="已审核">重审通过</button>
+                          <button class="btn btn-secondary btn-sm" data-ts-review="${t.id}" data-rstatus="草稿">退回草稿</button>
+                        ` : (!t.settled_to_ledger ? `
+                          <button class="btn btn-primary btn-sm" data-ts-settle-proj="${t.project_id}">归集入账</button>
+                        ` : `<span class="muted">已归集入账</span>`))}
+                        ${canEditOrDel ? `
+                          <button class="btn btn-ghost btn-sm" data-ts-edit="${t.id}">编辑</button>
+                          <button class="btn btn-danger btn-sm" data-ts-del="${t.id}" data-ts-desc="${esc(t.employee_name + ' ' + t.work_date + ' ' + t.hours + 'h')}">删</button>
+                        ` : ""}
+                      </div>
                     </td>
                   </tr>`;
-                }
-                return `<tr>
-                  <td>${esc(t.work_date)}</td>
-                  <td><strong>${esc(t.project_name)}</strong><div class="muted">${esc(t.project_code)}</div></td>
-                  <td>${esc(t.employee_name)}<div class="muted">${esc(t.staff_type || "自有人员")}</div></td>
-                  <td>${t.hours}h<div class="muted">${t.daily_rate}元/天</div></td>
-                  <td>${fmtFullMoney(t.allocated_cost)}</td>
-                  <td>${esc(t.work_content)}</td>
-                  <td><span class="badge ${t.review_status === "已审核" ? "badge-ok" : t.review_status === "异常" ? "badge-红" : "badge-黄"}">${esc(t.review_status)}</span></td>
-                  <td>
-                    <div style="display:flex; gap:4px; flex-wrap:wrap;">
-                      ${t.review_status === "草稿" ? `
-                        <button class="btn btn-success btn-sm" data-ts-review="${t.id}" data-rstatus="已审核">通过</button>
-                        <button class="btn btn-secondary btn-sm" data-ts-review="${t.id}" data-rstatus="异常">异常</button>
-                      ` : (t.review_status === "异常" ? `
-                        <button class="btn btn-success btn-sm" data-ts-review="${t.id}" data-rstatus="已审核">重审通过</button>
-                        <button class="btn btn-secondary btn-sm" data-ts-review="${t.id}" data-rstatus="草稿">退回草稿</button>
-                      ` : (!t.settled_to_ledger ? `
-                        <button class="btn btn-primary btn-sm" data-ts-settle-proj="${t.project_id}">归集入账</button>
-                      ` : `<span class="muted">已归集入账</span>`))}
-                      ${canEditOrDel ? `
-                        <button class="btn btn-ghost btn-sm" data-ts-edit="${t.id}">编辑</button>
-                        <button class="btn btn-danger btn-sm" data-ts-del="${t.id}" data-ts-desc="${esc(t.employee_name + ' ' + t.work_date + ' ' + t.hours + 'h')}">删</button>
-                      ` : ""}
-                    </div>
-                  </td>
-                </tr>`;
-              }).join("")}
-          </tbody>
-        </table>
-      </div>
-      ${totalPages > 1 ? `
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:12px; font-size:12.5px;">
-          <span class="muted">第 ${tsPage} / ${totalPages} 页 · 每页 ${TS_PAGE_SIZE} 条</span>
-          <div style="display:flex; gap:6px;">
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-ts-prev" ${tsPage <= 1 ? "disabled" : ""}>上一页</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-ts-next" ${tsPage >= totalPages ? "disabled" : ""}>下一页</button>
-          </div>
+                }).join("")}
+            </tbody>
+          </table>
         </div>
-      ` : ""}
+        ${totalPages > 1 ? `
+          <div class="pagination">
+            <span class="muted">第 ${tsPage} / ${totalPages} 页 · 每页 ${TS_PAGE_SIZE} 条</span>
+            <div class="pagination-actions">
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-ts-prev" ${tsPage <= 1 ? "disabled" : ""}>上一页</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-ts-next" ${tsPage >= totalPages ? "disabled" : ""}>下一页</button>
+            </div>
+          </div>
+        ` : ""}
+      </section>
     </div>
   `;
 

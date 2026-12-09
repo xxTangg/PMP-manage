@@ -1,4 +1,4 @@
-/** 视图：项目台账列表（高频预设筛选胶囊 · 精简 7 列 · 数字右对齐 · 直达异常抽屉或单项目体检） */
+/** 视图：项目台账列表（高频预设筛选 · 精简 7 列 · 数字右对齐 · 直达异常抽屉或单项目体检） */
 
 import { state } from "../state.js?v=2.10.1";
 import { alertBadge, api, esc, fmtMoney } from "../api.js?v=2.5.0";
@@ -46,100 +46,130 @@ export async function renderProjectsList(switchView) {
   const pageItems = filteredItems.slice((projectsPage - 1) * PROJECTS_PAGE_SIZE, projectsPage * PROJECTS_PAGE_SIZE);
 
   el.innerHTML = `
-    <div class="card">
-      <div class="preset-chips" role="tablist" aria-label="快捷筛选">
-        ${[
-          ["all", `全部 (${presetCounts.all})`],
-          ["high_risk", `红橙高风险 (${presetCounts.high_risk})`],
-          ["margin_alert", `毛利异常 (${presetCounts.margin_alert})`],
-          ["overdue", `有逾期回款 (${presetCounts.overdue})`],
-          ["data_gap", `数据待补 (${presetCounts.data_gap})`],
-        ].map(([key, label]) => `<button type="button" class="preset-chip ${activePreset === key ? "active" : ""}" data-proj-preset="${key}">${label}</button>`).join("")}
-      </div>
-
-      <div class="filter-bar">
-        <input id="flt-keyword" placeholder="输入项目名 / 编号 / 经理自动筛选" value="${esc(state.filters.keyword)}" style="min-width:220px;" />
-        <select id="flt-alert">${optHtml(state.meta.alert_levels, state.filters.alert_level, "风险等级")}</select>
-        <select id="flt-business">${optHtml(state.meta.business_types, state.filters.business_type, "业务类型")}</select>
-        <select id="flt-scale">${optHtml(state.meta.scale_levels, state.filters.scale_level, "规模分级")}</select>
-        <select id="flt-status">${optHtml(state.meta.project_statuses, state.filters.status, "项目状态")}</select>
-        <select id="flt-branch">${optHtml([...new Set([...state.meta.branches, state.filters.branch].filter(Boolean))], state.filters.branch, "分支机构")}</select>
-        <button class="btn btn-ghost btn-sm" id="btn-reset-filters">重置</button>
-        <div style="margin-left:auto; display:flex; gap:6px;">
-          <button class="btn btn-secondary btn-sm" id="btn-export-projects-csv">导出台账 CSV</button>
-          <button class="btn btn-secondary btn-sm" id="btn-print-projects">打印 / PDF</button>
+    <div class="page-stack projects-page">
+      <section class="filter-panel" aria-label="项目台账筛选">
+        <div class="preset-chips" role="group" aria-label="快捷筛选">
+          ${[
+            ["all", `全部 (${presetCounts.all})`],
+            ["high_risk", `红橙高风险 (${presetCounts.high_risk})`],
+            ["margin_alert", `毛利异常 (${presetCounts.margin_alert})`],
+            ["overdue", `有逾期回款 (${presetCounts.overdue})`],
+            ["data_gap", `数据待补 (${presetCounts.data_gap})`],
+          ].map(([key, label]) => `<button type="button" class="preset-chip ${activePreset === key ? "active" : ""}" data-proj-preset="${key}" aria-pressed="${activePreset === key}">${label}</button>`).join("")}
         </div>
-      </div>
 
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>项目名称</th>
-              <th>风险等级</th>
-              <th class="num">合同额 / 实际成本</th>
-              <th class="num">预计毛利率</th>
-              <th>较上期变化</th>
-              <th>数据截止 / 完整性</th>
-              <th style="width:148px;">操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${pageItems.length === 0 ? `<tr><td colspan="7"><div class="empty-state">没有匹配当前条件的项目，可点击「重置」查看全部台账。</div></td></tr>` :
-              pageItems.map((item) => {
-                const p = item.project;
-                const m = item.metrics;
-                const gaps = item.data_gaps || [];
-                const findings = item.findings || [];
-                const lc = item.latest_change || null;
-                const trend = lc ? lc.overall_trend : "单期数据";
-                const trendCls = trend.includes("恶化") || trend.includes("新增")
-                  ? "badge-红"
-                  : trend.includes("基线")
-                    ? "badge-橙"
-                    : trend.includes("改善")
-                      ? "badge-ok"
-                      : "badge-status";
-                return `<tr class="clickable" data-open-id="${p.id}">
-                  <td>
-                    <strong>${esc(p.name)}</strong>
-                    <div class="muted">${esc(p.project_code || "待编号")} · ${esc(p.project_manager)} · ${esc(p.branch)} · ${esc(p.status)}</div>
-                  </td>
-                  <td>
-                    ${alertBadge(m.overall_alert_level)}
-                    <div class="muted">${findings.length ? `${findings.length} 项异常` : "无预警"}</div>
-                  </td>
-                  <td class="num">
-                    <div style="font-weight:600;">${fmtMoney(m.contract_amount)}</div>
-                    <div class="muted">实发 ${fmtMoney(m.actual_cost)}${m.eac_reliable ? ` · EAC ${fmtMoney(m.eac_cost)}` : " · 缺ETC"}</div>
-                  </td>
-                  <td class="num ${m.margin_alert ? "text-red" : ""}">
-                    <div style="font-weight:600;">${m.estimated_margin_reliable ? `${m.estimated_margin_rate}%` : `<span class="muted">未评估</span>`}</div>
-                    <div class="muted">控制线 ${m.target_margin_rate}%</div>
-                  </td>
-                  <td><span class="badge ${trendCls}">${esc(trend)}</span></td>
-                  <td>
-                    <div class="num" style="text-align:left;">${esc(m.as_of_date)}</div>
-                    <div class="muted">${gaps.length ? `<span style="color:var(--yellow-fg);">缺 ${gaps.length} 项数据</span>` : "数据完整"}</div>
-                  </td>
-                  <td>
-                    <div style="display:flex; gap:6px;">
-                      <button class="btn btn-secondary btn-sm" data-proj-anom="${p.id}">异常依据</button>
-                      <button class="btn btn-ghost btn-sm" data-proj-detail="${p.id}">体检</button>
-                    </div>
-                  </td>
-                </tr>`;
-              }).join("")}
-          </tbody>
-        </table>
-      </div>
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-top:12px; font-size:12.5px;">
-        <span class="muted">共 ${totalItems} 个项目 · 第 ${projectsPage} / ${totalPages} 页</span>
-        <div style="display:flex; gap:6px;">
-          <button class="btn btn-secondary btn-sm" id="btn-proj-prev" ${projectsPage <= 1 ? "disabled" : ""}>上一页</button>
-          <button class="btn btn-secondary btn-sm" id="btn-proj-next" ${projectsPage >= totalPages ? "disabled" : ""}>下一页</button>
+        <div class="filter-grid">
+          <div class="filter-field filter-field-wide">
+            <label for="flt-keyword">项目关键词</label>
+            <input id="flt-keyword" placeholder="项目名称 / 编号 / 项目经理" value="${esc(state.filters.keyword)}" />
+          </div>
+          <div class="filter-field">
+            <label for="flt-alert">风险等级</label>
+            <select id="flt-alert">${optHtml(state.meta.alert_levels, state.filters.alert_level, "风险等级")}</select>
+          </div>
+          <div class="filter-field">
+            <label for="flt-business">业务类型</label>
+            <select id="flt-business">${optHtml(state.meta.business_types, state.filters.business_type, "业务类型")}</select>
+          </div>
+          <div class="filter-field">
+            <label for="flt-scale">规模分级</label>
+            <select id="flt-scale">${optHtml(state.meta.scale_levels, state.filters.scale_level, "规模分级")}</select>
+          </div>
+          <div class="filter-field">
+            <label for="flt-status">项目状态</label>
+            <select id="flt-status">${optHtml(state.meta.project_statuses, state.filters.status, "项目状态")}</select>
+          </div>
+          <div class="filter-field">
+            <label for="flt-branch">分支机构</label>
+            <select id="flt-branch">${optHtml([...new Set([...state.meta.branches, state.filters.branch].filter(Boolean))], state.filters.branch, "分支机构")}</select>
+          </div>
         </div>
-      </div>
+
+        <div class="filter-footer">
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-reset-filters">重置筛选</button>
+          <div class="filter-footer-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-export-projects-csv">导出台账 CSV</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-print-projects">打印 / PDF</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="data-panel" aria-label="项目台账数据">
+        <div class="data-panel-header">
+          <div class="data-panel-title">项目台账 <span class="count-badge">${totalItems}</span></div>
+          <div class="data-panel-caption">点击项目行查看体检详情</div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table projects-table" aria-label="项目台账列表">
+            <thead>
+              <tr>
+                <th scope="col">项目名称</th>
+                <th scope="col">风险等级</th>
+                <th scope="col" class="num">合同额 / 实际成本</th>
+                <th scope="col" class="num">预计毛利率</th>
+                <th scope="col">较上期变化</th>
+                <th scope="col">数据截止 / 完整性</th>
+                <th scope="col" class="col-actions">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${pageItems.length === 0 ? `<tr><td colspan="7"><div class="empty-state">没有匹配当前条件的项目，可点击「重置筛选」查看全部台账。</div></td></tr>` :
+                pageItems.map((item) => {
+                  const p = item.project;
+                  const m = item.metrics;
+                  const gaps = item.data_gaps || [];
+                  const findings = item.findings || [];
+                  const lc = item.latest_change || null;
+                  const trend = lc ? lc.overall_trend : "单期数据";
+                  const trendCls = trend.includes("恶化") || trend.includes("新增")
+                    ? "badge-红"
+                    : trend.includes("基线")
+                      ? "badge-橙"
+                      : trend.includes("改善")
+                        ? "badge-ok"
+                        : "badge-status";
+                  return `<tr class="clickable" data-open-id="${p.id}">
+                    <td>
+                      <div class="cell-strong">${esc(p.name)}</div>
+                      <div class="muted">${esc(p.project_code || "待编号")} · ${esc(p.project_manager)} · ${esc(p.branch)} · ${esc(p.status)}</div>
+                    </td>
+                    <td>
+                      ${alertBadge(m.overall_alert_level)}
+                      <div class="muted">${findings.length ? `${findings.length} 项异常` : "无预警"}</div>
+                    </td>
+                    <td class="num">
+                      <div class="cell-strong">${fmtMoney(m.contract_amount)}</div>
+                      <div class="muted">实发 ${fmtMoney(m.actual_cost)}${m.eac_reliable ? ` · EAC ${fmtMoney(m.eac_cost)}` : " · 缺ETC"}</div>
+                    </td>
+                    <td class="num ${m.margin_alert ? "text-red" : ""}">
+                      <div class="cell-strong">${m.estimated_margin_reliable ? `${m.estimated_margin_rate}%` : `<span class="muted">未评估</span>`}</div>
+                      <div class="muted">控制线 ${m.target_margin_rate}%</div>
+                    </td>
+                    <td><span class="badge ${trendCls}">${esc(trend)}</span></td>
+                    <td>
+                      <div class="cell-strong">${esc(m.as_of_date)}</div>
+                      <div class="muted">${gaps.length ? `<span class="text-orange">缺 ${gaps.length} 项数据</span>` : "数据完整"}</div>
+                    </td>
+                    <td>
+                      <div class="row-actions">
+                        <button type="button" class="link-action" data-proj-anom="${p.id}">异常依据</button>
+                        <button type="button" class="link-action" data-proj-detail="${p.id}">体检</button>
+                      </div>
+                    </td>
+                  </tr>`;
+                }).join("")}
+            </tbody>
+          </table>
+        </div>
+        <div class="pagination">
+          <span class="muted">共 ${totalItems} 个项目</span>
+          <div class="pagination-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-proj-prev" ${projectsPage <= 1 ? "disabled" : ""}>上一页</button>
+            <span class="page-indicator">${projectsPage} / ${totalPages}</span>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-proj-next" ${projectsPage >= totalPages ? "disabled" : ""}>下一页</button>
+          </div>
+        </div>
+      </section>
     </div>
   `;
 

@@ -34,8 +34,9 @@ function buildOpportunityInitHtml(p, bl) {
   }).join("");
 
   return `
-    <details class="card">
-      <summary>商机转正式立项</summary>
+    <details class="data-panel detail-disclosure">
+      <summary class="data-panel-title">商机转正式立项</summary>
+      <div class="detail-panel-body">
       <form id="form-initiate-project" class="form-grid">
         <div class="form-field"><label>正式项目编号 <span class="text-red">*</span></label><input name="project_code" required value="${esc(p.project_code || "")}" placeholder="例如：XM-2026-099" /></div>
         ${cfHtml}
@@ -45,10 +46,9 @@ function buildOpportunityInitHtml(p, bl) {
           <div class="form-field"><label>采购/租赁预算（元）</label><input name="ci_procurement" type="number" value="${Math.round(p.contract_amount * 0.2)}" /></div>
           <div class="form-field"><label>计划工期（天）</label><input name="planned_duration_days" type="number" value="120" /></div>
         ` : `<div class="form-field"><label>首版基线</label><input value="已存在 v${bl.version}" disabled /></div>`}
-        <div class="form-field" style="justify-content:flex-end;">
-          <button class="btn btn-primary btn-sm" type="submit">保存基线并转为正式立项</button>
-        </div>
+        <div class="form-field form-actions"><button class="btn btn-primary btn-sm" type="submit">保存基线并转为正式立项</button></div>
       </form>
+      </div>
     </details>`;
 }
 
@@ -58,7 +58,7 @@ export async function renderProjectDetail(switchView) {
     state.selectedProjectId = state.projectsCache[0].project.id;
   }
   if (!state.selectedProjectId) {
-    document.getElementById("view-detail").innerHTML = `<div class="card">暂无项目数据，请先上传 Excel 经营台账。</div>`;
+    document.getElementById("view-detail").innerHTML = `<div class="data-panel detail-panel-body">暂无项目数据，请先上传 Excel 经营台账。</div>`;
     return;
   }
 
@@ -75,7 +75,8 @@ export async function renderProjectDetail(switchView) {
   const el = document.getElementById("view-detail");
 
   el.innerHTML = `
-    <section class="card project-verdict" aria-labelledby="project-verdict-title">
+    <div class="page-stack detail-page">
+    <section class="project-verdict data-panel" aria-labelledby="project-verdict-title">
       <div class="project-verdict-header">
         <div class="project-verdict-identity">
           <h2 id="project-verdict-title">经营结论</h2>
@@ -105,15 +106,16 @@ export async function renderProjectDetail(switchView) {
 
     ${buildOpportunityInitHtml(p, bl)}
 
-    <div class="card" id="card-lifecycle-rail" style="padding:14px 18px;"></div>
+    <section class="data-panel" id="card-lifecycle-rail"></section>
 
-    <div class="tabs">
+    <nav class="tabs">
       <button class="tab-btn ${state.detailTab === "overview" ? "active" : ""}" data-tab="overview">经营概况</button>
       <button class="tab-btn ${state.detailTab === "changes" ? "active" : ""}" data-tab="changes">变化复核 (${(detail.snapshots || []).length}期)</button>
       <button class="tab-btn ${state.detailTab === "evidence" ? "active" : ""}" data-tab="evidence">数据依据与明细</button>
     </div>
 
-    <div id="detail-tab-body"></div>
+    <div id="detail-tab-body" class="page-stack detail-workspace"></div>
+    </div>
   `;
 
   bindDetailHeaderActions(el, p, bl, switchView);

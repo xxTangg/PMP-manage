@@ -1,8 +1,7 @@
-/* 模块化样式入口（保持原始层叠顺序，合并重复 :root 变量） */
-@import url("./css/tokens.css?v=3.1.3");
-@import url("./css/base.css?v=3.1.3");
-@import url("./css/overlays.css?v=3.1.3");
-@import url("./css/views_core.css?v=3.1.3");
-@import url("./css/correlation.css?v=3.1.3");
-@import url("./css/v3_viz.css?v=3.1.3");
-@import url("./css/theme_polish.css?v=3.1.3");
+/* 模块化样式入口：Tokens → 基础组件 → 业务视图 → 浮层 */
+@import url("./css/tokens.css?v=3.2.0-enterprise");
+@import url("./css/base.css?v=3.2.0-enterprise");
+@import url("./css/overlays.css?v=3.2.0-enterprise");
+@import url("./css/views_core.css?v=3.2.0-enterprise");
+@import url("./css/correlation.css?v=3.2.0-enterprise");
+@import url("./css/v3_viz.css?v=3.2.0-enterprise");
