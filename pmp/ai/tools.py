@@ -32,6 +32,23 @@ class AIToolRegistry:
             "get_portfolio_forecast_sandbox": lambda **_: self._portfolio_forecast_sandbox(),
             "get_program_group_consolidation": lambda program_group: self.queries.get_program_group_consolidation(str(program_group)),
             "get_project_ai_triage": lambda project_id: self._project_ai_triage(int(project_id)),
+            "trace_ontology_skeleton": lambda project_id, start_activity="", direction="both", max_hops=4: self.queries.trace_ontology_skeleton(
+                int(project_id),
+                start_activity=str(start_activity or ""),
+                direction=str(direction or "both"),
+                max_hops=int(max_hops or 4),
+            ),
+            "inspect_rule_evidence": lambda project_id, rule_id="", activity_code="": self.queries.inspect_rule_evidence(
+                int(project_id),
+                rule_id=str(rule_id or ""),
+                activity_code=str(activity_code or ""),
+            ),
+            "list_object_instances": lambda project_id, object_type="", field_filters=None, limit=30: self.queries.list_object_instances(
+                int(project_id),
+                object_type=str(object_type or ""),
+                field_filters=field_filters if isinstance(field_filters, dict) else None,
+                limit=int(limit or 30),
+            ),
         }
 
     def _compact_dashboard(self) -> Dict[str, Any]:
@@ -340,6 +357,56 @@ class AIToolRegistry:
                     "parameters": {
                         "type": "object",
                         "properties": {"project_id": {"type": "integer"}},
+                        "required": ["project_id"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "trace_ontology_skeleton",
+                    "description": "沿 AutoOnto 流程活动、分支路由与跨流程交接骨架，从指定活动（或自动定位全部异常活动）向上游/下游追溯因果链、缺口与倒挂。",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "project_id": {"type": "integer"},
+                            "start_activity": {"type": "string", "description": "可选活动编码如 PM.06.02；留空自动从全部异常活动起算"},
+                            "direction": {"type": "string", "enum": ["upstream", "downstream", "both"]},
+                            "max_hops": {"type": "integer", "minimum": 1, "maximum": 8},
+                        },
+                        "required": ["project_id"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "inspect_rule_evidence",
+                    "description": "穿透查看单项目上指定本体规则（或指定活动下全部规则）的求值结果、编译状态与叶子字段证据值。",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "project_id": {"type": "integer"},
+                            "rule_id": {"type": "string", "description": "可选本体规则 ID"},
+                            "activity_code": {"type": "string", "description": "可选活动编码如 PM.06.02"},
+                        },
+                        "required": ["project_id"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "list_object_instances",
+                    "description": "按本体对象类型（canonical_id 或中文对象名，如合同、回款节点、项目风险等）与字段条件通用检索单项目的本体投影实例。",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "project_id": {"type": "integer"},
+                            "object_type": {"type": "string", "description": "本体对象 canonical_id 或中文名称关键词，留空返回全部类型汇总与样本"},
+                            "field_filters": {"type": "object", "description": "可选字段键值对过滤条件"},
+                            "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                        },
                         "required": ["project_id"],
                     },
                 },

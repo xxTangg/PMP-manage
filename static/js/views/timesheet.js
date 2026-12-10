@@ -11,7 +11,7 @@ const TS_PAGE_SIZE = 15;
 let tsSearchTimer = null;
 let editingTsId = null;
 
-export async function renderTimesheetView() {
+export async function renderTimesheetView(containerEl = null) {
   await refreshProjectsCache();
   const activeProjects = state.projectsCache.filter(
     (x) => x.project.status === "已立项执行" || x.project.status === "验收中"
@@ -38,7 +38,8 @@ export async function renderTimesheetView() {
   const abnormalCount = allItems.filter((t) => t.review_status === "异常").length;
   const unsettledApproved = allItems.filter((t) => t.review_status === "已审核" && !t.settled_to_ledger);
   const unsettledProjectIds = [...new Set(unsettledApproved.map((t) => t.project_id))];
-  const el = document.getElementById("view-timesheet");
+  const el = containerEl || document.getElementById("imports-timesheet-host") || document.getElementById("view-timesheet");
+  if (!el) return;
 
   el.innerHTML = `
     <div class="page-stack timesheet-page">

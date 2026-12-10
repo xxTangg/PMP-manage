@@ -1,11 +1,18 @@
 """Local, version-pinned AutoOnto definitions and mapping contract."""
 
+import hashlib
 import json
 from collections import defaultdict
+from datetime import date, timedelta
 from functools import lru_cache
 from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 ROOT = Path(__file__).resolve().parents[2]
+
+_CMP_OPS = {"eq", "ne", "gt", "gte", "lt", "lte"}
+_ARITH_OPS = {"add", "sub", "mul", "div"}
+_BOOL_ROOT_KEYS = {"cmp", "all", "any", "not", "isPresent", "in"}
 
 
 class Ontology:
@@ -88,17 +95,224 @@ def evidence_definition(activity, key):
     return next((item for item in load_ontology().evidence.get(activity, ()) if item["key"] == key), None)
 
 
-def eval_expression(expression, props, decisions, as_of=None):
-    """Evaluate published expression ASTs using three-valued logic."""
-    if not expression:
+def rule_text_hash(rule_entry: Any) -> str:
+    """Compute a stable SHA-256 fingerprint for an AutoOnto rule's textual definition."""
+    if isinstance(rule_entry, (list, tuple)) and len(rule_entry) >= 4:
+        payload = {
+            "name": str(rule_entry[1] or ""),
+            "expression": str(rule_entry[2] or ""),
+            "citation": str(rule_entry[3] or ""),
+        }
+    elif isinstance(rule_entry, dict):
+        payload = {
+            "name": str(rule_entry.get("name") or ""),
+            "expression": str(rule_entry.get("expression") or ""),
+            "citation": str(rule_entry.get("citation") or ""),
+        }
+    else:
+        payload = {"raw": str(rule_entry or "")}
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _parse_iso_date(val: Any) -> Optional[date]:
+    if isinstance(val, date):
+        return val
+    if not isinstance(val, str):
         return None
-    evaluate = lambda node: eval_expression(node, props, decisions, as_of)
+    text = val.strip()
+    if len(text) < 10:
+        return None
+    try:
+        return date.fromisoformat(text[:10])
+    except ValueError:
+        return None
+
+
+def _is_number(val: Any) -> bool:
+    return isinstance(val, (int, float)) and not isinstance(val, bool)
+
+
+def _has_dynamic_ref(node: Any) -> bool:
+    if not isinstance(node, dict):
+        return False
+    if "prop" in node or "decision" in node or "today" in node:
+        return True
+    for key in ("isPresent", "not", "abs"):
+        if key in node:
+            return _has_dynamic_ref(node[key])
+    for key in ("all", "any"):
+        if key in node and isinstance(node[key], list):
+            return any(_has_dynamic_ref(item) for item in node[key])
+    if "in" in node and isinstance(node["in"], dict):
+        return _has_dynamic_ref(node["in"].get("value"))
+    if "cmp" in node:
+        return _has_dynamic_ref(node.get("left")) or _has_dynamic_ref(node.get("right"))
+    if "arith" in node and isinstance(node["arith"], dict):
+        return _has_dynamic_ref(node["arith"].get("left")) or _has_dynamic_ref(node["arith"].get("right"))
+    if "dateDiffDays" in node and isinstance(node["dateDiffDays"], dict):
+        return _has_dynamic_ref(node["dateDiffDays"].get("start")) or _has_dynamic_ref(node["dateDiffDays"].get("end"))
+    if "addDays" in node and isinstance(node["addDays"], dict):
+        return _has_dynamic_ref(node["addDays"].get("date")) or _has_dynamic_ref(node["addDays"].get("days"))
+    return False
+
+
+def is_placeholder_expression(expression: Any) -> bool:
+    """Detect non-executable placeholder ASTs (e.g. `true == true`, constant tautologies, or `x == x`)."""
+    if not isinstance(expression, dict) or not expression:
+        return True
+    if not _has_dynamic_ref(expression):
+        return True
+    if "cmp" in expression and expression.get("cmp") in ("eq", "ne", "gte", "lte"):
+        if expression.get("left") == expression.get("right"):
+            return True
+    return False
+
+
+def validate_rule_ast(
+    expression: Any,
+    allowed_fields: Optional[Iterable[str]] = None,
+    *,
+    max_depth: int = 12,
+    max_nodes: int = 64,
+    require_boolean_root: bool = True,
+) -> Tuple[bool, List[str]]:
+    """Validate an AI-compiled or imported JSON AST against the safe deterministic dialect."""
+    errors: List[str] = []
+    allowed_set: Optional[Set[str]] = set(allowed_fields) if allowed_fields is not None else None
+    node_count = 0
+
+    if not isinstance(expression, dict) or not expression:
+        return False, ["表达式 AST 必须为非空 JSON 对象。"]
+
+    if require_boolean_root and not any(k in expression for k in _BOOL_ROOT_KEYS):
+        errors.append("顶层规则表达式必须返回布尔值（cmp / all / any / not / isPresent / in）。")
+
+    def _walk(node: Any, depth: int, path: str) -> None:
+        nonlocal node_count
+        node_count += 1
+        if node_count > max_nodes:
+            errors.append(f"{path}: 表达式节点数超过上限 ({max_nodes})。")
+            return
+        if depth > max_depth:
+            errors.append(f"{path}: 表达式嵌套深度超过上限 ({max_depth})。")
+            return
+        if not isinstance(node, dict) or not node:
+            errors.append(f"{path}: AST 节点必须为非空对象。")
+            return
+
+        keys = set(node.keys())
+        if keys == {"value"}:
+            val = node["value"]
+            if val is not None and not isinstance(val, (bool, int, float, str)):
+                errors.append(f"{path}.value: 常量值仅允许 bool/int/float/str/null。")
+            return
+        if keys == {"prop"}:
+            prop = node["prop"]
+            if not isinstance(prop, str) or not prop.strip():
+                errors.append(f"{path}.prop: 字段名必须为非空字符串。")
+            elif allowed_set is not None and prop not in allowed_set:
+                errors.append(f"{path}.prop: 字段 '{prop}' 不在目标对象允许字段集合中。")
+            return
+        if keys == {"decision"}:
+            if not isinstance(node["decision"], str) or not node["decision"].strip():
+                errors.append(f"{path}.decision: 决策键必须为非空字符串。")
+            return
+        if keys == {"today"}:
+            if node["today"] is not True:
+                errors.append(f"{path}.today: 必须为 true。")
+            return
+        if keys == {"isPresent"}:
+            _walk(node["isPresent"], depth + 1, f"{path}.isPresent")
+            return
+        if keys == {"not"}:
+            _walk(node["not"], depth + 1, f"{path}.not")
+            return
+        if keys == {"abs"}:
+            _walk(node["abs"], depth + 1, f"{path}.abs")
+            return
+        if keys in ({"all"}, {"any"}):
+            op = next(iter(keys))
+            items = node[op]
+            if not isinstance(items, list) or not items:
+                errors.append(f"{path}.{op}: 必须为非空子节点列表。")
+                return
+            for idx, child in enumerate(items):
+                _walk(child, depth + 1, f"{path}.{op}[{idx}]")
+            return
+        if keys == {"in"}:
+            spec = node["in"]
+            if not isinstance(spec, dict) or set(spec.keys()) != {"value", "set"}:
+                errors.append(f"{path}.in: 必须精确包含 value 与 set 字段。")
+                return
+            _walk(spec["value"], depth + 1, f"{path}.in.value")
+            if not isinstance(spec["set"], list) or not spec["set"] or not all(
+                x is None or isinstance(x, (bool, int, float, str)) for x in spec["set"]
+            ):
+                errors.append(f"{path}.in.set: 必须为非空标量常量列表。")
+            return
+        if keys == {"cmp", "left", "right"}:
+            if node["cmp"] not in _CMP_OPS:
+                errors.append(f"{path}.cmp: 不支持的比较运算符 '{node['cmp']}'。")
+            elif node["cmp"] in ("eq", "ne", "gte", "lte") and node["left"] == node["right"]:
+                errors.append(f"{path}.cmp: 禁止左右两侧完全相同的占位/自比较表达式（恒真或恒假）。")
+            _walk(node["left"], depth + 1, f"{path}.left")
+            _walk(node["right"], depth + 1, f"{path}.right")
+            return
+        if keys == {"arith"}:
+            spec = node["arith"]
+            if not isinstance(spec, dict) or set(spec.keys()) != {"op", "left", "right"}:
+                errors.append(f"{path}.arith: 必须精确包含 op、left、right。")
+                return
+            if spec["op"] not in _ARITH_OPS:
+                errors.append(f"{path}.arith.op: 不支持的算术运算符 '{spec['op']}'。")
+            _walk(spec["left"], depth + 1, f"{path}.arith.left")
+            _walk(spec["right"], depth + 1, f"{path}.arith.right")
+            return
+        if keys == {"dateDiffDays"}:
+            spec = node["dateDiffDays"]
+            if not isinstance(spec, dict) or set(spec.keys()) != {"start", "end"}:
+                errors.append(f"{path}.dateDiffDays: 必须精确包含 start 与 end。")
+                return
+            _walk(spec["start"], depth + 1, f"{path}.dateDiffDays.start")
+            _walk(spec["end"], depth + 1, f"{path}.dateDiffDays.end")
+            return
+        if keys == {"addDays"}:
+            spec = node["addDays"]
+            if not isinstance(spec, dict) or set(spec.keys()) != {"date", "days"}:
+                errors.append(f"{path}.addDays: 必须精确包含 date 与 days。")
+                return
+            _walk(spec["date"], depth + 1, f"{path}.addDays.date")
+            _walk(spec["days"], depth + 1, f"{path}.addDays.days")
+            return
+        errors.append(f"{path}: 包含不支持的 AST 节点键 {sorted(keys)}。")
+
+    _walk(expression, 0, "$")
+    if not errors and is_placeholder_expression(expression):
+        errors.append("表达式属于无动态字段引用的占位/恒真恒假表达式（如 是==是），禁止启用。")
+    return (len(errors) == 0), errors
+
+
+def _eval_with_trace(expression, props, decisions, as_of, trace):
+    if not expression or not isinstance(expression, dict):
+        return None
+    evaluate = lambda node: _eval_with_trace(node, props, decisions, as_of, trace)
     if "value" in expression:
         return expression["value"]
     if "prop" in expression:
-        return props.get(expression["prop"]) if not expression.get("path") else None
+        if expression.get("path"):
+            return None
+        key = expression["prop"]
+        val = props.get(key)
+        if trace is not None and key not in trace:
+            trace[key] = val
+        return val
     if "decision" in expression:
-        return decisions.get(expression["decision"])
+        key = expression["decision"]
+        val = decisions.get(key)
+        if trace is not None and f"decision:{key}" not in trace:
+            trace[f"decision:{key}"] = val
+        return val
     if "today" in expression:
         return as_of
     if "isPresent" in expression:
@@ -106,19 +320,49 @@ def eval_expression(expression, props, decisions, as_of=None):
     if "not" in expression:
         value = evaluate(expression["not"])
         return None if value is None else not value
+    if "abs" in expression:
+        value = evaluate(expression["abs"])
+        return abs(value) if _is_number(value) else None
+    if "dateDiffDays" in expression:
+        spec = expression["dateDiffDays"]
+        if not isinstance(spec, dict):
+            return None
+        start_d = _parse_iso_date(evaluate(spec.get("start")))
+        end_d = _parse_iso_date(evaluate(spec.get("end")))
+        if start_d is None or end_d is None:
+            return None
+        return (end_d - start_d).days
+    if "addDays" in expression:
+        spec = expression["addDays"]
+        if not isinstance(spec, dict):
+            return None
+        base_d = _parse_iso_date(evaluate(spec.get("date")))
+        days = evaluate(spec.get("days"))
+        if base_d is None or not _is_number(days):
+            return None
+        return (base_d + timedelta(days=int(round(days)))).isoformat()
     for key, decisive in (("all", False), ("any", True)):
         if key in expression:
             values = [evaluate(node) for node in expression[key]]
             return decisive if decisive in values else None if None in values else not decisive
     if "in" in expression:
         value = evaluate(expression["in"]["value"])
-        return None if value is None else value in expression["in"]["set"]
+        if value is None:
+            return None
+        return any(
+            isinstance(value, bool) == isinstance(item, bool) and value == item
+            for item in expression["in"]["set"]
+        )
     if "cmp" in expression or "arith" in expression:
         parts = expression.get("arith", expression)
         left, right = evaluate(parts["left"]), evaluate(parts["right"])
         if left is None or right is None:
             return None
         operator = parts.get("op", parts.get("cmp"))
+        if operator in _ARITH_OPS and (isinstance(left, bool) or isinstance(right, bool)):
+            return None
+        if operator in _CMP_OPS and isinstance(left, bool) != isinstance(right, bool):
+            return None
         operations = {
             "eq": lambda: left == right, "ne": lambda: left != right,
             "gt": lambda: left > right, "gte": lambda: left >= right,
@@ -131,3 +375,34 @@ def eval_expression(expression, props, decisions, as_of=None):
         except (KeyError, TypeError, ZeroDivisionError):
             return None
     return None
+
+
+def eval_expression(expression, props, decisions, as_of=None):
+    """Evaluate published or locally compiled expression ASTs using three-valued logic."""
+    return _eval_with_trace(expression, props, decisions, as_of, trace=None)
+
+
+def eval_expression_with_evidence(
+    expression, props, decisions, as_of=None
+) -> Tuple[Any, List[Dict[str, Any]]]:
+    """Evaluate AST and return both result and leaf-level field values touched during evaluation."""
+    trace: Dict[str, Any] = {}
+    result = _eval_with_trace(expression, props, decisions, as_of, trace=trace)
+    evidence = [{"field": k, "value": v} for k, v in trace.items()]
+    return result, evidence
+
+
+def format_evidence_summary(evidence: List[Dict[str, Any]], max_items: int = 6) -> str:
+    """Format leaf-level field evidence into a concise human-readable string."""
+    parts = []
+    for item in evidence[:max_items]:
+        val = item.get("value")
+        if isinstance(val, float):
+            val_str = f"{val:.2f}".rstrip("0").rstrip(".")
+        elif val is None or val == "":
+            val_str = "空"
+        else:
+            val_str = str(val)
+        parts.append(f"{item['field']}={val_str}")
+    return "，".join(parts)
+

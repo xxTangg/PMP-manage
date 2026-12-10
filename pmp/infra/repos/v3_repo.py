@@ -7,7 +7,7 @@ import sqlite3
 from collections import defaultdict
 from typing import Any, Dict, List, Optional
 
-from pmp.domain.models import AITriageReport, InvoiceTracking
+from pmp.domain.models import AITriageReport, CompiledOntologyRule, InvoiceTracking
 from pmp.infra.database import now_iso
 from pmp.infra.repos.audit_repo import AuditRepo
 
@@ -258,3 +258,150 @@ class AITriageRepo:
         new_id = int(cur.lastrowid)
         row = conn.execute("SELECT * FROM ai_triage_reports WHERE id = ?", (new_id,)).fetchone()
         return cls._from_row(row)
+
+
+class CompiledRuleRepo:
+    """运行态 AI 编译并人工批准的本体规则 AST 持久化仓储。"""
+
+    @staticmethod
+    def _from_row(row: sqlite3.Row) -> CompiledOntologyRule:
+        return CompiledOntologyRule(
+            id=row["id"],
+            rule_id=row["rule_id"],
+            rule_name=row["rule_name"],
+            source_text_hash=row["source_text_hash"],
+            object_id=row["object_id"],
+            match_when=row["match_when"],
+            ast_json=json.loads(row["ast_json"] or "{}"),
+            explanation=row["explanation"],
+            status=row["status"],
+            compiled_by=row["compiled_by"],
+            model_name=row["model_name"],
+            dry_run_summary=json.loads(row["dry_run_summary_json"] or "{}"),
+            approved_by=row["approved_by"],
+            approved_at=row["approved_at"],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+    @classmethod
+    def get_active(cls, conn: sqlite3.Connection, rule_id: str) -> Optional[CompiledOntologyRule]:
+        row = conn.execute(
+            """
+            SELECT * FROM compiled_ontology_rules
+            WHERE rule_id = ? AND status = 'active'
+            ORDER BY id DESC LIMIT 1
+            """,
+            (rule_id,),
+        ).fetchone()
+        return cls._from_row(row) if row else None
+
+    @classmethod
+    def list_active_map(cls, conn: sqlite3.Connection) -> Dict[str, CompiledOntologyRule]:
+        rows = conn.execute(
+            """
+            SELECT r.* FROM compiled_ontology_rules r
+            INNER JOIN (
+                SELECT rule_id, MAX(id) AS max_id
+                FROM compiled_ontology_rules
+                WHERE status = 'active'
+                GROUP BY rule_id
+            ) latest ON r.id = latest.max_id
+            """
+        ).fetchall()
+        return {str(r["rule_id"]): cls._from_row(r) for r in rows}
+
+    @classmethod
+    def list_all(cls, conn: sqlite3.Connection) -> List[CompiledOntologyRule]:
+        rows = conn.execute(
+            "SELECT * FROM compiled_ontology_rules ORDER BY updated_at DESC, id DESC"
+        ).fetchall()
+        return [cls._from_row(r) for r in rows]
+
+    @classmethod
+    def activate(
+        cls,
+        conn: sqlite3.Connection,
+        rule: CompiledOntologyRule,
+        operator: str,
+        reason: str = "批准并启用运行态编译规则",
+    ) -> CompiledOntologyRule:
+        ts = now_iso()
+        prev = cls.get_active(conn, rule.rule_id)
+        before = prev.to_dict() if prev else {}
+        if prev:
+            conn.execute(
+                "UPDATE compiled_ontology_rules SET status = 'disabled', updated_at = ? WHERE rule_id = ? AND status = 'active'",
+                (ts, rule.rule_id),
+            )
+        cur = conn.execute(
+            """
+            INSERT INTO compiled_ontology_rules (
+                rule_id, rule_name, source_text_hash, object_id, match_when,
+                ast_json, explanation, status, compiled_by, model_name,
+                dry_run_summary_json, approved_by, approved_at, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                rule.rule_id,
+                rule.rule_name,
+                rule.source_text_hash,
+                rule.object_id,
+                rule.match_when if rule.match_when in ("true", "false") else "true",
+                json.dumps(rule.ast_json or {}, ensure_ascii=False),
+                rule.explanation or "",
+                rule.compiled_by or operator,
+                rule.model_name or "",
+                json.dumps(rule.dry_run_summary or {}, ensure_ascii=False),
+                operator,
+                ts,
+                ts,
+                ts,
+            ),
+        )
+        new_id = int(cur.lastrowid)
+        row = conn.execute("SELECT * FROM compiled_ontology_rules WHERE id = ?", (new_id,)).fetchone()
+        created = cls._from_row(row)
+        AuditRepo.write(
+            conn,
+            None,
+            "CompiledOntologyRule",
+            new_id,
+            "ACTIVATE_COMPILED_RULE",
+            operator,
+            reason,
+            before,
+            created.to_dict(),
+        )
+        return created
+
+    @classmethod
+    def disable(
+        cls,
+        conn: sqlite3.Connection,
+        rule_id: str,
+        operator: str,
+        reason: str = "停用运行态编译规则",
+    ) -> Optional[CompiledOntologyRule]:
+        prev = cls.get_active(conn, rule_id)
+        if not prev:
+            return None
+        ts = now_iso()
+        conn.execute(
+            "UPDATE compiled_ontology_rules SET status = 'disabled', updated_at = ? WHERE rule_id = ? AND status = 'active'",
+            (ts, rule_id),
+        )
+        row = conn.execute("SELECT * FROM compiled_ontology_rules WHERE id = ?", (prev.id,)).fetchone()
+        disabled = cls._from_row(row)
+        AuditRepo.write(
+            conn,
+            None,
+            "CompiledOntologyRule",
+            prev.id,
+            "DISABLE_COMPILED_RULE",
+            operator,
+            reason,
+            prev.to_dict(),
+            disabled.to_dict(),
+        )
+        return disabled

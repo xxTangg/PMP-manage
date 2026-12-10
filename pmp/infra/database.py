@@ -428,6 +428,25 @@ CREATE TABLE IF NOT EXISTS ai_triage_reports (
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS compiled_ontology_rules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rule_id TEXT NOT NULL,
+    rule_name TEXT NOT NULL DEFAULT '',
+    source_text_hash TEXT NOT NULL,
+    object_id TEXT NOT NULL,
+    match_when TEXT NOT NULL DEFAULT 'true' CHECK (match_when IN ('true', 'false')),
+    ast_json TEXT NOT NULL,
+    explanation TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'disabled')),
+    compiled_by TEXT NOT NULL DEFAULT '',
+    model_name TEXT NOT NULL DEFAULT '',
+    dry_run_summary_json TEXT NOT NULL DEFAULT '{}',
+    approved_by TEXT NOT NULL DEFAULT '',
+    approved_at TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_audit_project ON audit_logs(project_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_snapshot_project ON project_snapshots(project_id, snapshot_date, id);
 CREATE INDEX IF NOT EXISTS idx_contracts_project ON contracts(project_id, contract_type);
@@ -438,6 +457,7 @@ CREATE INDEX IF NOT EXISTS idx_links_project ON entity_links(project_id, src_typ
 CREATE INDEX IF NOT EXISTS idx_clues_project ON extracted_clues(project_id, review_status);
 CREATE INDEX IF NOT EXISTS idx_invoice_trackings_project ON invoice_trackings(project_id, customer_flow_status, is_voided);
 CREATE INDEX IF NOT EXISTS idx_ai_triage_project_hash ON ai_triage_reports(project_id, fact_packet_hash, id DESC);
+CREATE INDEX IF NOT EXISTS idx_compiled_rules_rule_status ON compiled_ontology_rules(rule_id, status, id DESC);
 PRAGMA user_version = 300;
 """
 

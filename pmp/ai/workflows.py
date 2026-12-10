@@ -17,6 +17,7 @@ from pmp.ai.prompts import (
     CLUE_EXTRACTION_SYSTEM,
     CONTEXTUAL_TRIAGE_SYSTEM,
     EXECUTIVE_BRIEFING_SYSTEM,
+    RULE_COMPILER_SYSTEM,
     SETTLEMENT_REVIEW_SYSTEM,
     TREND_FORECAST_SYSTEM,
 )
@@ -626,4 +627,110 @@ class AIWorkflows:
             "cache_hits": cache_hits,
             "refreshed": refreshed,
             "items": items,
+        }
+
+    def compile_ontology_rule_draft(
+        self,
+        rule_id: str,
+        *,
+        object_id: Optional[str] = None,
+        instruction: str = "",
+        as_of: Optional[date] = None,
+    ) -> Dict[str, Any]:
+        """运行态调用 LLM 将 AutoOnto 自然语言规则编译为安全 AST 草案，并立即在全库真实数据上干跑验真（不自动生效）。"""
+        self._require_llm()
+        ctx = self.queries.get_rule_compilation_context(rule_id, object_id=object_id, as_of=as_of)
+        user_payload = {
+            "rule_id": ctx["rule_id"],
+            "rule_name": ctx["rule_name"],
+            "expression_text": ctx["expression_text"],
+            "citation": ctx["citation"],
+            "default_match_when": ctx["default_match_when"],
+            "target_object_id": ctx["target_object_id"],
+            "target_object_name": ctx["target_object_name"],
+            "allowed_fields": ctx["allowed_fields"],
+            "samples": ctx["samples"],
+            "candidate_objects": ctx["candidate_objects"],
+            "user_instruction": (instruction or "").strip(),
+        }
+        res = self.client.chat_with_meta(
+            RULE_COMPILER_SYSTEM,
+            "请严格依据以下规则文本、允许字段白名单与真实数据样本，输出可执行的规则 AST JSON：\n"
+            + json.dumps(user_payload, ensure_ascii=False),
+            temperature=0.1,
+            response_format={"type": "json_object"},
+        )
+        parsed = _extract_json_object(res["content"])
+        if not parsed:
+            raise AIServiceError("大模型返回的规则编译结果不是合法 JSON，请重试。")
+
+        chosen_obj_id = str(parsed.get("object_id") or ctx["target_object_id"]).strip()
+        match_when = str(parsed.get("match_when") or ctx["default_match_when"]).strip().lower()
+        if match_when not in ("true", "false"):
+            match_when = ctx["default_match_when"]
+        explanation = str(parsed.get("explanation") or "").strip()
+        cannot_reason = str(parsed.get("cannot_compile_reason") or "").strip()
+        ast_json = parsed.get("ast_json")
+
+        if ast_json is None:
+            return {
+                "mode": "llm",
+                "model": res["model"],
+                "latency_ms": res["latency_ms"],
+                "compilable": False,
+                "cannot_compile_reason": cannot_reason or "当前对象字段不足以表达该规则。",
+                "draft": {
+                    "rule_id": rule_id,
+                    "rule_name": ctx["rule_name"],
+                    "source_text_hash": ctx["source_text_hash"],
+                    "object_id": chosen_obj_id,
+                    "match_when": match_when,
+                    "ast_json": None,
+                    "explanation": explanation,
+                },
+                "dry_run": None,
+            }
+
+        if chosen_obj_id not in load_ontology().objects:
+            return {
+                "mode": "llm",
+                "model": res["model"],
+                "latency_ms": res["latency_ms"],
+                "compilable": False,
+                "cannot_compile_reason": f"模型返回了不存在的目标对象 ID「{chosen_obj_id}」，已拦截。",
+                "draft": {
+                    "rule_id": rule_id,
+                    "rule_name": ctx["rule_name"],
+                    "source_text_hash": ctx["source_text_hash"],
+                    "object_id": chosen_obj_id,
+                    "match_when": match_when,
+                    "ast_json": ast_json,
+                    "explanation": explanation,
+                },
+                "dry_run": None,
+            }
+
+        dry_run = self.queries.dry_run_compiled_rule(
+            rule_id=rule_id,
+            object_id=chosen_obj_id,
+            ast_json=ast_json,
+            match_when=match_when,
+            as_of=as_of,
+        )
+        return {
+            "mode": "llm",
+            "model": res["model"],
+            "latency_ms": res["latency_ms"],
+            "compilable": bool(dry_run["valid"]),
+            "cannot_compile_reason": "" if dry_run["valid"] else "；".join(dry_run["validation_errors"]),
+            "draft": {
+                "rule_id": rule_id,
+                "rule_name": ctx["rule_name"],
+                "source_text_hash": ctx["source_text_hash"],
+                "object_id": chosen_obj_id,
+                "match_when": match_when,
+                "ast_json": ast_json,
+                "explanation": explanation,
+            },
+            "dry_run": dry_run,
         }

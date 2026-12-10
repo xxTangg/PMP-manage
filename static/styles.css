@@ -1,7 +1,8 @@
-/* 模块化样式入口：Tokens → 基础组件 → 业务视图 → 浮层 */
-@import url("./css/tokens.css?v=3.3.0-ontology");
-@import url("./css/base.css?v=3.3.0-ontology");
-@import url("./css/overlays.css?v=3.3.0-ontology");
-@import url("./css/views_core.css?v=3.3.0-ontology");
-@import url("./css/correlation.css?v=3.3.0-ontology");
-@import url("./css/v3_viz.css?v=3.3.0-ontology");
+/* 模块化样式入口：Tokens → 基础组件 → 业务视图 → 浮层 → v3.4 重构增强 */
+@import url("./css/tokens.css?v=3.4.0-redesign");
+@import url("./css/base.css?v=3.4.0-redesign");
+@import url("./css/overlays.css?v=3.4.0-redesign");
+@import url("./css/views_core.css?v=3.4.0-redesign");
+@import url("./css/correlation.css?v=3.4.0-redesign");
+@import url("./css/v3_viz.css?v=3.4.0-redesign");
+@import url("./css/v3_redesign.css?v=3.4.5-ux");

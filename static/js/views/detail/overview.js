@@ -2,7 +2,7 @@
 
 import { state } from "../../state.js?v=3.3.0-ontology";
 import { api, esc, fmtMoney, toast } from "../../api.js?v=3.3.0-ontology";
-import { renderProjectGanttChart } from "../../charts.js?v=3.3.0-ontology";
+import { renderProjectGanttChart, renderSixDimRadarChart } from "../../charts.js?v=3.4.4-radar";
 import { operatingFindings, renderOperatingFindings } from "../../project_summary.js?v=3.3.0-ontology";
 import { openVizDrawer } from "../../viz_drawer.js?v=3.3.0-ontology";
 import { renderFinanceCard } from "./finance.js?v=3.3.0-ontology";
@@ -214,11 +214,24 @@ export function renderOverviewPerspective(container, detail, forecast, reload, s
 
       <div id="ai-triage-panel" hidden></div>
 
-      <details class="compact-disclosure detail-spaced-top" id="trend-details"><summary>查看六维评分、历史同类案例与深度情景推演</summary>
-        <p class="muted">${esc(forecast.confidence.reason)}</p>
-        <div class="forecast-dim-grid">${forecast.dimension_list.map((dimension) => `<div class="forecast-dim-item">
-          <strong>${esc(dimension.dimension)} · ${esc(dimension.status)}</strong>
-          <p>${esc(dimension.summary)}</p></div>`).join("")}</div>
+      <details class="compact-disclosure detail-spaced-top" id="trend-details"><summary>查看六维风险雷达、历史同类案例与深度情景推演</summary>
+        <p class="muted detail-caption">${esc(forecast.confidence.reason)}</p>
+        <div class="radar-split">
+          <div id="chart-forecast-radar" class="radar-box" aria-label="六维风险雷达图"></div>
+          <div class="radar-side">
+            <div class="radar-dim-list" id="radar-dim-list">
+              ${(forecast.dimension_list || []).map((dimension, idx) => {
+                const dotColor = dimension.status === "恶化" ? "#dc2626" : dimension.status === "关注" ? "#ea580c" : dimension.status === "可控" ? "#16a34a" : "#94a3b8";
+                const bCls = dimension.status === "恶化" ? "badge-红" : dimension.status === "关注" ? "badge-橙" : dimension.status === "可控" ? "badge-ok" : "badge-status";
+                return `<button type="button" class="radar-dim-btn" data-radar-dim="${idx}" title="${esc(dimension.dimension)}">
+                  <span class="radar-dim-name"><i style="display:inline-block;width:7px;height:7px;border-radius:50%;flex-shrink:0;background:${dotColor};"></i>${esc(dimension.dimension)}</span>
+                  <span class="badge ${bCls}">${esc(dimension.status)}</span>
+                </button>`;
+              }).join("")}
+            </div>
+            <div class="radar-dim-detail" id="radar-dim-detail"></div>
+          </div>
+        </div>
         <div class="grid-2">
           <div><h3>历史标杆</h3>${cases(forecast.historical_analogues.positive_benchmarks)}</div>
           <div><h3>历史教训</h3>${cases(forecast.historical_analogues.negative_lessons)}</div>
@@ -295,8 +308,50 @@ export function renderOverviewPerspective(container, detail, forecast, reload, s
       run.disabled = false;
     }
   });
-  if (state.detailFocusForecast) {
+  const dims = forecast.dimension_list || [];
+  const trendDetails = container.querySelector("#trend-details");
+  const radarDetailBox = container.querySelector("#radar-dim-detail");
+  const radarBtns = container.querySelectorAll("[data-radar-dim]");
+  let activeRadarIdx = Math.max(0, dims.findIndex((d) => d.status === "恶化"));
+
+  const statusBadgeClass = (st) =>
+    st === "恶化" ? "badge-红" : st === "关注" ? "badge-橙" : st === "可控" ? "badge-ok" : "badge-status";
+
+  function selectRadarDim(idx) {
+    const dim = dims[idx];
+    if (!dim || !radarDetailBox) return;
+    activeRadarIdx = idx;
+    radarBtns.forEach((b) => b.classList.toggle("is-active", Number(b.dataset.radarDim) === idx));
+    radarDetailBox.innerHTML = `
+      <div class="radar-dim-detail-head">
+        <strong>${esc(dim.dimension)}</strong>
+        <span class="badge ${statusBadgeClass(dim.status)}">${esc(dim.status)}</span>
+      </div>
+      <p class="radar-dim-detail-text">${esc(dim.summary || "暂无详细说明")}</p>
+    `;
+  }
+
+  radarBtns.forEach((btn) => {
+    btn.addEventListener("click", () => selectRadarDim(Number(btn.dataset.radarDim)));
+  });
+  if (dims.length) selectRadarDim(activeRadarIdx);
+
+  const mountRadar = () => {
+    if (!trendDetails || !trendDetails.open || !dims.length) return;
+    requestAnimationFrame(() => {
+      renderSixDimRadarChart("chart-forecast-radar", dims, { onSelect: selectRadarDim });
+    });
+  };
+  trendDetails?.addEventListener("toggle", mountRadar);
+  mountRadar();
+
+  if (state.detailTriggerTriage) {
+    state.detailTriggerTriage = false;
     state.detailFocusForecast = false;
-    container.querySelector("#card-trend-forecast").scrollIntoView({ block: "start" });
+    container.querySelector("#card-trend-forecast")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    triggerTriage(false);
+  } else if (state.detailFocusForecast) {
+    state.detailFocusForecast = false;
+    container.querySelector("#card-trend-forecast")?.scrollIntoView({ block: "start" });
   }
 }

@@ -5,11 +5,13 @@ from __future__ import annotations
 from pmp.application.analytics.core import CoreAnalyticsMixin
 from pmp.application.analytics.dashboard import DashboardQueryMixin, _branch_performance
 from pmp.application.analytics.fact_packet import FactPacketQueryMixin
+from pmp.application.analytics.ontology_rules import OntologyRulesQueryMixin
 from pmp.application.analytics.project_views import ProjectViewsQueryMixin
 from pmp.infra.database import Database
 
 
 class AnalyticsQuery(
+    OntologyRulesQueryMixin,
     DashboardQueryMixin,
     FactPacketQueryMixin,
     ProjectViewsQueryMixin,

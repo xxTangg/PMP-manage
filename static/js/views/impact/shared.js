@@ -1,6 +1,5 @@
-/** 关联诊断中心共享常量、项目胶囊与 AI 联动辅助 */
+/** 共性风险雷达共享常量、项目直达胶囊与 AI 联动辅助 */
 
-import { state } from "../../state.js?v=3.3.0-ontology";
 import { esc } from "../../api.js?v=3.3.0-ontology";
 
 export const DIM_ORDER = ["cost", "manager", "gaps", "customer", "labor", "inventory"];
@@ -10,7 +9,7 @@ export const DIM_META = {
     key: "cost",
     label: "超支最多的费用",
     unit: "万元",
-    help: "汇总 ≥2 个项目同时超预算的费用科目，帮您一眼找到普遍估算偏低或外协失控的科目。",
+    help: "汇总 ≥2 个项目同时超预算的费用科目，快速发现普遍估算偏低或外协失控的科目。",
   },
   manager: {
     key: "manager",
@@ -22,7 +21,7 @@ export const DIM_META = {
     key: "gaps",
     label: "漏做最多的动作",
     unit: "项",
-    help: "统计 ≥2 个项目同时漏做或超期的关键动作（仅提示同频出现，点击项目查看具体证据）。",
+    help: "统计 ≥2 个项目同时漏做或超期的关键动作，点击项目直达其卡点归因与凭据核验。",
   },
   customer: {
     key: "customer",
@@ -65,29 +64,25 @@ export function projectPillHtml(proj, extraText = "", dimKey = "") {
   const suffix = cleanExtra ? `（${esc(cleanExtra)}）` : "";
   const dimAttr = dimKey ? ` data-corr-dim="${esc(dimKey)}"` : "";
   return `
-    <button type="button" class="corr-pill" data-corr-pid="${proj.id}"${dimAttr} title="查看「${esc(rawName)}」卡点溯源">
+    <button type="button" class="corr-pill" data-corr-pid="${proj.id}"${dimAttr} title="进入「${esc(rawName)}」卡点归因与凭据">
       <span class="corr-pill-dot corr-pill-dot-${dotTone}" aria-hidden="true"></span>
       <span>${code} · ${esc(rawName)}${suffix}</span>
     </button>
   `;
 }
 
-export function bindProjectPills(container, reloadView, fallbackDim = "") {
+export function bindProjectPills(container, switchView, fallbackDim = "") {
   container.querySelectorAll("[data-corr-pid]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const pid = Number(btn.dataset.corrPid);
-      if (!pid) return;
+      if (!pid || typeof switchView !== "function") return;
       const fromDim = btn.dataset.corrDim || fallbackDim;
-      if (fromDim && DIM_META[fromDim]) {
-        state.impactBreadcrumb = {
-          dim: fromDim,
-          dimLabel: DIM_META[fromDim].label,
-          scrollY: window.scrollY,
-        };
-      }
-      state.selectedProjectId = pid;
-      state.impactTab = "project";
-      reloadView();
+      const dimLabel = (fromDim && DIM_META[fromDim]?.label) || "共性风险雷达";
+      switchView("detail", pid, {
+        detailTab: "attribution",
+        fromView: "impact",
+        fromLabel: `共性风险雷达（${dimLabel}）`,
+      });
     });
   });
 }

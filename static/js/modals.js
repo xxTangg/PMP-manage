@@ -1,7 +1,7 @@
 /** 两阶段建档弹窗（商机立项 / 正式立项 + 自动规模划档 + 动态管理字段 + 里程碑与回款计划） & AI 经营简报弹窗 */
 
 import { addDaysStr, state } from "./state.js?v=3.3.0-ontology";
-import { api, esc, getOperator, refreshProjectsCache, toast } from "./api.js?v=3.3.0-ontology";
+import { api, confirmAction, esc, getOperator, refreshProjectsCache, toast } from "./api.js?v=3.3.0-ontology";
 import { renderMarkdown } from "./markdown.js?v=3.3.0-ontology";
 
 function calcScaleLevel(amount) {
@@ -34,15 +34,25 @@ export function setupNewProjectModal(onProjectCreated) {
   ];
   let paymentsEdited = false;
   let formDirty = false;
+  let confirmingClose = false;
 
   const close = () => {
     formDirty = false;
     modal.classList.add("hidden");
   };
 
-  const requestClose = () => {
-    if (formDirty && !window.confirm("表单已有未保存的填写内容，确定放弃并关闭建档弹窗吗？")) {
-      return;
+  const requestClose = async () => {
+    if (confirmingClose) return;
+    if (formDirty) {
+      confirmingClose = true;
+      const ok = await confirmAction({
+        title: "放弃未保存内容？",
+        message: "建档表单已有未保存的填写内容，确定放弃并关闭弹窗吗？",
+        confirmText: "放弃并关闭",
+        danger: true,
+      });
+      confirmingClose = false;
+      if (!ok) return;
     }
     close();
   };
@@ -154,7 +164,9 @@ export function setupNewProjectModal(onProjectCreated) {
     modal.classList.remove("hidden");
   };
 
-  document.getElementById("btn-open-new-project").addEventListener("click", open);
+  const openBtn = document.getElementById("btn-open-new-project");
+  if (openBtn) openBtn.addEventListener("click", open);
+  window.__pmpOpenNewProject = open;
   document.getElementById("btn-close-new-project").addEventListener("click", requestClose);
   document.getElementById("btn-cancel-new-project").addEventListener("click", requestClose);
   const newProjBackdrop = modal.querySelector(".modal-backdrop");

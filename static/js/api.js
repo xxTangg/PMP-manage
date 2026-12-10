@@ -159,3 +159,30 @@ export async function refreshProjectsCache() {
   state.projectsCache = res.items;
   return res.items;
 }
+
+/** 运行态本体规则编译治理 API 封装 */
+export const ontologyRulesApi = {
+  listStatuses: () => api("/api/ontology-rules/status"),
+  getContext: (ruleId, objectId = "") =>
+    api(`/api/ontology-rules/${encodeURIComponent(ruleId)}/context${objectId ? `?object_id=${encodeURIComponent(objectId)}` : ""}`),
+  compileDraft: (ruleId, payload = {}) =>
+    api(`/api/ontology-rules/${encodeURIComponent(ruleId)}/compile-draft`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  dryRun: (ruleId, payload) =>
+    api(`/api/ontology-rules/${encodeURIComponent(ruleId)}/dry-run`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  activate: (ruleId, payload) =>
+    api(`/api/ontology-rules/${encodeURIComponent(ruleId)}/activate`, {
+      method: "POST",
+      body: JSON.stringify({ operator: getOperator(), ...payload }),
+    }),
+  disable: (ruleId, payload = {}) =>
+    api(`/api/ontology-rules/${encodeURIComponent(ruleId)}/disable`, {
+      method: "POST",
+      body: JSON.stringify({ operator: getOperator(), ...payload }),
+    }),
+};

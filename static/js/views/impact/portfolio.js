@@ -2,7 +2,7 @@
 
 import { state } from "../../state.js?v=3.3.0-ontology";
 import { esc, fmtMoney, toWan } from "../../api.js?v=3.3.0-ontology";
-import { renderSimpleRankingChart } from "../../charts.js?v=3.3.0-ontology";
+import { renderSimpleRankingChart } from "../../charts.js?v=3.4.4-radar";
 import { DIM_META, DIM_ORDER, bindProjectPills, projectPillHtml, readableGapTitle } from "./shared.js?v=3.3.0-ontology";
 
 function normalizePortfolioDimItems(dimKey, data) {
@@ -98,7 +98,7 @@ function normalizePortfolioDimItems(dimKey, data) {
   }));
 }
 
-function renderPortfolioDimensionPanel(panelEl, dimKey, data, reloadView) {
+function renderPortfolioDimensionPanel(panelEl, dimKey, data, switchView) {
   const meta = DIM_META[dimKey] || DIM_META.cost;
   const items = normalizePortfolioDimItems(dimKey, data);
 
@@ -177,7 +177,7 @@ function renderPortfolioDimensionPanel(panelEl, dimKey, data, reloadView) {
         </div>
       </div>
     `;
-    bindProjectPills(detailBox, reloadView, dimKey);
+    bindProjectPills(detailBox, switchView, dimKey);
   }
 
   renderSelectedDetail(0);
@@ -191,7 +191,7 @@ function renderPortfolioDimensionPanel(panelEl, dimKey, data, reloadView) {
   });
 }
 
-export function renderPortfolioSection(container, data, reloadView) {
+export function renderPortfolioSection(container, data, switchView) {
   const s = data.summary || {};
   const counts = {
     cost: (data.systemic_cost_overruns || []).length,
@@ -284,12 +284,12 @@ export function renderPortfolioSection(container, data, reloadView) {
       el.classList.toggle("is-active", hit);
       if (el.getAttribute("role") === "tab") el.setAttribute("aria-selected", String(hit));
     });
-    renderPortfolioDimensionPanel(panelEl, dim, data, reloadView);
+    renderPortfolioDimensionPanel(panelEl, dim, data, switchView);
   };
 
   container.querySelectorAll("[data-dim]").forEach((btn) => {
     btn.addEventListener("click", () => activateDim(btn.dataset.dim));
   });
 
-  renderPortfolioDimensionPanel(panelEl, activeDim, data, reloadView);
+  renderPortfolioDimensionPanel(panelEl, activeDim, data, switchView);
 }

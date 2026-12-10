@@ -1,4 +1,4 @@
-/** 全局前端状态与视图元数据 */
+/** 全局前端状态、路由上下文与视图元数据 */
 
 export function todayStr() {
   const d = new Date();
@@ -17,7 +17,14 @@ export function addDaysStr(days) {
 
 export function selectWorkflow(projectId, selection = {}) {
   state.workflowSelection = {
-    projectId, issueId: null, activity: null, processId: null, scope: {}, view: null, checkKey: null, ...selection,
+    projectId,
+    issueId: null,
+    activity: null,
+    processId: null,
+    scope: {},
+    view: null,
+    checkKey: null,
+    ...selection,
   };
   return state.workflowSelection;
 }
@@ -31,14 +38,12 @@ export const ALERT_COLORS = {
 };
 
 export const VIEW_META = {
-  dashboard: ["经营关注事项", "主动发现流程倒挂、证据缺口与经营风险，按影响优先级跟踪处置"],
-  imports: ["上传 / 更新 Excel", "上传项目经营台账，确认字段口径后自动生成体检与快照"],
-  projects: ["项目台账", "按业务类型、规模、状态与风险等级筛选项目"],
-  detail: ["项目流程与经营证据", "本体流程 · 前置缺项 · 证据核验"],
-  impact: ["关联诊断", "看清公司共性漏洞，查明单项目卡点与责任人"],
-  timesheet: ["工时补录（可选）", "补充零星工时及审核状态"],
-  settlement: ["决算复盘", "项目验收、决算与归档（辅助功能）"],
-  governance: ["制度口径参考", "《销售项目管理办法》规则阈值与管理字段说明"],
+  dashboard: ["经营驾驶舱", "先看重点异常与恶化趋势，按影响优先级跟踪处置"],
+  projects: ["项目台账", "全量项目目录 · 快捷筛选与一键导出"],
+  impact: ["共性风险雷达", "识别跨项目系统性漏洞，一键进入关联项目归因"],
+  detail: ["项目体检工作区", "体检总览 · 卡点归因 · 整改跟踪 · 变化台账 · 验收决算"],
+  imports: ["更新经营数据", "在线改表 / 上传 Excel / 零星工时补录"],
+  governance: ["制度口径参考", "规则阈值、预警分级与管理字段口径说明"],
 };
 
 export const state = {
@@ -46,23 +51,30 @@ export const state = {
   currentView: "dashboard",
   selectedProjectId: null,
   drawerProjectId: null,
-  detailTab: "overview", // overview(经营概况) | changes(变化复核) | evidence(数据依据)
+  // 统一返回上下文：{ view, label, projectId?, detailTab?, importsSubTab? }
+  returnContext: null,
+  // 项目体检工作区 5 个正交 Tab：overview | attribution | rectification | changes | settlement
+  detailTab: "overview",
+  // 数据更新工作台 3 个子 Tab：grid | upload | timesheet
+  importsSubTab: "grid",
   workflowSelection: { projectId: null, issueId: null, activity: null, processId: null, scope: {}, view: null, checkKey: null },
   dashboardLifecycleStage: "",
   dashboardLifecycleProcess: "",
-  dashboardMainTab: "analytics", // analytics(经营分析图表与对标) | focus(经营关注事项)
+  // 默认首屏即「待办与重点风险」，图表与恶化沙盘放第二个 Tab
+  dashboardMainTab: "focus", // focus | analytics
   dashboardChartTab: "risk_receivable", // risk_receivable | cost_trend
-  dashboardFocusFilter: "all", // all | red | inversion | evidence_gap | worsened | data_gap
+  dashboardFocusFilter: "all", // all | red | inversion | slippage | evidence_gap | ...
   dashboardFocusBranch: "",
   dashboardFocusSort: "composite", // composite | overdue | cost | delay
-  impactTab: "portfolio", // portfolio(公司共性问题) | project(单项目卡点溯源)
-  impactPortfolioDim: "cost", // cost | manager | gaps | customer
-  impactBreadcrumb: null, // { dim, dimLabel, scrollY }
+  impactPortfolioDim: "cost", // cost | manager | gaps | customer | labor | inventory
+  impactPortfolioDimPinned: false,
   impactPortfolioCache: null,
-  impactChartTab: "cost", // cost(共性超支科目) | gaps(制度断层共现)
-  importTargetProject: null, // { id, project_code, name } 从单项目体检跳转导入时的定向上下文
-  detailFocusForecast: false, // 从经营总览潜在滑坡预警一键下钻时自动定位到趋势预判卡
-  aiForecastCache: {}, // 按 project_id 缓存本次会话已生成的 DeepSeek 情景推演结果
+  importTargetProject: null, // { id, project_code, name } 从单项目工作区跳转导入时的定向上下文
+  detailFocusForecast: false,
+  detailTriggerTriage: false,
+  detailEvidenceTargetId: null,
+  projectsPreset: "all", // all | high_risk | margin_alert | overdue | data_gap
+  aiForecastCache: {},
   projectsCache: [],
   filters: {
     business_type: "",

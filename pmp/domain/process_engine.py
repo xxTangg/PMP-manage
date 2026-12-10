@@ -4,7 +4,15 @@ from collections import defaultdict
 from datetime import date, timedelta
 from calendar import monthrange
 
-from pmp.domain.ontology import eval_expression, load_ontology
+from pmp.domain.ontology import (
+    eval_expression,
+    eval_expression_with_evidence,
+    format_evidence_summary,
+    is_placeholder_expression,
+    load_ontology,
+    rule_text_hash,
+    validate_rule_ast,
+)
 from pmp.domain.ontology_projection import condition_matches, milestone_scope, project_objects, same_scope
 from pmp.domain.rules import _parse_date
 
@@ -241,9 +249,33 @@ def _object_specs(ontology, concepts, instances):
     ]
 
 
+def _resolve_rule_execution(ontology, rule_id, compiled_rules, warning_ids):
+    """Resolve effective AST, target boolean, and compile_status for an ontology rule."""
+    rule_entry = ontology.rules.get(rule_id)
+    if not rule_entry:
+        return None, None, "unformalized", None
+    _, _, _, _, native_expr, _ = rule_entry
+    current_hash = rule_text_hash(rule_entry)
+    compiled = (compiled_rules or {}).get(rule_id)
+    if compiled is not None and getattr(compiled, "status", "") == "active":
+        if compiled.source_text_hash != current_hash:
+            if native_expr and not is_placeholder_expression(native_expr):
+                return native_expr, (rule_id in warning_ids), "stale", compiled
+            return None, None, "stale", compiled
+        ok, _ = validate_rule_ast(compiled.ast_json)
+        if ok:
+            return compiled.ast_json, (compiled.match_when == "true"), "compiled_active", compiled
+    if native_expr is None:
+        return None, None, "unformalized", compiled
+    if is_placeholder_expression(native_expr):
+        return None, None, "placeholder", compiled
+    return native_expr, (rule_id in warning_ids), "native", compiled
+
+
 def evaluate_project_process(project, baseline, ledgers, changes, settlement, schedule, receivable, *,
                              contracts, evidences, timesheets, labor_rows, process_settlements,
-                             invoices, clues, entity_links, period_cost_plan, as_of):
+                             invoices, clues, entity_links, period_cost_plan, as_of,
+                             compiled_rules=None):
     ontology = load_ontology()
     graph = project_objects(
         ontology, project, baseline, ledgers, changes, settlement, contracts=contracts, evidences=evidences,
@@ -393,35 +425,83 @@ def evaluate_project_process(project, baseline, ledgers, changes, settlement, sc
             issue = _issue(collection_stage, check, "rule", "合同前置阻塞", "橙")
             issue["impact_amount"] = item["unpaid_amount"]
             rule_alerts.append(issue)
-    # Evaluate each rule against instances of its declared subject, not against
-    # arbitrary activity inputs or aggregate rows with a different accounting basis.
+    # Evaluate each rule against instances of its declared subject, prioritizing
+    # locally compiled active ASTs and skipping placeholder/stale definitions.
     warning_ids = set(ontology.bindings["warningRules"])
+    rule_compile_states = {}
+    rule_executable_states = {}
+    rule_compiled_objs = {}
+    for rid in ontology.rules:
+        eff_expr, _, c_status, c_obj = _resolve_rule_execution(ontology, rid, compiled_rules, warning_ids)
+        rule_compile_states[rid] = c_status
+        rule_executable_states[rid] = eff_expr is not None
+        if c_obj is not None:
+            rule_compiled_objs[rid] = c_obj
+
     triggered_rule_ids = set()
+    evaluated_pairs = set()
+    rule_targets = []
     for obj_id, obj in ontology.objects.items():
         for rule_id in obj["rules"]:
-            if rule_id not in ontology.rules:
-                continue
-            _, title, _, citation, expr, mandatory = ontology.rules[rule_id]
-            if not expr:
-                continue
-            matches = [
-                item for item in graph.select(obj_id)
-                if eval_expression(expr, item["fields"], {}, as_of.isoformat()) is (rule_id in warning_ids)
-            ]
-            if not matches:
-                continue
-            attached = next((s for s in ontology.steps.values() if rule_id in s["ruleIds"]), None)
-            producers = ontology.producers[obj_id]
-            if not attached and not producers:
-                continue
-            stage = stages[(attached or producers[0])["code"]]
-            triggered_rule_ids.add(rule_id)
-            refs = list(dict.fromkeys(m["source"]["ref"] for m in matches))
-            check = _check(f"rule:{rule_id}", title, "rule", "；".join(refs), policy_clause=citation,
-                           instance_ids=[item["id"] for item in matches])
-            stage["checks"].append(check)
-            red = "红色" in title
-            rule_alerts.append(_issue(stage, check, "rule", "本体规则", "红" if red else "橙" if mandatory else "黄", refs))
+            if rule_id in ontology.rules:
+                rule_targets.append((obj_id, rule_id))
+    for rule_id, c_obj in (compiled_rules or {}).items():
+        if rule_id in ontology.rules and getattr(c_obj, "status", "") == "active":
+            if c_obj.object_id in ontology.objects:
+                rule_targets.append((c_obj.object_id, rule_id))
+
+    for obj_id, rule_id in rule_targets:
+        if (obj_id, rule_id) in evaluated_pairs:
+            continue
+        evaluated_pairs.add((obj_id, rule_id))
+        _, title, _, citation, _, mandatory = ontology.rules[rule_id]
+        expr, target_bool, compile_status, compiled_obj = _resolve_rule_execution(
+            ontology, rule_id, compiled_rules, warning_ids
+        )
+        if not expr:
+            continue
+        if compile_status == "compiled_active" and compiled_obj and compiled_obj.object_id != obj_id:
+            continue
+        matched_rows = []
+        for item in graph.select(obj_id):
+            val, ev = eval_expression_with_evidence(expr, item["fields"], {}, as_of.isoformat())
+            if val is target_bool:
+                matched_rows.append((item, ev))
+        if not matched_rows:
+            continue
+        attached = next((s for s in ontology.steps.values() if rule_id in s["ruleIds"]), None)
+        producers = ontology.producers[obj_id]
+        if not attached and not producers:
+            continue
+        stage = stages[(attached or producers[0])["code"]]
+        triggered_rule_ids.add(rule_id)
+        refs = list(dict.fromkeys(m["source"]["ref"] for m, _ in matched_rows))
+        evidence_items = []
+        seen_ev = set()
+        for _, ev_list in matched_rows:
+            for ev in ev_list:
+                sig = (ev["field"], repr(ev["value"]))
+                if sig not in seen_ev:
+                    seen_ev.add(sig)
+                    evidence_items.append(ev)
+        ev_text = format_evidence_summary(evidence_items)
+        fact_parts = ["；".join(refs)] if refs else []
+        if ev_text:
+            fact_parts.append(f"字段证据：{ev_text}")
+        fact_str = " | ".join(fact_parts) or "规则触发"
+        check = _check(
+            f"rule:{rule_id}", title, "rule", fact_str, policy_clause=citation,
+            instance_ids=[item["id"] for item, _ in matched_rows],
+            evidence=evidence_items,
+            compile_status=compile_status,
+        )
+        stage["checks"].append(check)
+        red = "红色" in title
+        issue = _issue(stage, check, "rule", "本体规则", "红" if red else "橙" if mandatory else "黄", refs)
+        issue["rule_id"] = rule_id
+        issue["evidence"] = evidence_items
+        issue["compile_status"] = compile_status
+        rule_alerts.append(issue)
     for rule in ontology.bindings.get("ordering", ()):
         stage = stages.get(rule["activity"])
         amount_rows = [row for row in graph.rows["cost_and_cash_ledger"]
@@ -474,10 +554,18 @@ def evaluate_project_process(project, baseline, ledgers, changes, settlement, sc
     sla_alerts = _deadline_issues(ontology, graph, stages, as_of) + _period_issues(ontology, graph, stages, as_of)
     for code, s in stages.items():
         s["bound_rules"] = [
-            {"id": rule_id, "name": name, "expression": expression, "mandatory": bool(mandatory),
-             "executable": bool(ast), "triggered": rule_id in triggered_rule_ids}
+            {
+                "id": rule_id,
+                "name": name,
+                "expression": expression,
+                "mandatory": bool(mandatory),
+                "compile_status": rule_compile_states.get(rule_id, "unformalized"),
+                "executable": rule_executable_states.get(rule_id, False),
+                "triggered": rule_id in triggered_rule_ids,
+                "compiled_rule_id": (rule_compiled_objs[rule_id].id if rule_id in rule_compiled_objs else None),
+            }
             for key in ontology.steps[code]["ruleIds"] if key in ontology.rules
-            for rule_id, name, expression, _, ast, mandatory in (ontology.rules[key],)
+            for rule_id, name, expression, _, _, mandatory in (ontology.rules[key],)
         ]
         if s["eligible"]:
             for check in s["checks"]:

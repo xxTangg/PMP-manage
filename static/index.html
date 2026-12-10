@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>销售项目管理 MVP — 1:1 对齐《销售项目管理办法》</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d4ed8'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='sans-serif' font-size='13' font-weight='700' fill='%23fff'%3EPM%3C/text%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="/styles.css?v=3.3.0-ontology" />
+  <title>项目经营体检工作台</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23155eef'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='sans-serif' font-size='13' font-weight='700' fill='%23fff'%3EPM%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/styles.css?v=3.4.5-ux" />
 </head>
 <body>
   <div class="app-shell">
@@ -14,49 +14,32 @@
         <div class="brand-logo">PM</div>
         <div>
           <div class="brand-title">项目经营体检</div>
-          <div class="brand-sub">预警研判 · 趋势推演 · 闭环复核</div>
+          <div class="brand-sub">风险预警 · 归因闭环 · 趋势复核</div>
         </div>
       </div>
 
       <nav class="nav-list" id="main-nav">
+        <div class="nav-section-label">经营工作台</div>
         <button class="nav-item active" data-view="dashboard">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
-          <span>经营关注事项</span>
+          <span>经营驾驶舱</span>
           <span id="nav-badge-risk" class="nav-pill nav-pill-red" style="display:none;"></span>
-        </button>
-        <button class="nav-item" data-view="detail">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
-          <span>项目全生命周期</span>
-        </button>
-        <button class="nav-item" data-view="impact">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><line x1="8.5" y1="7.5" x2="15.5" y2="7.5"/><line x1="7.2" y1="8.7" x2="10.8" y2="15.3"/><line x1="16.8" y1="8.7" x2="13.2" y2="15.3"/></svg>
-          <span>关联诊断</span>
         </button>
         <button class="nav-item" data-view="projects">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M3 12h18"/><path d="M3 18h18"/></svg>
           <span>项目台账</span>
           <span id="nav-badge-total" class="nav-pill nav-pill-muted" style="display:none;"></span>
         </button>
-        <button class="nav-item" data-view="imports">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-          <span>上传 / 粘贴更新</span>
+        <button class="nav-item" data-view="impact">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><line x1="8.5" y1="7.5" x2="15.5" y2="7.5"/><line x1="7.2" y1="8.7" x2="10.8" y2="15.3"/><line x1="16.8" y1="8.7" x2="13.2" y2="15.3"/></svg>
+          <span>共性风险雷达</span>
         </button>
-        <details class="nav-secondary">
-          <summary class="nav-group-label">辅助操作</summary>
-          <button class="nav-item" id="btn-open-new-project" type="button">手工建档</button>
-        <button class="nav-item" data-view="timesheet">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-          <span>工时补录</span>
-        </button>
-        <button class="nav-item" data-view="settlement">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
-          <span>决算复盘</span>
-        </button>
+
+        <div class="nav-section-label nav-section-spacer">参考与口径</div>
         <button class="nav-item" data-view="governance">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
           <span>制度口径参考</span>
         </button>
-        </details>
       </nav>
 
       <div class="sidebar-footer">
@@ -64,15 +47,21 @@
           <label for="global-operator">当前操作人</label>
           <input id="global-operator" type="text" value="钱总 / 项目管理部" />
         </div>
-        <div class="rule-badge" id="sidebar-rule-badge">规则引擎 v3.0.0</div>
+        <div class="rule-badge" id="sidebar-rule-badge">体检口径 v3.0.0</div>
       </div>
     </aside>
 
     <main class="main-content">
       <header class="topbar">
         <div class="topbar-title-group">
-          <h1 id="page-title">经营总览</h1>
-          <p id="page-subtitle" class="muted" hidden></p>
+          <button type="button" class="btn btn-ghost btn-sm topbar-back-btn hidden" id="topbar-back-btn">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+            <span id="topbar-back-label">返回经营驾驶舱</span>
+          </button>
+          <div class="topbar-heading-text">
+            <h1 id="page-title">经营驾驶舱</h1>
+            <p id="page-subtitle" class="muted" hidden></p>
+          </div>
         </div>
         <div class="topbar-actions">
           <div class="mobile-operator-wrap">
@@ -85,7 +74,7 @@
             <span class="global-search-kbd">⌘K</span>
             <div id="global-search-dropdown" class="global-search-dropdown hidden" role="listbox"></div>
           </div>
-          <button class="btn btn-primary" id="btn-goto-imports">上传 / 更新</button>
+          <button class="btn btn-primary" id="btn-goto-imports">更新经营数据</button>
           <button class="btn btn-secondary" id="btn-open-ai-briefing">AI 经营简报</button>
           <button class="btn btn-ghost btn-icon-only" id="btn-refresh" title="刷新当前视图" aria-label="刷新当前视图">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
@@ -96,17 +85,15 @@
       <div id="toast-container" class="toast-container"></div>
 
       <section id="view-dashboard" class="view-section active"></section>
-      <section id="view-imports" class="view-section"></section>
       <section id="view-projects" class="view-section"></section>
-      <section id="view-detail" class="view-section"></section>
       <section id="view-impact" class="view-section"></section>
-      <section id="view-timesheet" class="view-section"></section>
-      <section id="view-settlement" class="view-section"></section>
+      <section id="view-detail" class="view-section"></section>
+      <section id="view-imports" class="view-section"></section>
       <section id="view-governance" class="view-section"></section>
     </main>
   </div>
 
-  <!-- 异常归因与整改闭环抽屉 -->
+  <!-- 项目快览抽屉（只读结论 + 一键进入完整工作区 / 快速登记整改） -->
   <div id="drawer-anomaly" class="drawer hidden" role="dialog" aria-modal="true" aria-labelledby="drawer-anomaly-title">
     <div class="drawer-backdrop" id="drawer-anomaly-backdrop"></div>
     <div class="drawer-panel">
@@ -116,7 +103,7 @@
           <div id="drawer-anomaly-sub" class="muted"></div>
         </div>
         <div class="drawer-header-actions">
-          <button class="btn btn-secondary btn-sm" id="btn-drawer-open-detail">进入项目体检</button>
+          <button class="btn btn-primary btn-sm" id="btn-drawer-open-detail">进入项目工作区</button>
           <button class="icon-btn" id="btn-close-anomaly" aria-label="关闭抽屉">✕</button>
         </div>
       </div>
@@ -130,8 +117,8 @@
     <div class="modal-card" style="max-width: 820px;">
       <div class="modal-header">
         <div>
-          <h2>经营风险简报</h2>
-          <div class="muted">基于后端确定性规则指标生成 · 严禁编造数字</div>
+          <h2>本周经营风险简报</h2>
+          <div class="muted">基于确定性规则指标生成 · 所有数字可溯源</div>
         </div>
         <button class="icon-btn" id="btn-close-ai-briefing">✕</button>
       </div>
@@ -157,14 +144,14 @@
     </div>
   </div>
 
-  <!-- 两阶段新建项目 / 立项基线弹窗（附件 3 + 附件 4 + 附件 5/6/15 + 动态管理字段） -->
+  <!-- 两阶段新建项目 / 立项基线弹窗 -->
   <div id="modal-new-project" class="modal hidden">
     <div class="modal-backdrop"></div>
     <div class="modal-card" style="max-width: 880px;">
       <div class="modal-header">
         <div>
-          <h2>新建销售项目（商机立项 / 正式立项）</h2>
-          <div class="muted">系统按第 3 条自动划档规模：<strong id="new-proj-scale-preview">中型 (300~1000万)</strong></div>
+          <h2>新建销售项目（商机筹备 / 正式立项）</h2>
+          <div class="muted">系统自动划档规模：<strong id="new-proj-scale-preview">中型 (300~1000万)</strong></div>
         </div>
         <button class="icon-btn" id="btn-close-new-project">✕</button>
       </div>
@@ -172,18 +159,18 @@
         <div class="form-grid">
           <div class="form-field"><label>项目名称 *</label><input name="name" required placeholder="例如：某能源集团算力集群租赁服务项目" /></div>
           <div class="form-field"><label>甲方单位 *</label><input name="customer_name" required placeholder="例如：华东省电网信息通信公司" /></div>
-          <div class="form-field"><label>立项阶段（第5/7条）</label>
+          <div class="form-field"><label>立项阶段</label>
             <select name="status" id="new-proj-status">
-              <option value="已立项执行">正式立项执行（附件4+5+6+15）</option>
-              <option value="商机筹备">商机立项筹备（附件3，仅授权售前）</option>
+              <option value="已立项执行">正式立项执行（含首版基线与计划）</option>
+              <option value="商机筹备">商机筹备（仅授权售前阶段）</option>
             </select>
           </div>
           <div class="form-field"><label>正式项目编号（正式立项必填）</label><input name="project_code" placeholder="例如：XM-2026-088" /></div>
-          <div class="form-field"><label>业务类型（第2条 · 9类）</label><select name="business_type" id="new-proj-business-type"></select></div>
-          <div class="form-field"><label>项目来源（第3条）</label><select name="source" id="new-proj-source"></select></div>
-          <div class="form-field"><label>决策属性（第3条）</label><select name="decision_type" id="new-proj-decision"></select></div>
+          <div class="form-field"><label>业务类型（9类）</label><select name="business_type" id="new-proj-business-type"></select></div>
+          <div class="form-field"><label>项目来源</label><select name="source" id="new-proj-source"></select></div>
+          <div class="form-field"><label>决策属性</label><select name="decision_type" id="new-proj-decision"></select></div>
           <div class="form-field"><label>所属分支机构</label><select name="branch" id="new-proj-branch"></select></div>
-          <div class="form-field"><label>立项依据（第7条）</label><select name="initiation_basis" id="new-proj-basis"></select></div>
+          <div class="form-field"><label>立项依据</label><select name="initiation_basis" id="new-proj-basis"></select></div>
           <div class="form-field"><label>合同编号</label><input name="contract_no" placeholder="例如：HT-2026-088" /></div>
           <div class="form-field"><label>合同金额/概算（含税，元）*</label><input name="contract_amount" type="number" step="1000" required value="3000000" /></div>
           <div class="form-field"><label>行业毛利控制线（%）</label><input name="target_margin_rate" type="number" step="0.5" value="20" /></div>
@@ -194,8 +181,8 @@
         </div>
 
         <div style="display:flex; gap:18px; margin-top:10px; font-size:13px;">
-          <label><input type="checkbox" name="is_confidential" /> 涉密项目（第8/61条）</label>
-          <label><input type="checkbox" name="confidential_approved" /> 已通过办公室（保密办）定密审核</label>
+          <label><input type="checkbox" name="is_confidential" /> 涉密项目</label>
+          <label><input type="checkbox" name="confidential_approved" /> 已通过保密办定密审核</label>
         </div>
 
         <div class="sub-panel">
@@ -204,7 +191,7 @@
         </div>
 
         <div id="new-proj-baseline-box" class="sub-panel">
-          <h3>首版目标成本基线（附件 5 标准科目，元）</h3>
+          <h3>首版目标成本基线（标准科目，元）</h3>
           <div class="form-grid cols-5">
             <div class="form-field"><label>1.1 自有员工成本</label><input name="ci_own_labor" type="number" value="900000" /></div>
             <div class="form-field"><label>1.2 劳务派遣成本</label><input name="ci_dispatch_labor" type="number" value="200000" /></div>
@@ -217,14 +204,14 @@
           <div class="grid-2" style="margin-top:12px; margin-bottom:0;">
             <div>
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-                <strong>里程碑计划（附件 6）</strong>
+                <strong>里程碑计划</strong>
                 <button type="button" class="btn btn-secondary btn-sm" id="btn-add-ms-row">+ 添加里程碑</button>
               </div>
               <div id="new-proj-milestones"></div>
             </div>
             <div>
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-                <strong>计划回款节点（附件 15）</strong>
+                <strong>计划回款节点</strong>
                 <button type="button" class="btn btn-secondary btn-sm" id="btn-add-py-row">+ 添加回款节点</button>
               </div>
               <div id="new-proj-payments"></div>
@@ -246,7 +233,7 @@
     <div class="ai-assistant-header">
       <div>
         <strong>AI 经营问数助手</strong>
-        <div class="muted">只读 Tool Calling · 严禁编造数字</div>
+        <div class="muted" id="ai-assistant-scope-hint">全局只读查询 · 所有数字可溯源</div>
       </div>
       <div class="ai-assistant-header-actions">
         <button type="button" class="btn btn-secondary btn-sm" id="btn-clear-ai-assistant">清空</button>
@@ -262,6 +249,6 @@
   </div>
 
   <script src="/vendor/echarts.min.js"></script>
-  <script type="module" src="/js/main.js?v=3.3.0-ontology"></script>
+  <script type="module" src="/js/main.js?v=3.4.5-ux"></script>
 </body>
 </html>

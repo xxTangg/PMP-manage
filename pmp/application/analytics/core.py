@@ -48,6 +48,7 @@ from pmp.domain.forecast import build_project_trend_forecast, match_historical_a
 from pmp.domain.models import (
     BaselinePlan,
     ChangeAndRiskRecord,
+    CompiledOntologyRule,
     Contract,
     CostAndCashLedger,
     EntityLink,
@@ -87,6 +88,7 @@ from pmp.infra.repos import (
     BaselineRepo,
     ChangeRiskRepo,
     ClueRepo,
+    CompiledRuleRepo,
     ContractRepo,
     EntityLinkRepo,
     EvidenceRepo,
@@ -161,6 +163,7 @@ class CoreAnalyticsMixin:
         clues: Optional[List[ExtractedClue]] = None,
         invoices: Optional[List[InvoiceTracking]] = None,
         program_group_consolidation: Optional[Dict[str, Any]] = None,
+        compiled_rules: Optional[Dict[str, CompiledOntologyRule]] = None,
     ) -> Dict[str, Any]:
         ref_date = CoreAnalyticsMixin._resolve_as_of(project, as_of)
         def visible(value):
@@ -277,6 +280,7 @@ class CoreAnalyticsMixin:
             contracts=contracts, evidences=evidences, entity_links=entity_links,
             timesheets=timesheets, labor_rows=labor_rows, process_settlements=settlements,
             invoices=invoice_list, clues=clues, period_cost_plan=cost_eval["period_plan"], as_of=ref_date,
+            compiled_rules=compiled_rules,
         )
         profit_attr = evaluate_profit_and_cost_attribution(
             project, baseline, ledgers, contracts or [], changes_risks, settlement,
@@ -427,6 +431,7 @@ class CoreAnalyticsMixin:
         for t in ts_all:
             ts_map[t.project_id].append(t)
         field_defs = FieldDefRepo.list_all(conn, active_only=True)
+        compiled_rules_map = CompiledRuleRepo.list_active_map(conn)
         snaps_map = SnapshotRepo.map_latest_two_by_project(conn, as_of.isoformat() if as_of else "")
         batches = {b.id: b for b in ImportRepo.list_batches(conn, limit=-1)}
         summaries = {}
@@ -463,6 +468,7 @@ class CoreAnalyticsMixin:
                 timesheets=ts_map.get(pid, []),
                 clues=clues_map.get(pid, []),
                 invoices=invoices_map.get(pid, []),
+                compiled_rules=compiled_rules_map,
             )
             summaries[pid] = summary
         # 二次汇总：为同一 program_group (>=2项目) 注入并表毛利差与 profit:multi_contract_scope_gap 异常

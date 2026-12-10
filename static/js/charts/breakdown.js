@@ -112,3 +112,99 @@ export function renderSimpleRankingChart(domId, items, options = {}) {
     }
   );
 }
+
+const DIM_SHORT_NAMES = {
+  "成本燃尽与毛利": "成本与毛利",
+  "进度与产值斜率": "进度斜率",
+  "30/60/90天回款与现金流": "回款现金流",
+  "合同变更与增补滞后": "变更滞后",
+  "里程碑-回款连锁延期": "里程碑连锁",
+  "外包依赖与资源集中度": "资源与外包",
+};
+
+const DIM_RISK_SCORE = {
+  "恶化": 92,
+  "关注": 58,
+  "数据不足": 40,
+  "可控": 18,
+};
+
+/** 六维风险雷达图（外扩代表风险压力越高，红/橙区域一眼定位短板） */
+export function renderSixDimRadarChart(domId, dimensions, options = {}) {
+  const { onSelect } = options;
+  const list = dimensions || [];
+  if (!list.length) return null;
+
+  const hasBad = list.some((d) => d.status === "恶化");
+  const hasWarn = list.some((d) => d.status === "关注");
+  const strokeColor = hasBad ? "#dc2626" : hasWarn ? "#ea580c" : "#16a34a";
+  const areaColor = hasBad ? "rgba(220, 38, 38, 0.16)" : hasWarn ? "rgba(234, 88, 12, 0.15)" : "rgba(22, 163, 74, 0.14)";
+
+  const values = list.map((d) => DIM_RISK_SCORE[d.status] ?? 40);
+  const indicators = list.map((d) => {
+    const short = DIM_SHORT_NAMES[d.dimension] || d.dimension;
+    const tag = d.status === "恶化" ? "bad" : d.status === "关注" ? "warn" : d.status === "可控" ? "ok" : "muted";
+    return { name: `${short}\n{${tag}|${d.status}}`, max: 100 };
+  });
+
+  const inst = initChart(domId, {
+    animationDuration: 260,
+    tooltip: {
+      trigger: "item",
+      confine: true,
+      formatter: () =>
+        list
+          .map((d) => {
+            const color = d.status === "恶化" ? "#dc2626" : d.status === "关注" ? "#ea580c" : "#15803d";
+            return `<div style="display:flex;justify-content:space-between;gap:14px;line-height:1.6;">
+              <span>${esc(d.dimension)}</span>
+              <strong style="color:${color}">${esc(d.status)}</strong>
+            </div>`;
+          })
+          .join(""),
+    },
+    radar: {
+      center: ["50%", "52%"],
+      radius: "62%",
+      splitNumber: 3,
+      triggerEvent: true,
+      axisName: {
+        color: "#0f172a",
+        fontSize: 11.5,
+        fontWeight: 600,
+        lineHeight: 16,
+        rich: {
+          bad: { color: "#dc2626", fontSize: 10.5, fontWeight: 700, align: "center" },
+          warn: { color: "#ea580c", fontSize: 10.5, fontWeight: 700, align: "center" },
+          ok: { color: "#15803d", fontSize: 10.5, fontWeight: 600, align: "center" },
+          muted: { color: "#64748b", fontSize: 10.5, align: "center" },
+        },
+      },
+      splitLine: { lineStyle: { color: "#e2e8f0" } },
+      splitArea: { areaStyle: { color: ["#ffffff", "#f8fafc"] } },
+      axisLine: { lineStyle: { color: "#cbd5e1" } },
+      indicator: indicators,
+    },
+    series: [
+      {
+        type: "radar",
+        symbol: "circle",
+        symbolSize: 7,
+        lineStyle: { color: strokeColor, width: 2 },
+        itemStyle: { color: strokeColor, borderColor: "#fff", borderWidth: 1.5 },
+        areaStyle: { color: areaColor },
+        data: [{ value: values, name: "六维风险压力" }],
+      },
+    ],
+  });
+
+  if (inst && typeof onSelect === "function") {
+    inst.on("click", (params) => {
+      if (params.componentType === "radar" && typeof params.name === "string") {
+        const idx = list.findIndex((d) => params.name.startsWith(DIM_SHORT_NAMES[d.dimension] || d.dimension));
+        if (idx >= 0) onSelect(idx);
+      }
+    });
+  }
+  return inst;
+}

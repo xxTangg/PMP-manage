@@ -499,3 +499,28 @@ class AITriageReport:
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
+
+
+@dataclass
+class CompiledOntologyRule:
+    """PMPSystem 运行态本地编译并经人工批准持久化的确定性本体规则 AST。"""
+
+    id: Optional[int]
+    rule_id: str
+    rule_name: str
+    source_text_hash: str
+    object_id: str
+    match_when: str = "true"  # true: 表达式为 True 时触发预警；false: 表达式为 False 时触发违规
+    ast_json: Dict[str, Any] = field(default_factory=dict)
+    explanation: str = ""
+    status: str = "active"  # active | disabled
+    compiled_by: str = ""
+    model_name: str = ""
+    dry_run_summary: Dict[str, Any] = field(default_factory=dict)
+    approved_by: str = ""
+    approved_at: str = ""
+    created_at: str = ""
+    updated_at: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)

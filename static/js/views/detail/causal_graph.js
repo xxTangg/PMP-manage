@@ -1,4 +1,13 @@
+/** 当前卡点阻塞流程图：复用统一正交流程图引擎（上游根因 → 当前病灶 → 下游影响） */
+
 import { alertBadge, esc } from "../../api.js?v=3.3.0-ontology";
+import {
+  bindFlowchartInteractions,
+  polylineMidpoint,
+  renderFlowchartCanvas,
+  roundedPolylinePath,
+  routeOrthogonalEdge,
+} from "../../components/flowchart.js?v=3.4.3-pop";
 
 const KINDS = {
   confirmed_blocker: { label: "已确认阻断", tone: "red" },
@@ -13,21 +22,28 @@ const EDGE_KINDS = ["confirmed_blocker", "confirmed_block", "unverified", "condi
 const CONFIRMED = new Set(["confirmed_blocker", "confirmed_block"]);
 const DASHED = new Set(["forecast", "unverified", "conditional_impact"]);
 const COLUMN_TITLES = { up: "上游根因", center: "当前病灶", down: "下游影响" };
-const SVG = "http://www.w3.org/2000/svg";
-const LABEL_GAP = 38;
+
+const NODE_W = 196;
+const NODE_H = 60;
+const COL_GAP = 124; // 宽阔走廊以清爽容纳关系标签胶囊
+const ROW_GAP = 34;
+const PAD_X = 28;
+const PAD_TOP = 46;
+const PAD_BOTTOM = 28;
+
 const mounted = new Map();
 
 function kindOf(value) {
   return KINDS[value] || KINDS.unverified;
 }
 
-function columns(nodes) {
+function groupByColumn(nodes) {
   const grouped = new Map();
   for (const node of nodes) {
     if (!grouped.has(node.col)) grouped.set(node.col, []);
     grouped.get(node.col).push(node);
   }
-  return [...grouped].sort((left, right) => left[0] - right[0]).map(([col, rows]) => ({ col, rows }));
+  return [...grouped].sort((a, b) => a[0] - b[0]).map(([col, rows]) => ({ col, rows }));
 }
 
 function confirmedGraph(nodes, edges, center) {
@@ -40,38 +56,131 @@ function confirmedGraph(nodes, edges, center) {
   return { nodes: nodes.filter((node) => shown.has(node.id)), edges: confirmedEdges };
 }
 
-function columnHead(col) {
-  const key = col < 0 ? "up" : col > 0 ? "down" : "center";
-  return `<h4 class="chain-head is-${key}">${COLUMN_TITLES[key]}</h4>`;
-}
+function layoutCausalDiagram(visible, selectedActivity, centerActivity) {
+  const cols = groupByColumn(visible.nodes);
+  const maxRows = Math.max(1, ...cols.map((c) => c.rows.length));
+  const contentHeight = maxRows * NODE_H + (maxRows - 1) * ROW_GAP;
+  const width = Math.max(680, PAD_X * 2 + cols.length * NODE_W + Math.max(0, cols.length - 1) * COL_GAP);
+  const height = PAD_TOP + contentHeight + PAD_BOTTOM;
 
-function nodeCard(node, selected) {
-  const kind = kindOf(node.certainty);
-  const dashed = DASHED.has(node.certainty) ? " is-dashed" : "";
-  return `<button type="button" class="chain-node is-${kind.tone}${dashed}"
-    data-chain-node="${esc(node.activity)}" aria-pressed="${selected}">
-    <span class="chain-node-kind">${esc(kind.label)}</span>
-    <strong>${esc(node.name)}</strong>
-    <span class="chain-node-fact">${esc(node.key_fact)}</span>
-    <small>${esc(node.role || "待核定")} · ${esc(node.process_name)}</small>
-  </button>`;
+  const colHeaders = [];
+  const fcNodes = [];
+  const byId = new Map();
+
+  cols.forEach((group, colIdx) => {
+    const x = PAD_X + colIdx * (NODE_W + COL_GAP);
+    const key = group.col < 0 ? "up" : group.col > 0 ? "down" : "center";
+    colHeaders.push({
+      left: x,
+      width: NODE_W,
+      top: 12,
+      label: COLUMN_TITLES[key],
+      cls: `is-${key}`,
+    });
+
+    const colHeight = group.rows.length * NODE_H + (group.rows.length - 1) * ROW_GAP;
+    const startY = PAD_TOP + (contentHeight - colHeight) / 2;
+
+    group.rows.forEach((node, rowIdx) => {
+      const y = startY + rowIdx * (NODE_H + ROW_GAP);
+      const kind = kindOf(node.certainty);
+      const isCenter = node.activity === centerActivity || group.col === 0;
+      const tone = kind.tone === "neutral" ? "gray" : kind.tone;
+      const badgeTone = kind.tone === "red" ? "red" : kind.tone === "orange" ? "orange" : kind.tone === "yellow" ? "yellow" : "neutral";
+      const fcNode = {
+        id: node.id,
+        activity: node.activity,
+        col: colIdx,
+        row: rowIdx,
+        x,
+        y,
+        width: NODE_W,
+        height: NODE_H,
+        tone,
+        selected: node.activity === selectedActivity,
+        dashed: DASHED.has(node.certainty),
+        title: node.name,
+        subtitle: `${node.role || "待核定"} · ${node.process_name}`,
+        badge: isCenter ? "病灶" : kind.label.replace(/^已确认/, "").replace(/^下游实际/, "").replace(/^制度规则/, ""),
+        badgeTone: isCenter ? "primary" : badgeTone,
+        detailText: `${node.name}：${node.key_fact}（${node.role || "待核定"} · ${node.process_name}）`,
+        tooltip: `${kind.label} · ${node.name}：${node.key_fact}`,
+        popover: {
+          kind: `${kind.label} · ${node.activity}`,
+          title: node.name,
+          body: node.key_fact,
+          meta: `责任角色：${node.role || "待核定"} · 所属流程：${node.process_name}`,
+          jumpSelector: "#lifecycle-stage-panel",
+          jumpLabel: "定位活动明细与凭据 ↓",
+        },
+        dataAttrs: { "data-chain-node": node.activity },
+      };
+      fcNodes.push(fcNode);
+      byId.set(node.id, fcNode);
+    });
+  });
+
+  const channelCount = new Map();
+  const usedLabels = [];
+  const fcEdges = [];
+
+  for (const edge of visible.edges) {
+    const src = byId.get(edge.source);
+    const dst = byId.get(edge.target);
+    if (!src || !dst) continue;
+    const kind = kindOf(edge.kind);
+    const chKey = `${src.col}-${dst.col}-${src.row}-${dst.row}`;
+    const pairIndex = channelCount.get(chKey) || 0;
+    channelCount.set(chKey, pairIndex + 1);
+
+    const points = routeOrthogonalEdge(src, dst, {
+      pairIndex,
+      topCorridorY: PAD_TOP - 14,
+      rowGap: ROW_GAP,
+    });
+    const d = roundedPolylinePath(points, 10);
+    let labelPoint = edge.label ? polylineMidpoint(points) : null;
+    if (labelPoint) {
+      // 防止多条边标签在同一垂直走廊重叠
+      for (const prev of usedLabels) {
+        if (Math.abs(prev.x - labelPoint.x) < 72 && Math.abs(prev.y - labelPoint.y) < 24) {
+          labelPoint = { x: labelPoint.x, y: prev.y + 24 };
+        }
+      }
+      usedLabels.push(labelPoint);
+    }
+
+    fcEdges.push({
+      source: edge.source,
+      target: edge.target,
+      tone: kind.tone,
+      dashed: DASHED.has(edge.kind),
+      labelText: edge.label || "",
+      labelPoint,
+      tooltip: `${kind.label}${edge.label ? ` · ${edge.label}` : ""}`,
+      popover: {
+        kind: kind.label,
+        title: `${src.title} → ${dst.title}`,
+        body: edge.label || kind.label,
+        meta: `${src.activity} → ${dst.activity}`,
+      },
+      d,
+    });
+  }
+
+  return { width, height, colHeaders, nodes: fcNodes, edges: fcEdges };
 }
 
 function createChain(host, id, graph, activity, onSelect) {
-  host.querySelector("[data-causal-slot]").innerHTML = `
+  const slot = host.querySelector("[data-causal-slot]");
+  if (!slot) return null;
+  slot.innerHTML = `
     <div class="chain-body">
       <div class="chain-toolbar">
         <select class="compact-select chain-picker" aria-label="选择归因活动"></select>
         <button class="btn btn-secondary btn-sm" type="button" data-chain-filter aria-pressed="false">仅看已确认阻断</button>
       </div>
-      <div class="chain-scroll" tabindex="0" role="region" aria-label="实例级归因链">
-        <div class="chain-stage" data-chain-stage>
-          <svg class="chain-links" aria-hidden="true"></svg>
-          <div class="chain-labels"></div>
-          <div class="chain-heads"></div>
-          <div class="chain-cols"></div>
-        </div>
-      </div>
+      <div data-causal-canvas-slot></div>
       <div class="chain-footer">
         <small class="chain-meta" aria-live="polite"></small>
         <ul class="chain-legend" aria-label="关系图例"></ul>
@@ -82,10 +191,8 @@ function createChain(host, id, graph, activity, onSelect) {
       </details>` : ""}
     </div>`;
 
-  const root = host.querySelector(".chain-body");
-  const stage = root.querySelector(".chain-stage");
-  const svg = stage.querySelector(".chain-links");
-  const labelBox = stage.querySelector(".chain-labels");
+  const root = slot.querySelector(".chain-body");
+  const canvasSlot = root.querySelector("[data-causal-canvas-slot]");
   const picker = root.querySelector(".chain-picker");
   const filter = root.querySelector("[data-chain-filter]");
   const meta = root.querySelector(".chain-meta");
@@ -96,73 +203,31 @@ function createChain(host, id, graph, activity, onSelect) {
   let selected = activity;
   let selectActivity = onSelect;
 
-  function draw() {
-    const rect = stage.getBoundingClientRect();
-    if (!rect.width) return;
-    svg.setAttribute("viewBox", `0 0 ${rect.width} ${rect.height}`);
-    const buttons = new Map([...stage.querySelectorAll("[data-chain-node]")].map(
-      (button) => [button.dataset.chainNode, button]));
-    const paths = [];
-    const anchors = [];
-    for (const edge of visible.edges) {
-      const source = buttons.get(edge.source);
-      const target = buttons.get(edge.target);
-      if (!source || !target) continue;
-      const from = source.getBoundingClientRect();
-      const to = target.getBoundingClientRect();
-      const kind = kindOf(edge.kind);
-      const forward = to.left >= from.right;
-      const x1 = (forward ? from.right : from.left) - rect.left;
-      const x2 = (forward ? to.left : to.right) - rect.left;
-      const y1 = from.top + from.height / 2 - rect.top;
-      const y2 = to.top + to.height / 2 - rect.top;
-      const bend = Math.max(24, Math.abs(x2 - x1) * .5) * (forward ? 1 : -1);
-      const group = document.createElementNS(SVG, "g");
-      group.setAttribute("class", `chain-edge is-${kind.tone}${DASHED.has(edge.kind) ? " is-dashed" : ""}`);
-      const title = document.createElementNS(SVG, "title");
-      title.textContent = `${kind.label} · ${edge.label || ""}`;
-      const path = document.createElementNS(SVG, "path");
-      path.setAttribute("d", `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`);
-      const arrow = document.createElementNS(SVG, "path");
-      const tail = x2 + (forward ? -6 : 6);
-      arrow.setAttribute("d", `M ${tail} ${y2 - 3.5} L ${x2} ${y2} L ${tail} ${y2 + 3.5}`);
-      group.append(title, path, arrow);
-      paths.push(group);
-      if (forward && edge.label) anchors.push({ x: (x1 + x2) / 2, y: (y1 + y2) / 2, label: edge.label, tone: kind.tone });
-    }
-    svg.replaceChildren(...paths);
+  function renderDiagram() {
+    const layout = layoutCausalDiagram(visible, selected, graph.center.activity);
+    const selectedNode = layout.nodes.find((n) => n.activity === selected) || layout.nodes.find((n) => n.activity === graph.center.activity) || layout.nodes[0];
 
-    const byGap = new Map();
-    for (const anchor of anchors) {
-      const key = Math.round(anchor.x / 8);
-      if (!byGap.has(key)) byGap.set(key, []);
-      byGap.get(key).push(anchor);
-    }
-    const labels = [];
-    for (const list of byGap.values()) {
-      list.sort((left, right) => left.y - right.y);
-      list.forEach((anchor, index) => {
-        if (index && anchor.y - list[index - 1].y < LABEL_GAP) anchor.y = list[index - 1].y + LABEL_GAP;
-      });
-      for (const anchor of list) {
-        const label = document.createElement("span");
-        label.className = `chain-label is-${anchor.tone}`;
-        label.textContent = anchor.label;
-        label.title = anchor.label;
-        label.style.left = `${anchor.x}px`;
-        label.style.top = `${anchor.y}px`;
-        labels.push(label);
-      }
-    }
-    labelBox.replaceChildren(...labels);
-  }
+    canvasSlot.innerHTML = renderFlowchartCanvas({
+      markerPrefix: `fc-causal-${id}`,
+      width: layout.width,
+      height: layout.height,
+      ariaLabel: "当前卡点阻塞流程图",
+      colHeaders: layout.colHeaders,
+      nodes: layout.nodes,
+      edges: layout.edges,
+      showAllEdges: true,
+      statusbar: {
+        defaultText: selectedNode?.detailText || "",
+        hintText: "悬停节点高亮因果链路 · 点击节点查看下方明细与凭据",
+      },
+    });
 
-  function renderStage() {
-    const cols = columns(visible.nodes);
-    stage.querySelector(".chain-heads").innerHTML = cols.map(({ col }) => columnHead(col)).join("");
-    stage.querySelector(".chain-cols").innerHTML = cols.map(({ col, rows }) =>
-      `<div class="chain-col${col === 0 ? " is-center" : ""}">${rows.map((node) => nodeCard(node, node.activity === selected)).join("")}</div>`).join("");
-    draw();
+    bindFlowchartInteractions(canvasSlot, {
+      onNodeClick: (_nid, btn) => {
+        const act = btn.dataset.chainNode;
+        if (act) selectActivity(act);
+      },
+    });
   }
 
   function updateControls() {
@@ -179,10 +244,6 @@ function createChain(host, id, graph, activity, onSelect) {
       .map((kind) => `<li class="is-${kindOf(kind).tone}">${kindOf(kind).label}</li>`).join("");
   }
 
-  stage.addEventListener("click", (event) => {
-    const button = event.target.closest("[data-chain-node]");
-    if (button) selectActivity(button.dataset.chainNode);
-  });
   picker.addEventListener("change", () => {
     const value = picker.value;
     selectActivity(value);
@@ -191,47 +252,47 @@ function createChain(host, id, graph, activity, onSelect) {
   });
   filter.addEventListener("click", () => {
     visible = visible === full ? confirmed : full;
-    renderStage();
+    renderDiagram();
     updateControls();
   });
 
-  const resize = new ResizeObserver(() => {
-    if (!root.isConnected) unmountChain(id);
-    else draw();
-  });
-  resize.observe(stage);
-  renderStage();
+  renderDiagram();
   updateControls();
-  const scroller = root.querySelector(".chain-scroll");
-  const centerCol = stage.querySelector(".chain-col.is-center");
-  if (scroller && centerCol && scroller.scrollWidth > scroller.clientWidth) {
-    scroller.scrollLeft = Math.max(0, centerCol.offsetLeft + 16 - (scroller.clientWidth - centerCol.offsetWidth) / 2);
+
+  const scroller = canvasSlot.querySelector(".fc-scroll");
+  const centerBtn = canvasSlot.querySelector(`[data-chain-node="${CSS.escape(graph.center.activity)}"]`);
+  if (scroller && centerBtn && scroller.scrollWidth > scroller.clientWidth) {
+    const centerLeft = parseFloat(centerBtn.closest(".fc-node-wrap")?.style.left || "0");
+    scroller.scrollLeft = Math.max(0, centerLeft - (scroller.clientWidth - NODE_W) / 2);
   }
+
   return {
-    host, graph, root, resize,
-    update(activity, callback) {
+    host, graph, root,
+    update(nextActivity, callback) {
       selectActivity = callback;
-      selected = activity;
-      stage.querySelectorAll("[data-chain-node]").forEach((button) =>
-        button.setAttribute("aria-pressed", String(button.dataset.chainNode === selected)));
+      selected = nextActivity;
+      canvasSlot.querySelectorAll("[data-chain-node]").forEach((button) => {
+        const hit = button.dataset.chainNode === selected;
+        button.setAttribute("aria-pressed", String(hit));
+        button.classList.toggle("is-selected", hit);
+      });
       if (visible.nodes.some((node) => node.activity === selected)) picker.value = selected;
     },
   };
 }
 
-function unmountChain(id) {
-  mounted.get(id)?.resize.disconnect();
-  mounted.delete(id);
-}
-
 export function mountCausalGraph(host, id, graph, activity, onSelect) {
   const view = mounted.get(id);
-  if (graph && view?.graph === graph && view.host === host) {
-    host.querySelector("[data-causal-slot]").append(view.root);
+  const slot = host.querySelector("[data-causal-slot]");
+  if (graph && view?.graph === graph && view.host === host && slot) {
+    slot.append(view.root);
     view.update(activity, onSelect);
   } else {
-    if (view) unmountChain(id);
-    if (graph) mounted.set(id, createChain(host, id, graph, activity, onSelect));
+    mounted.delete(id);
+    if (graph) {
+      const created = createChain(host, id, graph, activity, onSelect);
+      if (created) mounted.set(id, created);
+    }
   }
 }
 

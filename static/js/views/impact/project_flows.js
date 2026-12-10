@@ -1,6 +1,6 @@
 import { selectWorkflow, state } from "../../state.js?v=3.3.0-ontology";
 import { alertBadge, esc } from "../../api.js?v=3.3.0-ontology";
-import { mountCausalGraph, renderCausalEvidence, renderIssueChoices } from "../detail/causal_graph.js?v=3.3.0-ontology";
+import { mountCausalGraph, renderCausalEvidence, renderIssueChoices } from "../detail/causal_graph.js?v=3.4.3-pop";
 import { sendPromptToAi } from "./shared.js?v=3.3.0-ontology";
 
 export function renderProjectSection(container, page, switchView, reloadView) {

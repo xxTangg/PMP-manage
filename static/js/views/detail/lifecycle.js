@@ -3,8 +3,9 @@
 import { selectWorkflow, state } from "../../state.js?v=3.3.0-ontology";
 import { api, esc, fmtMoney, getOperator, refreshProjectsCache, toast } from "../../api.js?v=3.3.0-ontology";
 import { processHealth } from "../../project_summary.js?v=3.3.0-ontology";
-import { mountCausalGraph, renderCausalEvidence, renderIssueChoices, sourceLinks } from "./causal_graph.js?v=3.3.0-ontology";
-import { bindSwimlane, renderSwimlane } from "./swimlane.js?v=3.3.0-ontology";
+import { mountCausalGraph, renderCausalEvidence, renderIssueChoices, sourceLinks } from "./causal_graph.js?v=3.4.3-pop";
+import { bindSwimlane, renderSwimlane } from "./swimlane.js?v=3.4.3-pop";
+import { bindBusinessPanorama, renderBusinessPanorama } from "./business_panorama.js?v=3.4.3-pop";
 
 function evidenceFields(check, projectId, milestones, contracts, scope) {
   const evidences = check.evidences || [];
@@ -203,11 +204,18 @@ function renderChecks(active, detail, selection, payment) {
       const expandable = Boolean(check.activity || check.evidences?.length);
       const expanded = expandable && checkKey === check.key;
       const badge = `<span class="badge ${STAGE_BADGE[check.color] || "badge-status"}">${esc(check.status)}</span>`;
+      const sourceTag = check.compile_status === "compiled_active"
+        ? '<span class="badge badge-ok" style="margin-left:6px;">运行态规则</span>'
+        : check.compile_status === "native" ? '<span class="badge badge-蓝" style="margin-left:6px;">原生制度</span>' : "";
+      const evChips = Array.isArray(check.evidence) && check.evidence.length
+        ? `<div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:4px;">${check.evidence.slice(0, 6).map((e) => `<code style="font-size:11.5px; padding:1px 6px; border-radius:4px; background:var(--bg-subtle, #f3f4f6);">${esc(e.field)}=${esc(e.value == null || e.value === "" ? "空" : e.value)}</code>`).join("")}</div>`
+        : "";
       return `<article class="lc-check">
         ${expandable ? `<button class="lc-check-toggle" type="button" data-lc-check="${esc(check.key)}" aria-expanded="${expanded}">
-          <strong>${esc(check.title)}</strong>${badge}</button>`
-          : `<div class="lc-check-label"><strong>${esc(check.title)}</strong>${badge}</div>`}
+          <strong>${esc(check.title)}</strong>${badge}${sourceTag}</button>`
+          : `<div class="lc-check-label"><strong>${esc(check.title)}</strong>${badge}${sourceTag}</div>`}
         ${check.periods ? "" : `<p>${esc(check.fact)}${check.due_date ? " · 截止 " + esc(check.due_date) : ""}</p>`}
+        ${evChips}
         ${check.periods?.length ? `<details><summary>查看 ${check.periods.length} 期报送明细</summary>
           <ul class="lc-evidence-list">${check.periods.map((period) => `<li>${esc(period.month)} · 截止 ${esc(period.deadline)}
             · ${period.submitted ? `逾期补报 ${esc(period.submitted)}` : "缺报"}</li>`).join("")}</ul></details>` : ""}
@@ -251,10 +259,19 @@ function activityDetail(active, node, detail, selection, graph) {
       ${inputs.map((item) => `<li>${esc(item.name)}${!scoped ? ` · ${item.present ? `已有 ${item.instance_ids.length} 条记录` : "缺少记录"}` : ""}</li>`).join("")}
     </ul></details>` : ""}
     ${renderChecks(active, detail, selection, payment)}
-    ${rules.length ? `<section class="workflow-detail-section"><h4 class="lc-section-title">本活动本体规则</h4>
-      ${rules.map((rule) => `<details><summary>${esc(rule.name)}
-        ${rule.triggered ? '<span class="badge badge-橙">已触发预警</span>' : ""}
-      </summary><p class="muted">${esc(rule.expression)}${rule.mandatory ? " · 强制要求" : ""}</p></details>`).join("")}
+    ${rules.length ? `<section class="workflow-detail-section"><h4 class="lc-section-title">本活动制度校验规则</h4>
+      ${rules.map((rule) => {
+        const stLabel = {
+          compiled_active: '<span class="badge badge-ok">运行态已启用</span>',
+          native: '<span class="badge badge-蓝">原生自动校验</span>',
+          stale: '<span class="badge badge-橙">条款已变更·待重编</span>',
+          placeholder: '<span class="badge badge-黄">占位待活化</span>',
+          unformalized: '<span class="badge badge-status">待活化</span>',
+        }[rule.compile_status || (rule.executable ? "native" : "unformalized")] || "";
+        return `<details><summary>${esc(rule.name)} ${stLabel}
+          ${rule.triggered ? '<span class="badge badge-橙">已触发预警</span>' : ""}
+        </summary><p class="muted">${esc(rule.expression)}${rule.mandatory ? " · 强制要求" : ""}${!rule.executable ? ' · <button type="button" class="btn btn-ghost btn-sm" data-lc-goto-governance style="padding:0 4px;">前往「制度口径参考」AI 试编启用 →</button>' : ""}</p></details>`;
+      }).join("")}
     </section>` : ""}
   </section>`;
 }
@@ -278,77 +295,94 @@ export function renderLifecycleWorkspace(card, detail, reload, switchView, openE
   const wasExpanded = card.querySelector(".workflow-more")?.open;
   const previousView = card.querySelector('[data-workflow-view][aria-pressed="true"]')?.dataset.workflowView;
   const previousProcess = card.querySelector('[data-workflow-process][aria-pressed="true"]')?.dataset.workflowProcess;
-  const scrollLeft = card.querySelector(".workflow-visual .workflow-scroll")?.scrollLeft || 0;
+  const scrollLeft = card.querySelector(".workflow-visual .fc-scroll")?.scrollLeft || 0;
   const groups = Object.groupBy(lifecycle.stages, (stage) => stage.process_id);
   const processHealthById = new Map(swimlanes.map((process) => [process.id, processHealth(groups[process.id])]));
+  const hasGraphForCurrentIssue = Boolean(issue && causal_graphs[issue.id]);
+  const issueBelongsToLane = Boolean(issue && issue.process_id === lane.id);
+  const effectiveView = view === "causal" && hasGraphForCurrentIssue ? "causal" : "swimlane";
+
   card.innerHTML = `
     <div class="data-panel-header"><h2 class="data-panel-title">卡点归因与凭据核验</h2>
       <span class="data-panel-caption">截至 <time>${esc(lifecycle.as_of_date)}</time></span></div>
     <div class="detail-panel-body lc-workspace">
-      <section aria-label="${issue ? "优先处理" : "当前待办"}">
-        <h3 class="workflow-title">${issue ? "优先处理" : "当前待办"}</h3>
-        ${issue ? renderIssueChoices(issues, issue.id, 3, wasExpanded || issues.indexOf(issue) >= 3) :
-          todos.length ? `<div class="workflow-choices">${todos.map((todo) => `<button type="button"
-            class="workflow-choice" data-workflow-todo="${esc(todo.activity)}" aria-pressed="${todo.activity === active.key}">
-            <strong>${esc(todo.title)}</strong><span>${esc(todo.owner)}</span>
-            ${todo.inputs.length ? `<small>需准备 ${esc(todo.inputs.join("、"))}</small>` : ""}</button>`).join("")}</div>`
-          : '<p class="muted">当前没有待办理的活动，可在泳道查看各流程状态。</p>'}
-      </section>
-      <section class="workflow-visual" aria-label="流程可视化">
-        <div class="workflow-visual-toolbar">
-          <div class="workflow-view-switch" role="group" aria-label="切换视图">
-            ${issue ? `<button type="button" class="btn btn-ghost" data-workflow-view="causal" aria-pressed="${view === "causal"}">原因归因图</button>` : ""}
-            <button type="button" class="btn btn-ghost" data-workflow-view="swimlane" aria-pressed="${view === "swimlane"}">流程角色泳道</button>
+      ${renderBusinessPanorama(detail, lane.id, active.key, processHealthById)}
+
+      <section class="wf-focus-card" aria-label="当前卡点聚焦流程图">
+        <div class="wf-focus-header">
+          <div>
+            <h3 class="wf-focus-title">${issue ? "当前卡点流程图" : "当前流程明细图"}</h3>
+            <p class="wf-focus-sub">
+              所属流程：<strong>${esc(lane.name)}</strong> · 聚焦节点：<strong>${esc(active.name)}</strong>（${esc(active.owner_role || "待核定")}）
+            </p>
           </div>
-          ${view === "causal" ? '<button type="button" class="btn btn-secondary btn-sm" data-workflow-center-lane>查看所属流程泳道</button>' : ""}
+          <div class="workflow-visual-toolbar">
+            <div class="workflow-view-switch" role="group" aria-label="切换卡点视图">
+              ${hasGraphForCurrentIssue ? `<button type="button" class="btn btn-ghost" data-workflow-view="causal" aria-pressed="${effectiveView === "causal"}">卡点阻塞流程图</button>` : ""}
+              <button type="button" class="btn btn-ghost" data-workflow-view="swimlane" aria-pressed="${effectiveView === "swimlane"}">子流程角色泳道</button>
+            </div>
+            ${effectiveView === "causal" ? '<button type="button" class="btn btn-secondary btn-sm" data-workflow-center-lane>展开所属角色泳道</button>' : ""}
+          </div>
         </div>
-        ${view === "causal" ? '<div data-causal-slot></div>' : `
-          <div class="lc-proc-strip" role="group" aria-label="选择工作流程">
-            ${swimlanes.map((process) => {
-              const health = processHealthById.get(process.id);
-              return `<button type="button" class="lc-proc-pill" data-workflow-process="${esc(process.id)}"
-                aria-pressed="${process.id === lane.id}" title="${esc(health.status)}">
-                <span class="lc-state-dot is-${health.color}" aria-label="${esc(health.status)}" role="img"></span>
-                ${esc(process.name)}${health.issues ? `<small>${health.issues} 项</small>` : ""}</button>`;
-            }).join("")}
-          </div>
-          <select class="compact-select workflow-process-picker" data-workflow-process-picker aria-label="选择工作流程">
-            ${swimlanes.map((process) => {
-              const { issues: count } = processHealthById.get(process.id);
-              return `<option value="${esc(process.id)}" ${process.id === lane.id ? "selected" : ""}>
-                ${esc(process.name)}${count ? ` · ${count} 项关注` : ""}</option>`;
-            }).join("")}
-          </select>
-          ${renderSwimlane(lane, active.key)}`}
+
+        <div class="wf-focus-choices" aria-label="${issue ? "优先处理卡点" : "当前待办"}">
+          <div class="wf-focus-choices-label">${issue ? `优先处理卡点（${issues.length}）` : "当前待办"}</div>
+          ${issue ? renderIssueChoices(issues, issue.id, 3, wasExpanded || issues.indexOf(issue) >= 3) :
+            todos.length ? `<div class="workflow-choices">${todos.map((todo) => `<button type="button"
+              class="workflow-choice" data-workflow-todo="${esc(todo.activity)}" aria-pressed="${todo.activity === active.key}">
+              <strong>${esc(todo.title)}</strong><span>${esc(todo.owner)}</span>
+              ${todo.inputs.length ? `<small>需准备 ${esc(todo.inputs.join("、"))}</small>` : ""}</button>`).join("")}</div>`
+            : '<p class="muted">当前没有待办理的活动，点击上方全景图任意流程可查看其角色泳道。</p>'}
+        </div>
+
+        <div class="workflow-visual" aria-label="流程可视化">
+          ${effectiveView === "causal" ? '<div data-causal-slot></div>' : `
+            <select class="compact-select workflow-process-picker" data-workflow-process-picker aria-label="选择工作流程">
+              ${swimlanes.map((process) => {
+                const { issues: count } = processHealthById.get(process.id);
+                return `<option value="${esc(process.id)}" ${process.id === lane.id ? "selected" : ""}>
+                  ${esc(process.name)}${count ? ` · ${count} 项关注` : ""}</option>`;
+              }).join("")}
+            </select>
+            ${!issueBelongsToLane && issue ? `<div class="wf-lane-hint muted">当前正在查看「${esc(lane.name)}」完整角色泳道 · 点击上方卡点卡片可随时回到阻塞因果图</div>` : ""}
+            ${renderSwimlane(lane, active.key)}`}
+        </div>
       </section>
+
       ${activityDetail(active, node, detail, selection, graph)}
       ${unresolvedPayments(detail)}
     </div>`;
 
-  if (view === "swimlane") {
+  bindBusinessPanorama(card, detail, lane.id);
+
+  if (effectiveView === "swimlane") {
     bindSwimlane(card, lane, active.key);
-    const scroll = card.querySelector(".workflow-visual .workflow-scroll");
-    scroll.scrollLeft = scrollLeft;
-    if (view !== previousView || lane.id !== previousProcess) {
-      const button = card.querySelector(`[data-diagram-activity="${CSS.escape(active.key)}"]`);
-      const bounds = scroll.getBoundingClientRect();
-      const target = button.getBoundingClientRect();
-      const available = bounds.width - 110;
-      scroll.scrollLeft += target.right - bounds.right + Math.max(0, (available - target.width) / 2);
+    const scroll = card.querySelector(".workflow-visual .fc-scroll");
+    if (scroll) {
+      scroll.scrollLeft = scrollLeft;
+      if (effectiveView !== previousView || lane.id !== previousProcess) {
+        const button = card.querySelector(`[data-diagram-activity="${CSS.escape(active.key)}"]`);
+        if (button) {
+          const bounds = scroll.getBoundingClientRect();
+          const target = button.getBoundingClientRect();
+          const available = bounds.width - 110;
+          scroll.scrollLeft += target.right - bounds.right + Math.max(0, (available - target.width) / 2);
+        }
+      }
     }
   }
 
   const redraw = (updates, focus, reveal = false) => {
     selectWorkflow(project.id, { ...selection, ...updates });
     renderLifecycleWorkspace(card, detail, reload, switchView, openEvidenceSection);
-    const target = card.querySelector(focus);
+    const target = focus ? card.querySelector(focus) : null;
     target?.focus({ preventScroll: true });
     if (reveal) target?.scrollIntoView({ block: "nearest", inline: "nearest" });
   };
   const choose = (activity, updates = {}, focus, reveal) => redraw({
     activity, processId: stages.get(activity).process_id, scope: {}, checkKey: null, instanceId: null, ...updates,
   }, focus || `[data-diagram-activity="${CSS.escape(activity)}"]`, reveal);
-  mountCausalGraph(card, "detail-causal-chart", view === "causal" ? graph : null, active.key,
+  mountCausalGraph(card, "detail-causal-chart", effectiveView === "causal" ? graph : null, active.key,
     (activity) => choose(activity, { scope: issue.scope }, "#lifecycle-stage-panel"));
   const bindButtons = (attribute, handler) => card.querySelectorAll(`[${attribute}]`).forEach((button) =>
     button.addEventListener("click", () => handler(button.getAttribute(attribute), button)));
@@ -361,17 +395,37 @@ export function renderLifecycleWorkspace(card, detail, reload, switchView, openE
   bindButtons("data-diagram-activity", (activity) => choose(activity));
   bindButtons("data-workflow-center-lane", () => choose(issue.activity, { view: "swimlane", scope: issue.scope }, null, true));
   bindButtons("data-workflow-view", (next) => {
-    if (next === view) return;
-    const activity = next === "causal" && !graph.nodes.some((item) => item.activity === active.key) ? issue.activity : active.key;
-    choose(activity, { view: next, scope: next === "causal" ? issue.scope : selection.scope }, `[data-workflow-view="${next}"]`);
+    if (next === effectiveView) return;
+    if (next === "causal" && issue) {
+      const targetAct = graph?.nodes.some((item) => item.activity === active.key) ? active.key : issue.activity;
+      choose(targetAct, { view: "causal", scope: issue.scope }, `[data-workflow-view="${next}"]`);
+      return;
+    }
+    choose(active.key, { view: next, scope: selection.scope }, `[data-workflow-view="${next}"]`);
   });
   const chooseProcess = (id, focus) => {
-    if (id === lane.id) return;
-    const picked = issues.find((row) => row.process_id === id);
-    const first = swimlanes.find((row) => row.id === id).nodes[0].code;
-    choose(picked?.activity || first, { scope: picked?.scope || {}, ...(picked ? { issueId: picked.id } : {}) },
-      focus);
+    const targetLane = swimlanes.find((row) => row.id === id);
+    if (!targetLane) return;
+    const picked = issues.find((row) => row.process_id === id && causal_graphs[row.id]);
+    if (picked) {
+      choose(picked.activity, { issueId: picked.id, scope: picked.scope, view: "causal" }, focus);
+      return;
+    }
+    const preferred =
+      targetLane.nodes.find((n) => ["inverted", "blocked", "rule", "unverified"].includes(n.state)) ||
+      targetLane.nodes.find((n) => n.state === "completed") ||
+      targetLane.nodes[0];
+    choose(preferred.code, { scope: {}, view: "swimlane" }, focus);
   };
+  bindButtons("data-panorama-process", (id) => chooseProcess(id, `[data-panorama-process="${CSS.escape(id)}"]`));
+  bindButtons("data-panorama-activity", (activity) => {
+    const picked = issues.find((row) => row.activity === activity && causal_graphs[row.id]);
+    if (picked) {
+      choose(picked.activity, { issueId: picked.id, scope: picked.scope, view: "causal" }, ".wf-focus-card", true);
+    } else if (stages.get(activity)) {
+      choose(activity, { view: "swimlane" }, ".wf-focus-card", true);
+    }
+  });
   bindButtons("data-workflow-process", (id) => chooseProcess(id, `[data-workflow-process="${CSS.escape(id)}"]`));
   card.querySelector("[data-workflow-process-picker]")?.addEventListener("change", (event) =>
     chooseProcess(event.target.value, "[data-workflow-process-picker]"));
@@ -387,6 +441,9 @@ export function renderLifecycleWorkspace(card, detail, reload, switchView, openE
     if (["timesheet", "imports", "settlement"].includes(target)) switchView(target, project.id);
     else openEvidenceSection(target);
   });
+  card.querySelectorAll("[data-lc-goto-governance]").forEach((btn) =>
+    btn.addEventListener("click", () => switchView("governance"))
+  );
   const form = card.querySelector(".lc-evidence-form");
   if (form) bindEvidenceForm(form, project.id, active.key, selection.checkKey, reload);
   card.querySelectorAll("[data-bind-payment]").forEach((binding) => binding.addEventListener("submit", async (event) => {

@@ -1,4 +1,4 @@
-/** 视图：项目台账列表（高频预设筛选 · 精简 7 列 · 数字右对齐 · 直达异常抽屉或单项目体检） */
+/** 视图：项目台账目录（全量检索 · 互斥同步筛选 · 新建项目主入口 · 统一点击进工作区） */
 
 import { state } from "../state.js?v=3.3.0-ontology";
 import { alertBadge, api, esc, fmtMoney } from "../api.js?v=3.3.0-ontology";
@@ -7,7 +7,6 @@ import { openAnomalyDrawer } from "../anomaly_drawer.js?v=3.3.0-ontology";
 let projectsPage = 1;
 const PROJECTS_PAGE_SIZE = 15;
 let keywordDebounceTimer = null;
-let activePreset = "all"; // all | high_risk | margin_alert | overdue | data_gap
 
 export async function renderProjectsList(switchView) {
   const q = new URLSearchParams();
@@ -18,7 +17,7 @@ export async function renderProjectsList(switchView) {
   const rawItems = res.items || [];
   if (!q.toString()) state.projectsCache = rawItems;
 
-  // 高频预设筛选（产品经理视角：减少每日重复操作 5 个下拉框）
+  const activePreset = state.projectsPreset || "all";
   const presetCounts = {
     all: rawItems.length,
     high_risk: rawItems.filter((x) => ["红", "橙"].includes(x.metrics.overall_alert_level)).length,
@@ -48,14 +47,17 @@ export async function renderProjectsList(switchView) {
   el.innerHTML = `
     <div class="page-stack projects-page">
       <section class="filter-panel" aria-label="项目台账筛选">
-        <div class="preset-chips" role="group" aria-label="快捷筛选">
-          ${[
-            ["all", `全部 (${presetCounts.all})`],
-            ["high_risk", `红橙高风险 (${presetCounts.high_risk})`],
-            ["margin_alert", `毛利异常 (${presetCounts.margin_alert})`],
-            ["overdue", `有逾期回款 (${presetCounts.overdue})`],
-            ["data_gap", `数据待补 (${presetCounts.data_gap})`],
-          ].map(([key, label]) => `<button type="button" class="preset-chip ${activePreset === key ? "active" : ""}" data-proj-preset="${key}" aria-pressed="${activePreset === key}">${label}</button>`).join("")}
+        <div class="filter-bar filter-bar-spread" style="margin-bottom:10px;">
+          <div class="preset-chips" role="group" aria-label="快捷筛选">
+            ${[
+              ["all", `全部 (${presetCounts.all})`],
+              ["high_risk", `红橙高风险 (${presetCounts.high_risk})`],
+              ["margin_alert", `毛利异常 (${presetCounts.margin_alert})`],
+              ["overdue", `有逾期回款 (${presetCounts.overdue})`],
+              ["data_gap", `数据待补 (${presetCounts.data_gap})`],
+            ].map(([key, label]) => `<button type="button" class="preset-chip ${activePreset === key ? "active" : ""}" data-proj-preset="${key}" aria-pressed="${activePreset === key}">${label}</button>`).join("")}
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-projects-new">+ 新建项目</button>
         </div>
 
         <div class="filter-grid">
@@ -97,7 +99,7 @@ export async function renderProjectsList(switchView) {
       <section class="data-panel" aria-label="项目台账数据">
         <div class="data-panel-header">
           <div class="data-panel-title">项目台账 <span class="count-badge">${totalItems}</span></div>
-          <div class="data-panel-caption">点击项目行查看体检详情</div>
+          <div class="data-panel-caption">点击项目行进入项目体检工作区</div>
         </div>
         <div class="table-wrap">
           <table class="data-table projects-table" aria-label="项目台账列表">
@@ -152,8 +154,7 @@ export async function renderProjectsList(switchView) {
                     </td>
                     <td>
                       <div class="row-actions">
-                        <button type="button" class="link-action" data-proj-anom="${p.id}">异常依据</button>
-                        <button type="button" class="link-action" data-proj-detail="${p.id}">体检</button>
+                        <button type="button" class="link-action" data-proj-anom="${p.id}">快览</button>
                       </div>
                     </td>
                   </tr>`;
@@ -173,9 +174,17 @@ export async function renderProjectsList(switchView) {
     </div>
   `;
 
+  document.getElementById("btn-projects-new")?.addEventListener("click", () => {
+    if (typeof window.__pmpOpenNewProject === "function") window.__pmpOpenNewProject();
+  });
+
   el.querySelectorAll("[data-proj-preset]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      activePreset = btn.dataset.projPreset;
+      state.projectsPreset = btn.dataset.projPreset;
+      // 与风险等级下拉框互斥同步，避免产生无意义的空结果组合
+      if (state.projectsPreset === "high_risk" && state.filters.alert_level) {
+        state.filters.alert_level = "";
+      }
       projectsPage = 1;
       renderProjectsList(switchView);
     });
@@ -184,6 +193,9 @@ export async function renderProjectsList(switchView) {
   const bind = (id, key) => {
     document.getElementById(id).addEventListener("change", (e) => {
       state.filters[key] = e.target.value;
+      if (key === "alert_level" && e.target.value && state.projectsPreset === "high_risk") {
+        state.projectsPreset = "all";
+      }
       projectsPage = 1;
       renderProjectsList(switchView);
     });
@@ -221,7 +233,7 @@ export async function renderProjectsList(switchView) {
     if (projectsPage < totalPages) { projectsPage += 1; renderProjectsList(switchView); }
   });
   document.getElementById("btn-reset-filters").addEventListener("click", () => {
-    activePreset = "all";
+    state.projectsPreset = "all";
     state.filters = { business_type: "", scale_level: "", status: "", alert_level: "", branch: "", keyword: "" };
     projectsPage = 1;
     renderProjectsList(switchView);
@@ -251,18 +263,18 @@ export async function renderProjectsList(switchView) {
     URL.revokeObjectURL(url);
   });
   el.querySelectorAll("[data-open-id]").forEach((tr) => {
-    tr.addEventListener("click", () => switchView("detail", tr.dataset.openId));
+    tr.addEventListener("click", () => {
+      switchView("detail", Number(tr.dataset.openId), {
+        detailTab: "overview",
+        fromView: "projects",
+        fromLabel: "项目台账",
+      });
+    });
   });
   el.querySelectorAll("[data-proj-anom]").forEach((btn) => {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       openAnomalyDrawer(btn.dataset.projAnom);
-    });
-  });
-  el.querySelectorAll("[data-proj-detail]").forEach((btn) => {
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      switchView("detail", btn.dataset.projDetail);
     });
   });
 }

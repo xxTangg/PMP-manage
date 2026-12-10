@@ -84,6 +84,7 @@ from pmp.infra.repos import (
     BaselineRepo,
     ChangeRiskRepo,
     ClueRepo,
+    CompiledRuleRepo,
     ContractRepo,
     EntityLinkRepo,
     EvidenceRepo,
@@ -127,6 +128,7 @@ class ProjectViewsQueryMixin:
             clues = ClueRepo.list_by_project(conn, project_id)
             invoices = InvoiceTrackingRepo.list_by_project(conn, project_id)
             field_defs = FieldDefRepo.list_all(conn, active_only=True)
+            compiled_rules_map = CompiledRuleRepo.list_active_map(conn)
             audits = [a.to_dict() for a in AuditRepo.list(conn, project_id=project_id, limit=60)]
             snapshots = SnapshotRepo.list_by_project(conn, project_id, limit=20, as_of=as_of.isoformat() if as_of else "")
             src_summary: Dict[str, Any] = {}
@@ -170,6 +172,7 @@ class ProjectViewsQueryMixin:
             contracts=contracts, evidences=evidences, entity_links=entity_links,
             timesheets=ts_objs, clues=clues, invoices=invoices,
             program_group_consolidation=pg_consolidation,
+            compiled_rules=compiled_rules_map,
         )
         if as_of:
             timesheets = [row for row in timesheets if row["work_date"] <= as_of.isoformat()]

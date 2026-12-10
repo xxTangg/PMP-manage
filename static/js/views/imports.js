@@ -3,6 +3,7 @@
 import { alertBadge, api, esc, getOperator, refreshProjectsCache, toast } from "../api.js?v=3.3.0-ontology";
 import { state } from "../state.js?v=3.3.0-ontology";
 import { mountSheetEditor } from "../sheet_editor.js?v=3.3.0-ontology";
+import { renderTimesheetView } from "./timesheet.js?v=3.3.0-ontology";
 
 const ROLE_LABELS = {
   project_summary: "项目经营总表",
@@ -125,7 +126,7 @@ async function ensureOnlineGridInitialized() {
       onlineGridSheets = res.sheets;
       onlineGridFilename = res.filename || "";
       loadedTargetProjectId = state.importTargetProject.id;
-      inputMode = "grid";
+      state.importsSubTab = "grid";
       return;
     } catch (err) {
       toast("加载项目表格失败：" + err.message, "err");
@@ -148,15 +149,27 @@ export async function renderImportsView(switchView) {
   if (!state.projectsCache.length) {
     await refreshProjectsCache().catch(() => {});
   }
+  const activeMode = state.importsSubTab || inputMode || "grid";
+  inputMode = activeMode;
   const [batchesRes] = await Promise.all([
-    api("/api/imports/batches"),
-    ensureOnlineGridInitialized(),
+    activeMode === "timesheet" ? Promise.resolve({ items: [] }) : api("/api/imports/batches"),
+    activeMode === "timesheet" ? Promise.resolve() : ensureOnlineGridInitialized(),
   ]);
   const batches = batchesRes.items || [];
   const el = document.getElementById("view-imports");
 
   el.innerHTML = `
     <div class="page-stack">
+      <div class="filter-bar filter-bar-spread">
+        <div class="seg-tabs" role="tablist" aria-label="数据更新方式">
+          <button type="button" class="seg-tab ${activeMode === "grid" ? "active" : ""}" role="tab" aria-selected="${activeMode === "grid"}" data-import-mode="grid">在线粘贴 / 改表</button>
+          <button type="button" class="seg-tab ${activeMode === "upload" ? "active" : ""}" role="tab" aria-selected="${activeMode === "upload"}" data-import-mode="upload">上传 .xlsx / .csv</button>
+          <button type="button" class="seg-tab ${activeMode === "timesheet" ? "active" : ""}" role="tab" aria-selected="${activeMode === "timesheet"}" data-import-mode="timesheet">零星工时补录</button>
+        </div>
+        ${activeMode !== "timesheet" ? `<a class="btn btn-secondary btn-sm" href="/api/imports/template" download>下载标准样例 .xlsx</a>` : ""}
+      </div>
+
+      ${activeMode === "timesheet" ? `<div id="imports-timesheet-host"></div>` : `
       <div class="meta-strip">
         <span>操作路径：<strong>1. 直接粘贴 / 在线改表或上传 .xlsx / .csv</strong> → <strong>2. 核对口径与原地纠错</strong> → <strong>3. 生成体检并留存快照</strong></span>
         <span>安全提示：请仅录入脱敏经营数据，严禁上传盖章扫描件。</span>
@@ -164,7 +177,7 @@ export async function renderImportsView(switchView) {
 
       ${state.importTargetProject ? `
         <div class="banner banner-blue">
-          <span>定向更新上下文：已为项目 <strong>[${esc(state.importTargetProject.project_code || "未编号")}] ${esc(state.importTargetProject.name)}</strong> 自动载入当前经营数据，可直接在下方在线表格中修改后提交。</span>
+          <span>定向更新上下文：已为项目 <strong>[${esc(state.importTargetProject.project_code || "未编号")}] ${esc(state.importTargetProject.name)}</strong> 自动载入当前经营数据，修改后提交即可生成新一期快照。</span>
           <button type="button" class="btn btn-secondary btn-sm" id="btn-clear-import-target">清除定向</button>
         </div>
       ` : ""}
@@ -172,19 +185,12 @@ export async function renderImportsView(switchView) {
       <section class="data-panel" aria-label="数据接入工作台">
         <div class="data-panel-header">
           <div>
-            <div class="data-panel-title">数据接入工作台（在线粘贴编辑 / 上传 Excel）</div>
-            <div class="data-panel-caption">支持从 Excel / WPS / 飞书直接 Ctrl+C → Ctrl+V 粘贴一整块数据，也支持上传 .xlsx / .csv 文件并原地修改</div>
-          </div>
-          <div class="panel-actions">
-            <div class="seg-tabs">
-              <button type="button" class="seg-tab ${inputMode === "grid" ? "active" : ""}" data-import-mode="grid">在线粘贴 / 表格编辑</button>
-              <button type="button" class="seg-tab ${inputMode === "upload" ? "active" : ""}" data-import-mode="upload">上传 .xlsx / .csv 文件</button>
-            </div>
-            <a class="btn btn-secondary btn-sm" href="/api/imports/template" download>下载标准样例 .xlsx</a>
+            <div class="data-panel-title">${activeMode === "grid" ? "在线粘贴与表格编辑" : "上传 Excel / CSV 文件"}</div>
+            <div class="data-panel-caption">${activeMode === "grid" ? "支持从 Excel / WPS / 飞书直接 Ctrl+C → Ctrl+V 粘贴一整块数据，或载入已有项目在线微调" : "上传现有经营台账，系统自动识别字段口径并支持原地纠错"}</div>
           </div>
         </div>
 
-        ${inputMode === "grid" ? `
+        ${activeMode === "grid" ? `
           <div class="panel-body">
             <div class="filter-bar filter-bar-spread">
               <div class="panel-actions">
@@ -238,11 +244,29 @@ export async function renderImportsView(switchView) {
           </table>
         </div>
       </section>
+      `}
     </div>
   `;
 
+  // 模式切换
+  el.querySelectorAll("[data-import-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (onlineEditorHandle) onlineGridSheets = onlineEditorHandle.getSheets();
+      const nextMode = btn.dataset.importMode;
+      inputMode = nextMode;
+      state.importsSubTab = nextMode;
+      switchView("imports", null, { importsSubTab: nextMode, preserveReturn: true });
+    });
+  });
+
+  if (activeMode === "timesheet") {
+    onlineEditorHandle = null;
+    await renderTimesheetView(document.getElementById("imports-timesheet-host"));
+    return;
+  }
+
   // 挂载在线表格编辑器
-  if (inputMode === "grid") {
+  if (activeMode === "grid") {
     const host = document.getElementById("online-sheet-editor-host");
     if (host) {
       onlineEditorHandle = mountSheetEditor(host, {
@@ -279,14 +303,7 @@ export async function renderImportsView(switchView) {
     });
   }
 
-  // 模式切换
-  el.querySelectorAll("[data-import-mode]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      if (onlineEditorHandle) onlineGridSheets = onlineEditorHandle.getSheets();
-      inputMode = btn.dataset.importMode;
-      renderImportsView(switchView);
-    });
-  });
+
 
   const clearTargetBtn = document.getElementById("btn-clear-import-target");
   if (clearTargetBtn) {
@@ -518,7 +535,13 @@ export async function renderImportsView(switchView) {
   }
 
   el.querySelectorAll("[data-jump-project]").forEach((btn) => {
-    btn.addEventListener("click", () => switchView("detail", Number(btn.dataset.jumpProject)));
+    btn.addEventListener("click", () => {
+      switchView("detail", Number(btn.dataset.jumpProject), {
+        detailTab: "changes",
+        fromView: "imports",
+        fromLabel: "更新经营数据",
+      });
+    });
   });
 }
 

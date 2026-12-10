@@ -77,8 +77,11 @@ export async function openAnomalyDrawer(projectId, { review = false, draft = nul
       ${renderOperatingFindings(findings)}
       ${allFindings.length > 3 ? `<details class="compact-disclosure"><summary>查看其余 ${allFindings.length - 3} 项异常</summary>${renderOperatingFindings(allFindings.slice(3))}</details>` : ""}
       <details id="drawer-rect-details" class="sub-panel drawer-review" ${review || draft ? "open" : ""}>
-        <summary style="cursor:pointer; font-weight:600; font-size:12.5px; color:var(--text-secondary);">风险跟踪复核记录（附件 18 · ${records.length}）</summary>
-        <div style="margin-top:10px;">
+        <summary style="cursor:pointer; font-weight:600; font-size:12.5px; color:var(--text-secondary);">风险整改跟踪（${records.length}）</summary>
+        <div style="margin-top:8px; display:flex; justify-content:flex-end;">
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-drawer-open-rect">在项目工作区完整管理 →</button>
+        </div>
+        <div style="margin-top:6px;">
           ${records.length === 0 ? `<p class="muted">暂无风险跟踪记录。</p>` :
             records.map((r) => `<div style="padding:8px 10px; border:1px solid var(--border); border-radius:6px; background:#fff; margin-bottom:8px; font-size:12.5px;">
               <div style="display:flex; justify-content:space-between; gap:8px;">
@@ -114,6 +117,11 @@ export async function openAnomalyDrawer(projectId, { review = false, draft = nul
         </div>
       </details>
     `;
+
+    body.querySelector("#btn-drawer-open-rect")?.addEventListener("click", () => {
+      drawer.classList.add("hidden");
+      onNavigateToDetail(projectId, "rectification");
+    });
 
     body.querySelectorAll("[data-rect-save], [data-rect-close]").forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -171,6 +179,8 @@ export async function openAnomalyDrawer(projectId, { review = false, draft = nul
     if (formRect) {
       formRect.addEventListener("submit", async (e) => {
         e.preventDefault();
+        const submitBtn = formRect.querySelector("button[type='submit']");
+        if (submitBtn) submitBtn.disabled = true;
         const fd = new FormData(e.target);
         try {
           await api(`/api/projects/${projectId}/changes`, {
@@ -189,7 +199,11 @@ export async function openAnomalyDrawer(projectId, { review = false, draft = nul
             }),
           });
           afterSave("备忘已保存");
-        } catch (err) { toast(err.message, "err"); }
+        } catch (err) {
+          toast(err.message, "err");
+        } finally {
+          if (submitBtn) submitBtn.disabled = false;
+        }
       });
     }
   } catch (err) {
