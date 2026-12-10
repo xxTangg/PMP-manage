@@ -1,8 +1,8 @@
 /** 视图：项目台账列表（高频预设筛选 · 精简 7 列 · 数字右对齐 · 直达异常抽屉或单项目体检） */
 
-import { state } from "../state.js?v=2.10.1";
-import { alertBadge, api, esc, fmtMoney } from "../api.js?v=2.5.0";
-import { openAnomalyDrawer } from "../anomaly_drawer.js?v=2.9.0";
+import { state } from "../state.js?v=3.3.0-ontology";
+import { alertBadge, api, esc, fmtMoney } from "../api.js?v=3.3.0-ontology";
+import { openAnomalyDrawer } from "../anomaly_drawer.js?v=3.3.0-ontology";
 
 let projectsPage = 1;
 const PROJECTS_PAGE_SIZE = 15;

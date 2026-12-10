@@ -69,6 +69,7 @@ PAYMENT_HEADER_SYNONYMS: Dict[str, List[str]] = {
     "project_code": ["项目编号", "编号"],
     "project_name": ["项目名称", "项目"],
     "name": ["回款节点", "节点名称", "款项名称", "期次", "回款阶段"],
+    "payment_node_id": ["回款节点编号", "付款节点编号", "payment_node_id"],
     "planned_date": ["计划回款日期", "应收日期", "计划日期", "约定付款日", "planned_date"],
     "amount": ["计划回款金额", "应收金额", "计划金额", "节点金额"],
     "received_amount": ["实际回款金额", "已回款金额", "实收金额", "已收金额", "回款金额"],

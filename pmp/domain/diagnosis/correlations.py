@@ -34,12 +34,9 @@ def build_cross_risk_correlations(
     has_loan = bool(keys & {"loan:subcontract_90d", "loan:unoffset_after_receipt"}) or float(loan_info.get("outstanding_loan_amount", 0) or 0) > 0
 
     proc = process_eval or {}
-    precond_chains = [
-        c for c in (proc.get("impact_chains") or [])
-        if str(c.get("chain_id") or "").startswith("chain:precondition:")
-    ]
-    blocked_precond = [c for c in precond_chains if c.get("blocked")]
-    pending_precond = [c for c in precond_chains if not c.get("blocked")]
+    conditions = proc.get("payment_conditions", ())
+    blocked_precond = [c for c in conditions if c["state"] == "blocked"]
+    pending_precond = [c for c in conditions if c["state"] == "unverified"]
 
     # 链 1：进度 × 验收 × 回款阻塞链
     if blocked_precond or (has_schedule and has_overdue) or pending_precond:

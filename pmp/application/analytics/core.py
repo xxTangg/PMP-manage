@@ -63,7 +63,8 @@ from pmp.domain.models import (
     TimesheetEntry,
 )
 from pmp.domain.lifecycle_linkage import attach_lifecycle_linkage, evaluate_etc_understatement_finding
-from pmp.domain.process_engine import POLICY_LIFECYCLE_STAGES, evaluate_project_process
+from pmp.domain.process_engine import evaluate_project_process
+from pmp.domain.payment_nodes import payment_node_links
 from pmp.domain.rules import (
     _parse_date,
     compute_overall_alert,
@@ -220,6 +221,15 @@ class CoreAnalyticsMixin:
         if as_of and original_baseline and not visible(original_baseline.source_meta.get("version_as_of")):
             original_baseline = None
         orig_bl = original_baseline or baseline
+        refs = payment_node_links(entity_links, baseline.payment_plan if baseline else [])
+        ledgers = [replace(row, payment_milestone=refs["ledger", str(row.id)])
+                   if ("ledger", str(row.id)) in refs else row for row in ledgers]
+        invoices = [replace(row, payment_milestone=refs["invoice", str(row.id)])
+                    if ("invoice", str(row.id)) in refs else row for row in invoices or []]
+        process_settlements = [
+            replace(row, stage_name=refs["process_settlement", str(row.id)])
+            if ("process_settlement", str(row.id)) in refs else row for row in process_settlements or []
+        ]
 
         schedule_eval = evaluate_schedule_alert(
             baseline.planned_duration_days if baseline else 0,
@@ -235,9 +245,10 @@ class CoreAnalyticsMixin:
             as_of=ref_date,
             original_baseline=orig_bl, settlement=settlement,
         )
+        contract_numbers = {c.id: c.contract_no for c in contracts if c.contract_type in ("主合同", "补充协议")}
         receivable_eval = evaluate_receivable_overdue(
             baseline, ledgers, as_of=ref_date,
-            milestones=schedule_eval.get("milestones"), evidences=evidences,
+            milestones=schedule_eval.get("milestones"), evidences=evidences, contract_numbers=contract_numbers,
         )
         quality_eval = evaluate_quality_alert(project.satisfaction_score)
         cutoff = ref_date.isoformat()
@@ -262,10 +273,10 @@ class CoreAnalyticsMixin:
         )
         process_eval = evaluate_project_process(
             project, baseline, ledgers, changes_risks, settlement,
-            cost_eval, schedule_eval, receivable_eval,
+            schedule_eval, receivable_eval,
             contracts=contracts, evidences=evidences, entity_links=entity_links,
             timesheets=timesheets, labor_rows=labor_rows, process_settlements=settlements,
-            invoices=invoice_list, delivery_signals=delivery_attr, as_of=ref_date,
+            invoices=invoice_list, clues=clues, period_cost_plan=cost_eval["period_plan"], as_of=ref_date,
         )
         profit_attr = evaluate_profit_and_cost_attribution(
             project, baseline, ledgers, contracts or [], changes_risks, settlement,
@@ -274,7 +285,7 @@ class CoreAnalyticsMixin:
         )
         receivable_attr = evaluate_receivable_and_invoice_attribution(
             project, ledgers, invoice_list, settlement, cost_eval, receivable_eval, ref_date,
-            schedule_eval=schedule_eval,
+            schedule_eval=schedule_eval, contract_numbers=contract_numbers,
         )
 
         open_risks = [
@@ -357,7 +368,7 @@ class CoreAnalyticsMixin:
             "delivery_and_bypass": {k: v for k, v in delivery_attr.items() if k != "findings"},
             "stagnant_items": stagnant_items,
         }
-        attach_lifecycle_linkage(project, process_eval, findings, attribution, cost_eval)
+        attach_lifecycle_linkage(project, process_eval, findings, attribution)
 
         return {
             "project": project.to_dict(),

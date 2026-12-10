@@ -385,7 +385,7 @@ class EvidenceItem:
 
     id: Optional[int]
     project_id: int
-    stage_key: str  # 对应流程引擎节点 key，如 final_acceptance
+    stage_key: str  # AutoOnto 活动编码，例如 PM.08.02
     evidence_type: str  # 如：客户正式验收单 / 立项批复 / 定密审核单 / 双签人工分摊表
     title: str = ""
     verification_status: str = "缺少证据待核实"  # 已确认完成 | 确认未完成 | 缺少证据待核实

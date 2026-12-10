@@ -55,18 +55,18 @@ def evaluate_subcontract_loans(ledgers: List[CostAndCashLedger], as_of: Optional
     for day, row in events:
         if row.entry_type == "分包借款":
             if row.amount > 0.01:
-                pending.append((day, row.amount))
+                pending.append((day, row, row.amount))
             continue
         remaining = row.amount
         while pending and remaining > 0.01:
-            day, balance = pending.popleft()
+            day, loan, balance = pending.popleft()
             applied = min(balance, remaining)
             remaining = round(remaining - applied, 2)
             if balance - applied > 0.01:
-                pending.appendleft((day, round(balance - applied, 2)))
+                pending.appendleft((day, loan, round(balance - applied, 2)))
 
     oldest = pending[0][0] if pending else None
-    outstanding = round(sum(amount for _, amount in pending), 2)
+    outstanding = round(sum(amount for _, _, amount in pending), 2)
     max_days = (ref - oldest).days if oldest else 0
     overdue_90 = max_days > SUBCONTRACT_LOAN_MAX_DAYS
     dated = [
@@ -82,6 +82,7 @@ def evaluate_subcontract_loans(ledgers: List[CostAndCashLedger], as_of: Optional
     priority_violated = unoffset > 0.01
     return {
         "outstanding_loan_amount": outstanding,
+        "outstanding_loans": [{"ledger_id": row.id, "amount": amount} for _, row, amount in pending],
         "max_loan_days": max_days,
         "oldest_unpaid_loan_date": oldest.isoformat() if oldest else "",
         "overdue_90_days": overdue_90,

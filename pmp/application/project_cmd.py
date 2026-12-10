@@ -7,7 +7,6 @@ from binascii import Error as Base64Error
 from pathlib import Path
 from uuid import uuid4
 
-from pmp.domain.process_engine import POLICY_LIFECYCLE_STAGES
 
 from collections import defaultdict
 from dataclasses import replace
@@ -17,6 +16,8 @@ from typing import Any, Dict, List, Optional
 from pmp.application.analytics_query import AnalyticsQuery
 from pmp.domain.config import DEFAULT_MARGIN_BY_BUSINESS_TYPE, DEFAULT_TARGET_MARGIN_RATE, LEDGER_CATEGORIES_BY_TYPE, RISK_MEASURE_STATUSES, normalize_cost_category
 from pmp.domain.config import ACCOUNTING_STATUSES, CLUE_REVIEW_STATUSES, CONTRACT_TYPES, ENTITY_LINK_KINDS, EVIDENCE_STATUSES, INVOICE_FLOW_STATUSES, RECONCILIATION_STATUSES
+from pmp.domain.ontology import evidence_definition, load_ontology
+from pmp.domain.payment_nodes import find_payment_node, payment_node_key
 from pmp.domain.models import (
     BaselinePlan,
     ChangeAndRiskRecord,
@@ -58,6 +59,7 @@ from pmp.infra.repos import (
     SettlementRepo,
     TimesheetRepo,
 )
+from pmp.infra.repos.settlement_repo import ProcessSettlementRepo
 
 
 _EVIDENCE_MEDIA = {
@@ -276,6 +278,7 @@ class ProjectCommands:
             actual_elapsed_days=int(data.get("actual_elapsed_days") or 0),
             etc_cost=float(data["etc_cost"]) if data.get("etc_cost") is not None else None,
             cost_items=dict(data.get("cost_items") or {}),
+            cost_plan_periods=dict(data.get("cost_plan_periods") or {}),
             milestones=list(data.get("milestones") or []),
             payment_plan=list(data.get("payment_plan") or []),
             change_reason=str(data.get("change_reason") or "目标基线制定/调整"),
@@ -759,11 +762,12 @@ class ProjectCommands:
             raise RuleViolationError("RULE_INVALID_EVIDENCE_STATUS", "证据核验状态无效。")
         stage_key = str(payload.get("stage_key") or "")
         check_key = str(payload.get("check_key") or "")
-        check = next((item for stage in POLICY_LIFECYCLE_STAGES if stage["key"] == stage_key
-                      for item in stage["checks"] if item["key"] == check_key), None)
+        check = evidence_definition(stage_key, check_key)
         if not check:
             raise RuleViolationError("RULE_REQUIRED_FIELD", "请选择该步骤下的核查项。")
         oa_ref, note = (str(payload.get(key) or "").strip() for key in ("oa_ref", "note"))
+        if check.get("options") and status == "已确认完成" and note not in check["options"]:
+            raise RuleViolationError("RULE_INVALID_DECISION", "请选择本体活动允许的处理结果。")
         if status == "特批豁免" and not (oa_ref and note):
             raise RuleViolationError("RULE_EXCEPTION_BASIS_REQUIRED", "特批须登记外部单号与核实说明。")
         if status == "确认未完成" and not note:
@@ -824,6 +828,25 @@ class ProjectCommands:
             project = ProjectRepo.get(conn, project_id)
             if not project:
                 raise KeyError(f"项目 ID {project_id} 不存在")
+            if payload.get("rel_type") == "maps_to":
+                base = BaselineRepo.get_current(conn, project_id)
+                reference = str(payload.get("dst_id") or "")
+                node = find_payment_node(base.payment_plan if base else [], reference)
+                sources = {
+                    "ledger": LedgerRepo.list_by_project,
+                    "invoice": InvoiceTrackingRepo.list_by_project,
+                    "process_settlement": ProcessSettlementRepo.list_by_project,
+                }
+                source = sources.get(payload.get("src_type"))
+                row = next((item for item in source(conn, project_id)
+                            if str(item.id) == str(payload.get("src_id"))), None) if source else None
+                if (payload.get("dst_type") != "payment_node" or link_kind != "hard_dependency" or
+                        not node or payment_node_key(node) != reference or not row):
+                    raise RuleViolationError("RULE_INVALID_LINK_KIND", "请选择同一项目内有效的台账记录和合同付款节点。")
+                if getattr(row, "contract_id", None):
+                    contract = ContractRepo.get(conn, row.contract_id)
+                    if contract and node.get("contract_no") and contract.contract_no != node["contract_no"]:
+                        raise RuleViolationError("RULE_INVALID_LINK_KIND", "付款节点与台账记录的合同不一致。")
             operator = str(payload.get("operator") or project.project_manager or "项目经理")
             EntityLinkRepo.create(
                 conn,
@@ -865,7 +888,7 @@ class ProjectCommands:
                     title=title,
                     content=content,
                     excerpt=str(payload.get("excerpt") or "").strip()[:200],
-                    suggested_stage_key=str(payload.get("suggested_stage_key") or "execution_and_monitoring"),
+                    suggested_stage_key=str(payload.get("suggested_stage_key") or ""),
                     suggested_owner=str(payload.get("suggested_owner") or project.project_manager),
                     suggested_due_date=str(payload.get("suggested_due_date") or ""),
                     review_status="待核实",
@@ -911,15 +934,17 @@ class ProjectCommands:
                         operator=operator or "项目经理",
                     )
                 elif adopt_action == "to_evidence":
-                    stage = next((item for item in POLICY_LIFECYCLE_STAGES if item["key"] == updated.suggested_stage_key),
-                                 POLICY_LIFECYCLE_STAGES[6])
+                    code = updated.suggested_stage_key
+                    checks = [item for item in load_ontology().evidence.get(code, ()) if not item.get("options")]
+                    if not checks:
+                        raise RuleViolationError("RULE_REQUIRED_FIELD", "线索需要关联一个本体活动的证据核查项。")
                     EvidenceRepo.record(
                         conn,
                         EvidenceItem(
                             id=None,
                             project_id=pid,
-                            stage_key=stage["key"],
-                            check_key=stage["checks"][0]["key"],
+                            stage_key=code,
+                            check_key=checks[0]["key"],
                             evidence_type=updated.title[:32],
                             title=updated.title,
                             verification_status="缺少证据待核实",

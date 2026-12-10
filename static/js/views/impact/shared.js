@@ -1,16 +1,7 @@
 /** 关联诊断中心共享常量、项目胶囊与 AI 联动辅助 */
 
-import { state } from "../../state.js?v=2.10.1";
-import { esc } from "../../api.js?v=2.5.0";
-
-export const COLUMNS_SHORT = ["前置原因", "交付环节", "回款环节", "经营影响"];
-
-export const TONES = {
-  red: { label: "异常/阻塞", rank: 3, badge: "badge-红", dot: "red" },
-  amber: { label: "待核实", rank: 2, badge: "badge-黄", dot: "amber" },
-  gray: { label: "未到期", rank: 1, badge: "badge-status", dot: "gray" },
-  green: { label: "已正常完成", rank: 0, badge: "badge-ok", dot: "green" },
-};
+import { state } from "../../state.js?v=3.3.0-ontology";
+import { esc } from "../../api.js?v=3.3.0-ontology";
 
 export const DIM_ORDER = ["cost", "manager", "gaps", "customer", "labor", "inventory"];
 
@@ -53,35 +44,6 @@ export const DIM_META = {
   },
 };
 
-export const FIELDS = {
-  contract_no: "合同编号",
-  signed_date: "签订日",
-  planned_date: "计划回款日",
-  planned_end: "计划完成日",
-  actual_end: "实际完成日",
-  delay_days: "延期天数",
-  planned_amount: "计划回款额",
-  payment_condition: "付款条件",
-  precondition_status: "前置条件状态",
-  supervision_level: "督办级别",
-  budget: "预算",
-  actual: "实际支出",
-  cost_variance: "成本偏差",
-  estimated_gross_profit: "预计毛利",
-  oa_ref: "外部单号",
-  customer_recipient: "客户接收人",
-  customer_flow_status: "客户流转状态",
-  stalled_days: "停滞天数",
-};
-
-export const MONEY_FIELDS = new Set([
-  "planned_amount",
-  "budget",
-  "actual",
-  "cost_variance",
-  "estimated_gross_profit",
-]);
-
 export function sendPromptToAi(promptText) {
   const panel = document.getElementById("panel-ai-assistant");
   const input = document.getElementById("ai-assistant-input");
@@ -103,7 +65,7 @@ export function projectPillHtml(proj, extraText = "", dimKey = "") {
   const suffix = cleanExtra ? `（${esc(cleanExtra)}）` : "";
   const dimAttr = dimKey ? ` data-corr-dim="${esc(dimKey)}"` : "";
   return `
-    <button type="button" class="corr-pill" data-corr-pid="${proj.id}"${dimAttr} title="点击查看「${esc(rawName)}」卡点线路图">
+    <button type="button" class="corr-pill" data-corr-pid="${proj.id}"${dimAttr} title="查看「${esc(rawName)}」卡点溯源">
       <span class="corr-pill-dot corr-pill-dot-${dotTone}" aria-hidden="true"></span>
       <span>${code} · ${esc(rawName)}${suffix}</span>
     </button>

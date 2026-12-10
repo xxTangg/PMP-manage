@@ -1,18 +1,18 @@
 /** 前端入口引导：路由切换、全局 ⌘K 项目速查、实时风险角标与快捷键支持 */
 
-import { state, VIEW_META } from "./state.js?v=2.10.1";
-import { alertBadge, api, esc, refreshProjectsCache, toast } from "./api.js?v=2.5.0";
-import { initAnomalyDrawer, openAnomalyDrawer } from "./anomaly_drawer.js?v=3.1.4";
-import { initAIAssistant } from "./assistant.js?v=2.5.0";
-import { setupAIBriefingModal, setupNewProjectModal } from "./modals.js?v=2.5.0";
-import { renderDashboard } from "./views/dashboard.js?v=3.1.4";
-import { renderImportsView } from "./views/imports.js?v=2.9.0";
-import { renderProjectsList } from "./views/projects.js?v=2.9.0";
-import { renderProjectDetail } from "./views/detail.js?v=3.1.4";
-import { renderImpactGraphView } from "./views/impact_graph.js?v=3.1.4";
-import { renderTimesheetView } from "./views/timesheet.js?v=2.9.0";
-import { renderSettlementView } from "./views/settlement.js?v=2.9.0";
-import { renderGovernanceView } from "./views/governance.js?v=2.9.0";
+import { selectWorkflow, state, VIEW_META } from "./state.js?v=3.3.0-ontology";
+import { alertBadge, api, esc, refreshProjectsCache, toast } from "./api.js?v=3.3.0-ontology";
+import { initAnomalyDrawer, openAnomalyDrawer } from "./anomaly_drawer.js?v=3.3.0-ontology";
+import { initAIAssistant } from "./assistant.js?v=3.3.0-ontology";
+import { setupAIBriefingModal, setupNewProjectModal } from "./modals.js?v=3.3.0-ontology";
+import { renderDashboard } from "./views/dashboard.js?v=3.3.0-ontology";
+import { renderImportsView } from "./views/imports.js?v=3.3.0-ontology";
+import { renderProjectsList } from "./views/projects.js?v=3.3.0-ontology";
+import { renderProjectDetail } from "./views/detail.js?v=3.3.0-ontology";
+import { renderImpactGraphView } from "./views/impact_graph.js?v=3.3.0-ontology";
+import { renderTimesheetView } from "./views/timesheet.js?v=3.3.0-ontology";
+import { renderSettlementView } from "./views/settlement.js?v=3.3.0-ontology";
+import { renderGovernanceView } from "./views/governance.js?v=3.3.0-ontology";
 
 VIEW_META.impact = ["关联诊断", "看清公司共性漏洞，查明单项目卡点与责任人"];
 
@@ -40,10 +40,7 @@ export function switchView(viewName, projectId) {
     state.impactTab = projectId ? "project" : "portfolio";
   }
   if (projectId && Number(projectId) !== state.selectedProjectId) {
-    if (!state.scrollToLifecycle) {
-      state.selectedLifecycleStage = null;
-      state.selectedLifecycleCheck = null;
-    }
+    if (state.workflowSelection.projectId !== Number(projectId)) selectWorkflow(Number(projectId));
     state.selectedProjectId = Number(projectId);
   }
 

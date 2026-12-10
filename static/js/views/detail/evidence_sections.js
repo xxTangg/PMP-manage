@@ -1,7 +1,7 @@
 /** 视角 3（数据依据）各卡片区块 HTML 渲染构建器 */
 
-import { state, todayStr } from "../../state.js?v=2.10.1";
-import { esc, fmtFullMoney, fmtMoney } from "../../api.js?v=2.5.0";
+import { state, todayStr } from "../../state.js?v=3.3.0-ontology";
+import { esc, fmtFullMoney, fmtMoney } from "../../api.js?v=3.3.0-ontology";
 
 function renderProgressTaskTable(tasks) {
   return `<div class="table-wrap"><table class="data-table">
@@ -116,6 +116,8 @@ export function buildInvoicesAndLaborHtml(detail, p, m) {
   const labor = m.labor_crosscheck;
   const laborRows = detail.labor_allocations;
   const isOpen = p.status !== "已关闭" && p.status !== "已终止";
+  const paymentNodes = m.receivable?.items || [];
+  const nodeLabel = (node) => [node.contract_no, node.name].filter(Boolean).join(" · ");
   return `
     <div class="data-panel detail-data-panel">
       <div class="data-panel-header">
@@ -133,7 +135,10 @@ export function buildInvoicesAndLaborHtml(detail, p, m) {
                 const stalledDays = (!Number.isNaN(refMs) && !Number.isNaN(updMs) && refMs >= updMs) ? Math.floor((refMs - updMs) / 86400000) : 0;
                 const isStalled30 = inv.customer_flow_status !== "已核销" && ["客户待入账", "客户审批中", "待付款"].includes(inv.customer_flow_status) && stalledDays > 30;
                 return `<tr class="${isStalled30 ? "is-danger" : ""}">
-                  <td><strong>${esc(inv.invoice_no || "未编号")}</strong><div class="muted">${esc(inv.payment_milestone || "—")}</div></td>
+                  <td><strong>${esc(inv.invoice_no || "未编号")}</strong><div class="muted">${esc(
+                    nodeLabel(paymentNodes.find((node) => node.id === inv.payment_milestone) || {}) ||
+                    (inv.payment_milestone ? "付款节点待确认" : "未关联付款节点")
+                  )}</div></td>
                   <td>${esc(inv.invoice_date || "—")}</td>
                   <td class="num">${fmtMoney(inv.amount)}</td>
                   <td>${isStalled30 ? `<strong class="text-red">${esc(inv.customer_recipient || "未登记")}</strong>` : esc(inv.customer_recipient || "未登记")}</td>
@@ -149,7 +154,10 @@ export function buildInvoicesAndLaborHtml(detail, p, m) {
       ${isOpen ? `
         <form id="form-invoice-tracking" class="sub-panel form-grid detail-flush">
           <div class="form-field"><label>发票号 *</label><input name="invoice_no" required placeholder="如：FP-2026-0088" /></div>
-          <div class="form-field"><label>对应回款节点</label><input name="payment_milestone" placeholder="如：初验款" /></div>
+          <div class="form-field"><label>对应回款节点</label><select name="payment_milestone">
+            <option value="">待关联</option>${paymentNodes.map((node) =>
+              `<option value="${esc(node.id)}">${esc(nodeLabel(node))}</option>`).join("")}
+          </select></div>
           <div class="form-field"><label>开票日期</label><input name="invoice_date" type="date" value="${todayStr()}" /></div>
           <div class="form-field"><label>金额（元）</label><input name="amount" type="number" step="0.01" value="0" /></div>
           <div class="form-field"><label>客户接收人</label><input name="customer_recipient" placeholder="客户财务/对接人" /></div>

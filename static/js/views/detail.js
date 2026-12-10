@@ -1,14 +1,14 @@
 /** 单项目体检：按三个经营问题视角组织（经营概况 / 变化复核 / 数据依据） */
 
-import { state } from "../state.js?v=2.10.1";
-import { alertBadge, api, confirmAction, esc, getOperator, refreshProjectsCache, toast } from "../api.js?v=2.5.0";
-import { openAnomalyDrawer } from "../anomaly_drawer.js?v=3.1.4";
-import { projectVerdict } from "../project_summary.js?v=2.9.0";
-import { renderLifecycleRail } from "./detail/lifecycle.js?v=3.1.4";
-import { renderAiDiagnosis } from "./detail/forecast_ai.js?v=3.1.3";
-import { renderOverviewPerspective } from "./detail/overview.js?v=3.1.4";
-import { renderChangesPerspective } from "./detail/changes.js?v=3.1.3";
-import { renderEvidencePerspective } from "./detail/evidence.js?v=3.1.3";
+import { selectWorkflow, state } from "../state.js?v=3.3.0-ontology";
+import { alertBadge, api, confirmAction, esc, fmtMoney, getOperator, refreshProjectsCache, toast } from "../api.js?v=3.3.0-ontology";
+import { openAnomalyDrawer } from "../anomaly_drawer.js?v=3.3.0-ontology";
+import { projectVerdictParts } from "../project_summary.js?v=3.3.0-ontology";
+import { renderLifecycleWorkspace } from "./detail/lifecycle.js?v=3.3.0-ontology";
+import { renderAiDiagnosis } from "./detail/forecast_ai.js?v=3.3.0-ontology";
+import { renderOverviewPerspective } from "./detail/overview.js?v=3.3.0-ontology";
+import { renderChangesPerspective } from "./detail/changes.js?v=3.3.0-ontology";
+import { renderEvidencePerspective } from "./detail/evidence.js?v=3.3.0-ontology";
 
 function buildOpportunityInitHtml(p, bl) {
   if (p.status !== "商机筹备") return "";
@@ -72,25 +72,40 @@ export async function renderProjectDetail(switchView) {
   const p = detail.project;
   const m = detail.metrics;
   const bl = detail.current_baseline;
+  const verdict = projectVerdictParts(detail);
   const el = document.getElementById("view-detail");
 
   el.innerHTML = `
     <div class="page-stack detail-page">
     <section class="project-verdict data-panel" aria-labelledby="project-verdict-title">
-      <div class="project-verdict-header">
-        <div class="project-verdict-identity">
-          <h2 id="project-verdict-title">经营结论</h2>
+      <div class="verdict-head">
+        <div class="verdict-headline">
           ${alertBadge(m.overall_alert_level)}
+          <h2 id="project-verdict-title">${esc(verdict.headline)}</h2>
+        </div>
+        <div class="verdict-actions">
           <select id="detail-project-picker" aria-label="切换项目" title="${esc(p.name)}">
             ${state.projectsCache.map((x) => `<option value="${x.project.id}" ${x.project.id === p.id ? "selected" : ""}>[${esc(x.project.project_code || "未编号")}] ${esc(x.project.name)}</option>`).join("")}
           </select>
-        </div>
-        <div class="verdict-actions">
-          <button type="button" class="btn btn-primary btn-sm" id="btn-detail-upload">上传 / 粘贴更新</button>
-          <button type="button" class="btn btn-secondary btn-sm" id="btn-detail-diagnose">AI 一键诊断</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-detail-upload">上传 / 粘贴更新</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-detail-diagnose">AI 一键诊断</button>
         </div>
       </div>
-      <p class="project-verdict-text">${esc(projectVerdict(detail))}</p>
+      <p class="verdict-support">${verdict.support.map((clause) => esc(clause)).join(" · ")}</p>
+      <dl class="verdict-metrics">
+        <div><dt>合同额</dt>
+          <dd>${m.has_contract ? fmtMoney(m.contract_amount) : "待补"}</dd>
+          <dd class="verdict-metric-sub">累计确收 ${fmtMoney(m.recognized_revenue)}</dd></div>
+        <div><dt>预计毛利率</dt>
+          <dd class="${m.margin_alert ? "text-red" : ""}">${m.estimated_margin_reliable ? m.estimated_margin_rate + "%" : "待评估"}</dd>
+          <dd class="verdict-metric-sub">控制线 ${m.target_margin_rate}%</dd></div>
+        <div><dt>满月逾期回款</dt>
+          <dd class="${m.receivable.total_overdue_amount > 0 ? "text-red" : ""}">${m.receivable.assessment_status === "data_missing" ? "待评估" : fmtMoney(m.receivable.total_overdue_amount)}</dd>
+          <dd class="verdict-metric-sub">净现金流 ${fmtMoney(m.net_cash_flow)}</dd></div>
+        <div><dt>实际成本</dt>
+          <dd>${fmtMoney(m.actual_cost)}</dd>
+          <dd class="verdict-metric-sub">预计完工成本 ${m.eac_reliable ? fmtMoney(m.eac_cost) : "待评估"}</dd></div>
+      </dl>
       <details class="detail-secondary">
         <summary>项目操作</summary>
         <div class="detail-secondary-actions">
@@ -112,7 +127,7 @@ export async function renderProjectDetail(switchView) {
       <button class="tab-btn ${state.detailTab === "overview" ? "active" : ""}" data-tab="overview">经营概况</button>
       <button class="tab-btn ${state.detailTab === "changes" ? "active" : ""}" data-tab="changes">变化复核 (${(detail.snapshots || []).length}期)</button>
       <button class="tab-btn ${state.detailTab === "evidence" ? "active" : ""}" data-tab="evidence">数据依据与明细</button>
-    </div>
+    </nav>
 
     <div id="detail-tab-body" class="page-stack detail-workspace"></div>
     </div>
@@ -123,12 +138,29 @@ export async function renderProjectDetail(switchView) {
   const body = document.getElementById("detail-tab-body");
   const reload = () => renderProjectDetail(switchView);
   const lifecycleCard = document.getElementById("card-lifecycle-rail");
-  renderLifecycleRail(lifecycleCard, detail, reload);
+  const openEvidenceSection = async (targetId) => {
+    state.detailTab = "evidence";
+    try {
+      if (tab !== "evidence") await reload();
+      if (state.currentView !== "detail" || projectId !== state.selectedProjectId) return;
+      const target = document.getElementById(targetId);
+      if (!target) return;
+      for (let panel = target.closest("details"); panel; panel = panel.parentElement.closest("details")) {
+        panel.open = true;
+      }
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      const field = target.querySelector("input:not([type=hidden]), select, summary");
+      field?.focus({ preventScroll: true });
+    } catch (error) {
+      toast(error.message, "err");
+    }
+  };
+  const renderWorkflow = () => renderLifecycleWorkspace(lifecycleCard, detail, reload, switchView, openEvidenceSection);
+  renderWorkflow();
   const jumpToLifecycleStage = (stageKey) => {
     if (!stageKey || !lifecycleCard) return;
-    state.selectedLifecycleStage = stageKey;
-    state.selectedLifecycleCheck = null;
-    renderLifecycleRail(lifecycleCard, detail, reload);
+    selectWorkflow(projectId, { activity: stageKey, view: "swimlane" });
+    renderWorkflow();
     lifecycleCard.scrollIntoView({ behavior: "smooth", block: "start" });
   };
   if (state.scrollToLifecycle) {
@@ -143,8 +175,7 @@ export async function renderProjectDetail(switchView) {
 function bindDetailHeaderActions(el, p, bl, switchView) {
   document.getElementById("detail-project-picker").addEventListener("change", (e) => {
     state.selectedProjectId = Number(e.target.value);
-    state.selectedLifecycleStage = null;
-    state.selectedLifecycleCheck = null;
+    selectWorkflow(state.selectedProjectId);
     renderProjectDetail(switchView);
   });
   document.getElementById("btn-detail-upload").addEventListener("click", () => {

@@ -1,8 +1,8 @@
 /** 视图：Excel 经营数据接入与在线表格编辑（支持 Ctrl+V 粘贴 / 上传 .xlsx / 载入已有项目微调 -> 核对与原地纠错 -> 生成体检快照） */
 
-import { alertBadge, api, esc, getOperator, refreshProjectsCache, toast } from "../api.js?v=2.5.0";
-import { state } from "../state.js?v=2.10.1";
-import { mountSheetEditor } from "../sheet_editor.js?v=2.5.0";
+import { alertBadge, api, esc, getOperator, refreshProjectsCache, toast } from "../api.js?v=3.3.0-ontology";
+import { state } from "../state.js?v=3.3.0-ontology";
+import { mountSheetEditor } from "../sheet_editor.js?v=3.3.0-ontology";
 
 const ROLE_LABELS = {
   project_summary: "项目经营总表",

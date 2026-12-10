@@ -44,8 +44,8 @@ class TestV3Phase1Attribution(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def test_01_smooth_migration_280_to_300_and_legacy_rejection(self) -> None:
-        """v2.8.0 (user_version=280) 应平滑升级至 300；<280 仍应显式拒绝。"""
+    def test_01_current_schema_and_legacy_rejection(self) -> None:
+        """新建数据库使用当前结构，历史库不自动迁移。"""
         mig_path = os.path.join(self._tmp.name, "v280.db")
         conn = sqlite3.connect(mig_path)
         conn.executescript("""
@@ -67,8 +67,14 @@ class TestV3Phase1Attribution(unittest.TestCase):
         conn.commit()
         conn.close()
 
-        db_mig = Database(mig_path)
-        with db_mig.read_session() as c:
+        with self.assertRaises(ValueError):
+            Database(mig_path)
+        c = sqlite3.connect(mig_path)
+        try:
+            self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0], 280)
+        finally:
+            c.close()
+        with self.db.read_session() as c:
             ver = c.execute("PRAGMA user_version").fetchone()[0]
             self.assertEqual(ver, 300)
             proj_cols = {r[1] for r in c.execute("PRAGMA table_info(projects)").fetchall()}
@@ -277,9 +283,10 @@ class TestV3Phase1Attribution(unittest.TestCase):
         fkeys = {f["finding_key"] for f in attr["findings"]}
         self.assertIn("invoice:customer_stalled", fkeys)
 
-        graph = self.query.get_project_impact_graph(pid, as_of=date(2026, 6, 15))["graph"]
-        node_types = {n["entity_type"] for n in graph["nodes"]}
-        self.assertIn("invoice_stall", node_types)
+        impact = self.query.get_project_impact_graph(pid, as_of=date(2026, 6, 15))
+        path = next(p for p in impact["flow_paths"] if p["finding_key"] == "invoice:customer_stalled")
+        self.assertEqual(path["activity"], "PM.08.06")
+        self.assertTrue(any(row["source"]["table"] == "invoice_trackings" for row in path["evidence"]))
 
     def test_07_software_delivery_churn_unverified_progress_and_dead_inventory(self) -> None:
         """软件交付场景 2：连续两月 churn>=30% + 里程碑 80% 无佐证 + 未签合同先投入 50 万死存货。"""

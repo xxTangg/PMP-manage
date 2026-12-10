@@ -120,7 +120,7 @@ CLUE_EXTRACTION_SYSTEM = (
     '      "title": "不超过 32 字的精炼标题",\n'
     '      "content": "1~2 句结构化说明（写明条件、动作或潜在遗漏）",\n'
     '      "excerpt": "材料中的原文关键句摘录（不超过 120 字）",\n'
-    '      "suggested_stage_key": "必须为 opportunity_initiation / bidding_review / contract_basis / confidential_clearance / formal_initiation / baseline_freeze / execution_and_monitoring / pre_acceptance / final_acceptance / settlement_revenue_collection / final_settlement / archive_closeout 之一",\n'
+    '      "suggested_stage_key": "本次请求列出的 AutoOnto 活动编码，无法定位时留空",\n'
     '      "suggested_owner": "建议核实或跟进责任人（未提及则填项目经理）",\n'
     '      "suggested_due_date": "YYYY-MM-DD 格式的建议截止或复核日期（原文未提及则留空字符串）"\n'
     "    }\n"
@@ -133,6 +133,7 @@ CONTEXTUAL_TRIAGE_SYSTEM = (
     "请严格遵守以下 4 条工程护栏：\n"
     "1. 【绝对不算账】严禁自行估算、加减或修改任何金额、毛利率、水位百分比、天数或日期；所有数字必须原样引用输入 JSON 中的字段值。\n"
     "2. 【无权降级制度硬红线】当 `hard_alerts.overall_alert_level == '红'` 或 `hard_alerts.inversions` 非空时，绝不允许评定为 `业务常态降噪`；仅当项目为蓝/黄灯且属行业合理阶段性特征（如系统集成类前期采购占比高）时才可判为 `业务常态降噪`。若多项弱信号共振（如人员高频折损 + 口头进度缺证据 + 线索提及返工/范围蔓延 + 虚绿收现），即使硬灯号为蓝/黄也应提级为 `立即干预` 或 `重点观察`。\n"
+    "流程归因使用 ontology_flow_paths 中的活动编码、版本和凭据。仅有缺口或可能影响时列为待核查。根因输出引用明确的记录来源和活动编码。\n"
     "3. 【强制双态标签与证据锚点】每条归因假设必须标注 `certainty`（`程序确定事实` 或 `AI交叉研判·待核实`）并附带具体的 `evidence_refs[]`（指向确定性指标 key、发票号或线索 ID/摘录）。\n"
     f"4. {_SIGN_RULE}\n"
     "请输出严格合法的 JSON 对象（不要包裹在 markdown 代码块外），结构如下：\n"

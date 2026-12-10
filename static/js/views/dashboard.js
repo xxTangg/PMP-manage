@@ -1,15 +1,15 @@
 /** 界面 1：经营关注事项（去报表化：首屏聚焦流程倒挂、证据缺口与重点风险，图表下沉至「经营分析」Tab） */
 
-import { state } from "../state.js?v=2.10.1";
-import { alertBadge, api, esc, fmtMoney, toast } from "../api.js?v=2.5.0";
-import { openAnomalyDrawer } from "../anomaly_drawer.js?v=3.1.4";
+import { selectWorkflow, state } from "../state.js?v=3.3.0-ontology";
+import { alertBadge, api, esc, fmtMoney, toast } from "../api.js?v=3.3.0-ontology";
+import { openAnomalyDrawer } from "../anomaly_drawer.js?v=3.3.0-ontology";
 import {
   renderDashboardForecastCharts,
   renderMonthlyTrendChart,
   renderOverdueAgingChart,
   renderOverdueClimbingChart,
   renderRiskMatrixChart,
-} from "../charts.js?v=3.1.1";
+} from "../charts.js?v=3.3.0-ontology";
 
 let showAllFocus = false;
 const SEV_WEIGHT = { "红": 3, "橙": 2, "黄": 1, "未评估": 0.5, "蓝": 0 };
@@ -142,13 +142,18 @@ export async function renderDashboard(switchView) {
   ];
   const filter = [...filters, ...changeFilters].find(([key]) => key === state.dashboardFocusFilter) || filters[0];
   const step = state.dashboardLifecycleStage;
-  const focusCandidates = branchRows.filter(step
-    ? (r) => r.lifecycle.current_stage.key === step || r.lifecycle.attention.some((item) => item.stage_key === step)
-    : filter[2]);
+  const proc = state.dashboardLifecycleProcess;
+  const filteredProcess = data.process_distribution.find((process) => process.id === proc);
+  const hotspots = filteredProcess?.hotspot_stages || data.process_distribution.flatMap((process) => process.hotspot_stages);
+  const focusCandidates = branchRows.filter((row) => {
+    if (proc && !row.lifecycle.process_ids.includes(proc)) return false;
+    if (step) return row.lifecycle.current_stage.key === step || row.lifecycle.attention.some((item) => item.stage_key === step);
+    return proc || filter[2](row);
+  });
   focusCandidates.sort((a, b) => {
     const key = { overdue: "overdueAmt", cost: "costVar", delay: "delayDays" }[state.dashboardFocusSort];
     if (key && a[key] !== b[key]) return b[key] - a[key];
-    if (filter[0] === "slippage" && !step) return b.forecast.slippage_score - a.forecast.slippage_score;
+    if (filter[0] === "slippage" && !proc && !step) return b.forecast.slippage_score - a.forecast.slippage_score;
     return b.compositeScore - a.compositeScore;
   });
 
@@ -164,20 +169,40 @@ export async function renderDashboard(switchView) {
         <p class="dashboard-asof">在管 <strong>${k.total_projects} 个</strong> · 截止 <time>${esc(k.as_of_date)}</time></p>
       </div>
 
-      ${state.dashboardMainTab === "focus" ? `<section class="data-panel" aria-label="生命周期步骤筛选">
+      ${state.dashboardMainTab === "focus" ? `<section class="data-panel" aria-label="项目流程卡点分布">
         <div class="data-panel-header">
-          <div class="data-panel-title">12 步项目分布</div>
+          <div class="data-panel-title">项目流程卡点分布</div>
         </div>
         <div class="panel-body">
-          <div class="lc-stage-grid" aria-label="按生命周期步骤筛选">
-            ${data.lifecycle_distribution.map((stage) => `<button class="lc-stage" type="button" data-dashboard-stage="${esc(stage.key)}"
-              aria-pressed="${state.dashboardLifecycleStage === stage.key}">
-              <strong>${stage.order} · ${esc(stage.name)}</strong>
-              <small>${stage.current_count} 项目 · 前置缺 ${stage.missing_count} · 倒挂 ${stage.inversion_count}</small>
-            </button>`).join("")}
+          <div class="lc-process-grid" role="group" aria-label="按流程筛选">
+            ${data.process_distribution.map((process) => {
+              const alerts = [
+                ["倒挂", process.inversion_count, "红"], ["阻塞", process.blocked_count, "橙"],
+                ["规则", process.rule_alert_count, "橙"], ["缺", process.missing_count, "黄"],
+              ];
+              const tone = process.inversion_count ? "is-danger" : alerts.some(([, count]) => count) ? "is-warning"
+                : process.affected_project_count ? "" : "is-clean";
+              return `<button class="lc-proc-card ${tone}" type="button" data-dashboard-process="${esc(process.id)}"
+                aria-pressed="${proc === process.id}">
+                <strong>${esc(process.name)}</strong><span>${process.affected_project_count} 项目</span>
+                ${alerts.some(([, count]) => count) ? `<span class="lc-proc-alerts">${alerts.filter(([, count]) => count)
+                  .map(([label, count, color]) => `<span class="badge badge-${color}">${label} ${count}</span>`).join("")}</span>` : ""}
+              </button>`;
+            }).join("")}
           </div>
+          ${hotspots.length ? `<div class="lc-hotspot-bar" role="group" aria-label="按热点活动筛选">
+            ${hotspots.map((stage) => {
+              const detail = [["当前", stage.current_count], ["倒挂", stage.inversion_count], ["阻塞", stage.blocked_count],
+                ["缺", stage.missing_count], ["规则", stage.rule_alert_count]].filter(([, count]) => count);
+              if (!detail.length && stage.signal_count) detail.push(["经营异常", stage.signal_count]);
+              return `<button type="button" class="filter-pill" data-dashboard-stage="${esc(stage.key)}"
+                data-process-id="${esc(stage.process_id)}" aria-pressed="${step === stage.key}">
+                ${esc(stage.key)} · ${esc(stage.name)}${detail.length ? ` <strong>${detail.map(([label, count]) => `${label} ${count}`).join(" · ")}</strong>` : ""}
+              </button>`;
+            }).join("")}
+          </div>` : ""}
         </div>
-        ${state.dashboardLifecycleStage ? `<div class="filter-footer"><button type="button" class="btn btn-ghost btn-sm" data-dashboard-stage="">清除步骤筛选</button></div>` : ""}
+        ${proc ? `<div class="filter-footer"><button type="button" class="btn btn-ghost btn-sm" data-dashboard-process="">清除流程筛选</button></div>` : ""}
       </section>` : ""}
       <div class="kpi-grid kpi-grid-flush">
       ${[
@@ -229,8 +254,8 @@ export async function renderDashboard(switchView) {
     ${state.dashboardMainTab === "focus" ? `
       <section class="filter-panel" aria-label="关注事项筛选">
         <div class="seg-tabs" aria-label="关注类型">${filters.map(([key, label, matches]) =>
-          `<button type="button" class="seg-tab ${!step && filter[0] === key ? "active" : ""}" data-focus-flt="${key}"
-            aria-pressed="${!step && filter[0] === key}">${label}${key === "all" ? "" : ` ${branchRows.filter(matches).length}`}</button>`).join("")}</div>
+          `<button type="button" class="seg-tab ${!proc && !step && filter[0] === key ? "active" : ""}" data-focus-flt="${key}"
+            aria-pressed="${!proc && !step && filter[0] === key}">${label}${key === "all" ? "" : ` ${branchRows.filter(matches).length}`}</button>`).join("")}</div>
         <div class="filter-grid filter-grid-half">
           <div class="filter-field">
             <select id="focus-branch-select" aria-label="按分支机构筛选">
@@ -248,7 +273,7 @@ export async function renderDashboard(switchView) {
         </div>
         <div class="filter-footer">
           <div class="focus-change-filters" aria-label="跨期变化">${changeFilters.map(([key, label, matches]) =>
-            `<button type="button" class="filter-pill" data-focus-flt="${key}" aria-pressed="${!step && filter[0] === key}">${label} <strong>${branchRows.filter(matches).length}</strong></button>`).join("")}</div>
+            `<button type="button" class="filter-pill" data-focus-flt="${key}" aria-pressed="${!proc && !step && filter[0] === key}">${label} <strong>${branchRows.filter(matches).length}</strong></button>`).join("")}</div>
         </div>
       </section>
       <section class="data-panel" id="card-dash-focus">
@@ -268,12 +293,12 @@ export async function renderDashboard(switchView) {
               ${r.policyClause ? `<span class="badge badge-status">${esc(r.policyClause.replace("《销售项目管理办法》", ""))}</span>` : ""}
               ${r.isNew || r.isWorsened || r.isImprovedOpen ? `<span class="muted">${esc(r.trend)}</span>` : ""}</div>
               <span class="focus-impact">${esc(r.keyImpact === "—" || r.keyImpact === "见依据" ? r.coreIssue : r.keyImpact)}</span></td>
-            <td><div>${r.lifecycle.current_stage.order} · ${esc(r.lifecycle.current_stage.name)}</div>${r.hotspotStage && r.hotspotStage.order !== r.lifecycle.current_stage.order ? `<div class="muted">卡点：第${r.hotspotStage.order}步·${esc(r.hotspotStage.name)}</div>` : ""}</td>
+            <td><div>${esc(r.lifecycle.current_stage.key)} · ${esc(r.lifecycle.current_stage.name)}</div>${r.hotspotStage && r.hotspotStage.key !== r.lifecycle.current_stage.key ? `<div class="muted">卡点 ${esc(r.hotspotStage.key)} · ${esc(r.hotspotStage.name)}</div>` : ""}</td>
             <td>${r.lifecycle.prerequisite_missing_count ? `<strong class="text-orange">前置缺 ${r.lifecycle.prerequisite_missing_count} 项</strong>` : ""}
-              <div class="lc-focus-links">${r.lifecycle.attention.filter((item) => !step || item.stage_key === step)
+              <div class="lc-focus-links">${r.lifecycle.attention.filter((item) => (!proc || item.process_id === proc) && (!step || item.stage_key === step))
                 .sort((a, b) => ["red", "orange", "yellow"].indexOf(a.color) - ["red", "orange", "yellow"].indexOf(b.color))
                 .slice(0, 3).map((item) => `<button type="button" class="btn btn-ghost btn-sm" data-detail-btn="${r.id}"
-                  data-detail-stage="${esc(item.stage_key)}" data-detail-check="${esc(item.check_key)}">${item.order} · ${esc(item.title)}</button>`).join("")}
+                  data-detail-stage="${esc(item.stage_key)}" data-detail-check="${esc(item.check_key)}">${esc(item.stage_key)} · ${esc(item.title)}</button>`).join("")}
                 <button type="button" class="btn btn-ghost btn-sm" data-detail-btn="${r.id}">项目体检</button>
               </div></td>
           </tr>`).join("")}</tbody>
@@ -413,7 +438,17 @@ export async function renderDashboard(switchView) {
   el.querySelectorAll("[data-dashboard-stage]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const stage = btn.dataset.dashboardStage;
+      state.dashboardLifecycleProcess = btn.dataset.processId;
       state.dashboardLifecycleStage = state.dashboardLifecycleStage === stage ? "" : stage;
+      showAllFocus = false;
+      renderDashboard(switchView);
+    });
+  });
+  el.querySelectorAll("[data-dashboard-process]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const process = button.dataset.dashboardProcess;
+      state.dashboardLifecycleProcess = proc === process ? "" : process;
+      state.dashboardLifecycleStage = "";
       showAllFocus = false;
       renderDashboard(switchView);
     });
@@ -423,6 +458,7 @@ export async function renderDashboard(switchView) {
       const key = btn.dataset.focusFlt;
       state.dashboardFocusFilter = changeFilters.some(([value]) => value === key) && state.dashboardFocusFilter === key ? "all" : key;
       state.dashboardLifecycleStage = "";
+      state.dashboardLifecycleProcess = "";
       showAllFocus = false;
       renderDashboard(switchView);
     });
@@ -449,9 +485,9 @@ export async function renderDashboard(switchView) {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       state.detailTab = "overview";
-      const row = allRows.find((item) => item.id === Number(btn.dataset.detailBtn));
-      state.selectedLifecycleStage = btn.dataset.detailStage || row?.lifecycle.current_stage.key;
-      state.selectedLifecycleCheck = btn.dataset.detailCheck || null;
+      if (btn.dataset.detailStage) selectWorkflow(Number(btn.dataset.detailBtn), {
+        activity: btn.dataset.detailStage, checkKey: btn.dataset.detailCheck || null, view: "swimlane",
+      });
       state.scrollToLifecycle = true;
       switchView("detail", Number(btn.dataset.detailBtn));
     });
@@ -465,6 +501,7 @@ export async function renderDashboard(switchView) {
       }
       state.dashboardMainTab = "focus";
       state.dashboardLifecycleStage = "";
+      state.dashboardLifecycleProcess = "";
       state.dashboardFocusFilter = action === "overdue" ? "all" : action;
       state.dashboardFocusSort = action === "overdue" ? "overdue" : "composite";
       showAllFocus = false;

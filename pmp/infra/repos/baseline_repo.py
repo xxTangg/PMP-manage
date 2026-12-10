@@ -7,6 +7,7 @@ import sqlite3
 from typing import Any, Dict, List, Optional
 
 from pmp.domain.models import BaselinePlan
+from pmp.domain.payment_nodes import identify_plan_nodes
 from pmp.domain.rules import summarize_cost_items
 from pmp.infra.database import now_iso
 from pmp.infra.repos.audit_repo import AuditRepo
@@ -136,8 +137,8 @@ class BaselineRepo:
                 int(plan.actual_elapsed_days),
                 float(plan.etc_cost) if plan.etc_cost is not None else None,
                 json.dumps(plan.cost_items or {}, ensure_ascii=False),
-                json.dumps(plan.milestones, ensure_ascii=False),
-                json.dumps(plan.payment_plan, ensure_ascii=False),
+                json.dumps(identify_plan_nodes(plan.milestones), ensure_ascii=False),
+                json.dumps(identify_plan_nodes(plan.payment_plan), ensure_ascii=False),
                 plan.change_reason or f"基线 v{next_version}",
                 operator,
                 ts,
@@ -176,7 +177,7 @@ class BaselineRepo:
             raise KeyError(f"基线 ID {baseline_id} 不存在")
         before_obj = cls._from_row(row)
         before = before_obj.to_dict()
-        new_milestones = milestones if milestones is not None else before["milestones"]
+        new_milestones = identify_plan_nodes(milestones) if milestones is not None else before["milestones"]
         new_etc = float(etc_cost) if etc_cost is not None else before_obj.etc_cost
         new_src = dict(before_obj.source_meta or {})
         if source_meta:
@@ -190,7 +191,8 @@ class BaselineRepo:
                 new_etc,
                 json.dumps(new_milestones, ensure_ascii=False),
                 json.dumps(new_src, ensure_ascii=False),
-                json.dumps(before_obj.payment_plan if payment_plan is None else payment_plan, ensure_ascii=False),
+                json.dumps(before_obj.payment_plan if payment_plan is None else identify_plan_nodes(payment_plan),
+                           ensure_ascii=False),
                 json.dumps(before_obj.unapproved_drift if unapproved_drift is None else unapproved_drift, ensure_ascii=False),
                 json.dumps(before_obj.cost_plan_periods if cost_plan_periods is None else cost_plan_periods, ensure_ascii=False),
                 baseline_id,

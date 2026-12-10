@@ -38,6 +38,7 @@ from pmp.domain.config import (
     UNMAPPED_COST_CATEGORY,
 )
 from pmp.domain.models import BaselinePlan, CostAndCashLedger, EvidenceItem, FieldDefinition, LaborAllocation, ProcessSettlement, Project, SettlementAndCloseout
+from pmp.domain.payment_nodes import find_payment_node, milestone_key, payment_node_key
 
 from pmp.domain.rules.ledger import _parse_date, calendar_months_between, effective_ledgers_for_type, filter_ledgers_as_of
 
@@ -56,10 +57,11 @@ def evaluate_receivable_overdue(
     as_of: Optional[date] = None,
     milestones: Optional[List[Dict[str, Any]]] = None,
     evidences: Optional[List[EvidenceItem]] = None,
+    contract_numbers: Optional[Dict[int, str]] = None,
 ) -> Dict[str, Any]:
     """第四十九条 & 第四十四条：
     - 严禁未来到账记录冲抵历史截止日 as_of 的逾期；
-    - 优先按 payment_milestone 精准匹配节点，未指定节点的回款按计划日期升序冲抵并标注回退模式；
+    - 按付款节点 ID 或合同内唯一名称匹配，合同归属不明的多合同回款保持未分配；
     - 采用自然月精确计算逾期月数（1/3/6/9 个自然月四档督办），不用固定 30 天折算；
     - 无回款计划时明确标注 data_missing，不误判正常。
     """
@@ -84,11 +86,17 @@ def evaluate_receivable_overdue(
 
     # 准备节点结构（保留原索引，按计划日期升序作为未指定节点回款的兜底冲抵顺序）
     nodes: List[Dict[str, Any]] = []
+    contract_numbers = contract_numbers or {}
+    plan_contracts = {v for v in contract_numbers.values() if v}
+    only_contract = next(iter(plan_contracts)) if len(plan_contracts) == 1 else ""
+    payment_contracts = plan_contracts | {node["contract_no"] for node in payment_plan if node.get("contract_no")}
     for idx, node in enumerate(payment_plan):
         nodes.append(
             {
                 "orig_idx": idx,
+                "id": payment_node_key(node),
                 "name": str(node.get("name", f"第{idx + 1}期回款")).strip(),
+                "contract_no": str(node.get("contract_no") or only_contract),
                 "planned_date": str(node.get("planned_date", "")).strip(),
                 "planned_dt": _parse_date(str(node.get("planned_date", ""))),
                 "planned_amount": round(float(node.get("amount") or 0.0), 2),
@@ -103,32 +111,25 @@ def evaluate_receivable_overdue(
 
     explicit_used = False
     fallback_used = False
-    unassigned_pool = 0.0
+    pools: Dict[str, float] = defaultdict(float)
     unallocated_receipts = 0.0
 
     if isinstance(received_or_ledgers, list):
         scoped, _ = filter_ledgers_as_of(received_or_ledgers, ref_date)
         receipts, _, _ = effective_ledgers_for_type(scoped, "回款到账")
         invoices, _, _ = effective_ledgers_for_type(scoped, "开票记录")
-        invoiced_by_node: Dict[str, float] = {}
         for invoice in invoices:
-            key = invoice.payment_milestone.strip()
-            invoiced_by_node[key] = invoiced_by_node.get(key, 0.0) + invoice.amount
-        for node in nodes:
-            if node["name"] in invoiced_by_node:
-                node["invoiced_amount"] = round(invoiced_by_node[node["name"]], 2)
+            node = find_payment_node(nodes, invoice.payment_milestone.strip(),
+                                     contract_numbers.get(invoice.contract_id, ""))
+            if node:
+                node["invoiced_amount"] = round((node["invoiced_amount"] or 0) + invoice.amount, 2)
         for r in receipts:
             amt = round(float(r.amount or 0.0), 2)
             if amt <= 0:
                 continue
             target_key = (r.payment_milestone or "").strip()
-            matched_node = None
-            if target_key:
-                # 按已批准回款节点名称精确匹配。
-                for nd in nodes:
-                    if nd["name"] == target_key:
-                        matched_node = nd
-                        break
+            contract_no = contract_numbers.get(r.contract_id, "")
+            matched_node = find_payment_node(nodes, target_key, contract_no)
             if matched_node is not None:
                 explicit_used = True
                 remaining_cap = max(0.0, round(matched_node["planned_amount"] - matched_node["explicit_received"], 2))
@@ -136,20 +137,26 @@ def evaluate_receivable_overdue(
                 matched_node["explicit_received"] = round(matched_node["explicit_received"] + applied, 2)
                 overflow = round(amt - applied, 2)
                 if overflow > 0.01:
-                    unassigned_pool = round(unassigned_pool + overflow, 2)
+                    unallocated_receipts = round(unallocated_receipts + overflow, 2)
+            elif target_key or (r.contract_id is not None and not contract_no):
+                unallocated_receipts = round(unallocated_receipts + amt, 2)
             else:
-                unassigned_pool = round(unassigned_pool + amt, 2)
+                pools[contract_no] = round(pools[contract_no] + amt, 2)
     else:
-        unassigned_pool = max(0.0, round(float(received_or_ledgers or 0.0), 2))
+        pools[""] = max(0.0, round(float(received_or_ledgers or 0.0), 2))
 
-    # 对未标注节点的回款，按计划日期升序（而非数组顺序）依次冲抵未结清节点
-    if unassigned_pool > 0.01:
+    for contract_no, amount in pools.items():
+        if amount <= 0.01:
+            continue
+        if not contract_no and len({node["contract_no"] for node in nodes} | plan_contracts) > 1:
+            unallocated_receipts = round(unallocated_receipts + amount, 2)
+            continue
         fallback_used = True
         date_sorted = sorted(
-            nodes,
+            (n for n in nodes if not contract_no or n["contract_no"] == contract_no),
             key=lambda x: (x["planned_dt"] is None, x["planned_dt"] or date.max, x["orig_idx"]),
         )
-        rem = unassigned_pool
+        rem = amount
         for nd in date_sorted:
             if rem <= 0.01:
                 break
@@ -160,7 +167,7 @@ def evaluate_receivable_overdue(
             applied = min(rem, need)
             nd["fallback_received"] = round(nd["fallback_received"] + applied, 2)
             rem = round(rem - applied, 2)
-        unallocated_receipts = round(rem, 2)
+        unallocated_receipts = round(unallocated_receipts + rem, 2)
 
     if explicit_used and fallback_used:
         allocation_mode = "mixed"
@@ -214,19 +221,37 @@ def evaluate_receivable_overdue(
         pre_ms_name = nd["precondition_milestone"]
         precondition_status = "无前置绑定"
         precondition_message = ""
+        precondition_activity = ""
         overdue_root_cause = ""
+        matched_ms = ev = None
         if pre_ms_name or nd["payment_condition"]:
-            matched_ms, precondition_message = match_payment_milestone(pre_ms_name, milestones or [])
+            scoped_milestones = [
+                row for row in milestones or []
+                if nd["contract_no"] and row.get("contract_no") == nd["contract_no"]
+            ]
+            matched_ms, precondition_message = match_payment_milestone(pre_ms_name, scoped_milestones)
+            if not matched_ms and not any(row["name"] == pre_ms_name for row in scoped_milestones):
+                linked_contracts = {node["contract_no"] for node in nodes
+                                    if node["precondition_milestone"] == pre_ms_name and node["contract_no"]}
+                if len(linked_contracts) <= 1 and (nd["contract_no"] or not linked_contracts):
+                    scoped_milestones = [row for row in milestones or [] if not row.get("contract_no")]
+                    matched_ms, precondition_message = match_payment_milestone(pre_ms_name, scoped_milestones)
             if not matched_ms:
                 precondition_status = "匹配待核对"
             else:
+                if matched_ms.get("is_final_acceptance"):
+                    precondition_activity = "PM.08.02"
                 ev = next((e for e in reversed(evidences or [])
                            if e.verification_status in ("已确认完成", "确认未完成") and
+                           (e.related_contract_no == nd["contract_no"]
+                            or (not e.related_contract_no and len(payment_contracts) <= 1)) and
                            ((e.related_milestone or "").strip() == pre_ms_name or
-                            (e.check_key == "final_acceptance" and matched_ms.get("is_final_acceptance")
-                             and sum(bool(m.get("is_final_acceptance")) for m in milestones or []) == 1))), None)
+                            (not e.related_milestone and e.check_key == "final_acceptance"
+                             and matched_ms.get("is_final_acceptance")
+                             and sum(bool(m.get("is_final_acceptance")) for m in scoped_milestones) == 1))), None)
                 if ev:
                     precondition_status = ev.verification_status
+                    precondition_activity = ev.stage_key
                 elif matched_ms.get("status") == "已完成" and not matched_ms.get("is_final_acceptance"):
                     precondition_status = "已确认完成"
                 elif matched_ms.get("actual_start") and not matched_ms.get("is_final_acceptance"):
@@ -242,12 +267,14 @@ def evaluate_receivable_overdue(
             elif nd["invoiced_amount"] is not None and nd["invoiced_amount"] < nd["planned_amount"]:
                 overdue_root_cause = "已达条件但未足额开票"
             elif nd["invoiced_amount"] is not None and nd["invoiced_amount"] >= nd["planned_amount"]:
-                overdue_root_cause = "已开票客户拖欠"
+                overdue_root_cause = "已开票，待核查客户签收及付款状态"
             else:
                 overdue_root_cause = "待核查验收与开票进度"
 
         overdue_items.append(
             {
+                "id": nd["id"],
+                "contract_no": nd["contract_no"],
                 "name": nd["name"],
                 "planned_date": nd["planned_date"],
                 "planned_amount": nd["planned_amount"] if nd["has_planned_amount"] else None,
@@ -263,8 +290,11 @@ def evaluate_receivable_overdue(
                 "supervision_level": supervision,
                 "alert_level": alert,
                 "precondition_milestone": pre_ms_name,
+                "milestone_id": milestone_key(matched_ms) if matched_ms else "",
+                "precondition_evidence_id": ev.id if ev else None,
                 "payment_condition": nd["payment_condition"],
                 "precondition_status": precondition_status,
+                "precondition_activity": precondition_activity,
                 "precondition_message": precondition_message,
                 "overdue_root_cause": overdue_root_cause,
             }

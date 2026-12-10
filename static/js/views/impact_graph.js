@@ -1,10 +1,10 @@
-/** 关联诊断中心主控（公司共性雷区 / 单项目卡点线路图双视角调度） */
+/** 关联诊断中心（公司共性问题与单项目卡点溯源） */
 
-import { state } from "../state.js?v=2.10.1";
-import { api, esc, refreshProjectsCache } from "../api.js?v=2.5.0";
-import { sendPromptToAi } from "./impact/shared.js?v=3.1.3";
-import { renderPortfolioSection } from "./impact/portfolio.js?v=3.1.3";
-import { renderProjectSection } from "./impact/project_metro.js?v=3.1.4";
+import { state } from "../state.js?v=3.3.0-ontology";
+import { api, esc, refreshProjectsCache } from "../api.js?v=3.3.0-ontology";
+import { sendPromptToAi } from "./impact/shared.js?v=3.3.0-ontology";
+import { renderPortfolioSection } from "./impact/portfolio.js?v=3.3.0-ontology";
+import { renderProjectSection } from "./impact/project_flows.js?v=3.3.0-ontology";
 
 function skeletonHtml(tab) {
   return tab === "portfolio"
@@ -41,7 +41,7 @@ export async function renderImpactGraphView(switchView) {
       <div class="filter-bar corr-view-bar">
         <div class="seg-tabs" id="impact-view-tabs" role="tablist" aria-label="关联诊断视角">
           <button type="button" class="seg-tab ${tab === "portfolio" ? "active" : ""}" role="tab" id="impact-tab-portfolio" aria-selected="${tab === "portfolio"}" data-impact-tab="portfolio">公司共性雷区</button>
-          <button type="button" class="seg-tab ${tab === "project" ? "active" : ""}" role="tab" id="impact-tab-project" aria-selected="${tab === "project"}" data-impact-tab="project">单项目卡点线路图</button>
+          <button type="button" class="seg-tab ${tab === "project" ? "active" : ""}" role="tab" id="impact-tab-project" aria-selected="${tab === "project"}" data-impact-tab="project">单项目卡点溯源</button>
         </div>
         <button type="button" class="btn btn-secondary btn-sm" id="btn-impact-page-ai">让 AI 总结重点</button>
       </div>
@@ -81,7 +81,7 @@ export async function renderImpactGraphView(switchView) {
       const projectId = state.selectedProjectId;
       const page = await api(`/api/projects/${projectId}/impact-graph`);
       if (state.currentView !== "impact" || state.impactTab !== "project" || state.selectedProjectId !== projectId) return;
-      renderProjectSection(body, page, switchView, reloadView, false);
+      renderProjectSection(body, page, switchView, reloadView);
     }
   } catch (err) {
     body.innerHTML = `

@@ -1,14 +1,14 @@
 /** 视角 3：数据依据与明细（装配区块并绑定表单/作废/复核事件） */
 
-import { state, todayStr } from "../../state.js?v=2.10.1";
-import { api, confirmAction, esc, getOperator, refreshProjectsCache, toast } from "../../api.js?v=2.5.0";
+import { state, todayStr } from "../../state.js?v=3.3.0-ontology";
+import { api, confirmAction, esc, getOperator, refreshProjectsCache, toast } from "../../api.js?v=3.3.0-ontology";
 import {
   buildCluesAndBaselinesHtml,
   buildInvoicesAndLaborHtml,
   buildMilestonesAndReceivablesHtml,
   buildPeriodAndSettlementHtml,
   buildProfileChangesLedgersHtml,
-} from "./evidence_sections.js?v=3.1.3";
+} from "./evidence_sections.js?v=3.3.0-ontology";
 
 export function renderEvidencePerspective(container, detail, bl, reload) {
   const p = detail.project;

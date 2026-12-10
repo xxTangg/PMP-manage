@@ -252,7 +252,7 @@ class AIToolRegistry:
                 "type": "function",
                 "function": {
                     "name": "get_project_lifecycle",
-                    "description": "获取单个项目的 12 步制度核查结果、当前位置、前置缺项、执行轨道、证据记录、流程倒挂与制度时限。",
+                    "description": "获取项目的本体活动、跨流程交接、前置缺项、本地证据、倒挂和制度时限。",
                     "parameters": {
                         "type": "object",
                         "properties": {"project_id": {"type": "integer"}},

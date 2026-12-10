@@ -1,10 +1,10 @@
-/** 钱去哪了与全生命周期归因体检卡片（利润瀑布桥 / 4 栏生命周期归因树 / 四算与回款） */
+/** 钱去哪了与全生命周期归因体检卡片（利润瀑布桥 / 按流程归因 / 四算与回款） */
 
-import { api, esc, fmtMoney } from "../../api.js?v=2.5.0";
-import { orderBridgeItems, renderCostStructureChart, renderProfitBridgeChart } from "../../charts.js?v=3.1.3";
-import { closeVizDrawer, openVizDrawer } from "../../viz_drawer.js?v=3.1.0";
+import { api, esc, fmtMoney } from "../../api.js?v=3.3.0-ontology";
+import { orderBridgeItems, renderCostStructureChart, renderProfitBridgeChart } from "../../charts.js?v=3.3.0-ontology";
+import { closeVizDrawer, openVizDrawer } from "../../viz_drawer.js?v=3.3.0-ontology";
 
-export function renderFinanceCard(container, detail, forecast = null, onJumpStage = null) {
+export function renderFinanceCard(container, detail, onJumpStage = null) {
   const m = detail.metrics;
   const dp = m.dual_profit_view;
   const attr = detail.attribution || {};
@@ -50,7 +50,7 @@ export function renderFinanceCard(container, detail, forecast = null, onJumpStag
           ["累计实收", m.commercial_funnel.received_amount]])}
       `;
     } else {
-      renderLifecyclePillars(panel, detail, forecast, { pa, ra, da, pg, attr }, onJumpStage);
+      renderLifecyclePillars(panel, detail, { pa, ra, da, pg, attr }, onJumpStage);
     }
   }
 
@@ -62,42 +62,8 @@ export function renderFinanceCard(container, detail, forecast = null, onJumpStag
   });
 }
 
-function renderLifecyclePillars(panel, detail, forecast, { pa, ra, da, pg, attr }, onJumpStage) {
-  const wl = forecast?.waterline || {};
-  const rawPillars = (attr.lifecycle_pillars || []).map((pl) => ({ ...pl, items: [...(pl.items || [])] }));
-
-  // 仅当后端尚未产出 cost:etc_understatement 时，用预测层兜底注入（不覆盖更严重的硬红线，且同步刷新责任人）
-  const truthPillar = rawPillars.find((x) => x.key === "profit_truth");
-  const hasEtc = truthPillar && truthPillar.items.some((x) => x.finding_key === "cost:etc_understatement");
-  if (truthPillar && wl.etc_understatement_flag && !hasEtc) {
-    truthPillar.items.push({
-      finding_key: "forecast:etc_understatement",
-      title: `申报剩余成本(ETC)疑似低估 ${fmtMoney(wl.etc_understatement_gap)}`,
-      fact: `按当前燃尽速率推算 Trend-EAC 为 ${fmtMoney(wl.trend_eac)}，显著高于申报 EAC，存在把当期亏损往后拖的“刷信用卡”风险。`,
-      alert_level: "橙",
-      impact_amount: Number(wl.etc_understatement_gap || 0),
-      policy_clause: "《销售项目管理办法》第37、44条",
-      owner_name: `项目经理（${detail.project.project_manager || "待指定"}）`,
-      stage_key: "execution_and_monitoring",
-      stage_order: 7,
-      stage_name: "执行监控",
-      verify_action: "复核剩余工作量与在途外协/采购，重估真实 ETC。",
-    });
-    const sev = { 红: 4, 橙: 3, 黄: 2, 蓝: 1 };
-    truthPillar.items.sort((a, b) =>
-      (sev[b.alert_level] || 0) - (sev[a.alert_level] || 0)
-      || (a.finding_key === "forecast:etc_understatement" ? 1 : 0) - (b.finding_key === "forecast:etc_understatement" ? 1 : 0)
-      || (b.impact_amount || 0) - (a.impact_amount || 0)
-    );
-    const top = truthPillar.items[0];
-    truthPillar.count = truthPillar.items.length;
-    truthPillar.alert_level = top.alert_level;
-    truthPillar.tone = top.alert_level === "红" ? "tone-red" : "tone-orange";
-    truthPillar.headline = top.title;
-    truthPillar.top_owner = top.owner_name || truthPillar.top_owner;
-    truthPillar.total_impact_amount = Math.round((truthPillar.total_impact_amount + Number(wl.etc_understatement_gap || 0)) * 100) / 100;
-  }
-
+function renderLifecyclePillars(panel, detail, { pa, ra, da, pg, attr }, onJumpStage) {
+  const rawPillars = attr.lifecycle_pillars || [];
   const stagnant = attr.stagnant_items || [];
   const dotCls = (tone) => (tone === "tone-red" ? "red" : tone === "tone-orange" ? "amber" : "green");
 
@@ -111,7 +77,7 @@ function renderLifecyclePillars(panel, detail, forecast, { pa, ra, da, pg, attr 
           <button type="button" class="diag-tile ${pl.tone} is-clickable" data-pillar-key="${esc(pl.key)}">
             <div class="diag-tile-top">
               <span class="diag-tile-title"><span class="metro-dot ${dotCls(pl.tone)}"></span>${esc(pl.title)}</span>
-              <span class="diag-tile-link">定位第 ${pl.primary_stage_order} 步 ›</span>
+              <span class="diag-tile-link">定位 ${esc(pl.primary_stage_key)} ›</span>
             </div>
             <div class="diag-tile-num">${esc(metricText)}</div>
             <div class="diag-tile-say">${esc(pl.headline)}</div>
@@ -155,7 +121,7 @@ function openPillarDrawer(pl, detail, { pa, ra, da, pg }, onJumpStage) {
         <div class="sub-panel detail-flush">
           <div class="drawer-item-header">
             <span><span class="badge badge-${esc(it.alert_level)}">${esc(it.alert_level)}灯</span> <strong>${esc(it.title)}</strong></span>
-            <button type="button" class="btn btn-ghost btn-sm btn-xs" data-drawer-jump-stage="${esc(it.stage_key)}">→ 第 ${it.stage_order} 步 · ${esc(it.stage_name)}</button>
+            <button type="button" class="btn btn-ghost btn-sm btn-xs" data-drawer-jump-stage="${esc(it.stage_key)}">→ ${esc(it.stage_key)} · ${esc(it.stage_name)}</button>
           </div>
           <p class="detail-copy detail-flush detail-spaced-sm">${esc(it.fact)}</p>
           <div class="muted detail-caption">
@@ -167,7 +133,9 @@ function openPillarDrawer(pl, detail, { pa, ra, da, pg }, onJumpStage) {
     : `<div class="corr-clear-strip">✓ 该维度目前干干净净，未检出异常归因。</div>`;
 
   let extraHtml = "";
-  if (pl.key === "cash_collection") {
+  const domains = new Set(pl.items.map((item) => item.finding_key.split(":")[0]));
+  const commercial = domains.has("commercial") || domains.has("change") || domains.has("governance");
+  if (["receivable", "invoice", "loan"].some((key) => domains.has(key))) {
     const rcs = ra.five_level_root_causes || [];
     const unrec = Number(ra.business_reported_unreconciled || 0);
     extraHtml = `
@@ -177,7 +145,7 @@ function openPillarDrawer(pl, detail, { pa, ra, da, pg }, onJumpStage) {
       </dl>
       ${rcs.length ? `<div class="sub-panel detail-flush"><h4>5 级回款卡点明细（${rcs.length}）</h4><ul class="detail-list">${rcs.map((rc) => `<li><strong>${esc(rc.payment_node)}</strong>（未收 ${fmtMoney(rc.unpaid_amount)}）→ <span class="badge badge-橙">${esc(rc.root_cause_level)}</span></li>`).join("")}</ul></div>` : ""}
     `;
-  } else if (pl.key === "profit_truth") {
+  } else if (["cost", "profit", "labor"].some((key) => domains.has(key))) {
     const rows = pa.cross_period_monthly_comparison || [];
     extraHtml = `
       <dl class="finance-totals finance-totals-pair">
@@ -186,13 +154,13 @@ function openPillarDrawer(pl, detail, { pa, ra, da, pg }, onJumpStage) {
       </dl>
       ${rows.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>月份</th><th class="num">财务记账月</th><th class="num">实际干活月</th><th class="num">差额</th></tr></thead><tbody>${rows.map((cp) => `<tr><td>${esc(cp.month)}</td><td class="num">${fmtMoney(cp.booked_amount)}</td><td class="num">${fmtMoney(cp.service_amount)}</td><td class="num ${cp.delta !== 0 ? "text-orange" : ""}">${cp.delta >= 0 ? "+" : ""}${fmtMoney(cp.delta)}</td></tr>`).join("")}</tbody></table></div>` : ""}
     `;
-  } else if (pl.key === "business_scope") {
+  } else if (commercial) {
     const contracts = pa.by_contract || [];
     extraHtml = `
       ${contracts.length ? `<div class="sub-panel detail-flush"><h4>单项目多合同拆分（${contracts.length} 份）</h4><div class="table-wrap"><table class="data-table"><thead><tr><th>合同</th><th class="num">合同额</th><th class="num">成本</th><th class="num">收入</th></tr></thead><tbody>${contracts.map((c) => `<tr><td>${esc(c.contract_no || c.title)}</td><td class="num">${fmtMoney(c.amount)}</td><td class="num">${fmtMoney(c.cost)}</td><td class="num">${fmtMoney(c.revenue)}</td></tr>`).join("")}</tbody></table></div></div>` : ""}
       <div id="drawer-pg-box">${pg ? `<p class="muted detail-flush">正在加载项目群「${esc(pg)}」并表总账…</p>` : ""}</div>
     `;
-  } else if (pl.key === "delivery_quality") {
+  } else if (["delivery", "schedule", "quality"].some((key) => domains.has(key))) {
     extraHtml = `
       <dl class="finance-totals finance-totals-pair">
         <div><dt>团队月度离出率</dt><dd>${Number(da.monthly_churn_rate_pct || 0)}%</dd></div>
@@ -209,7 +177,7 @@ function openPillarDrawer(pl, detail, { pa, ra, da, pg }, onJumpStage) {
       ${itemsHtml}
       ${extraHtml}
       <div class="detail-actions detail-actions-end">
-        <button type="button" class="btn btn-primary btn-sm" data-drawer-jump-stage="${esc(pl.primary_stage_key)}">定位到生命周期第 ${pl.primary_stage_order} 步（${esc(pl.primary_stage_name)}）→</button>
+        <button type="button" class="btn btn-primary btn-sm" data-drawer-jump-stage="${esc(pl.primary_stage_key)}">定位到活动 ${esc(pl.primary_stage_key)}（${esc(pl.primary_stage_name)}）→</button>
       </div>
     `,
     onBind: async (drawerBody) => {
@@ -220,7 +188,7 @@ function openPillarDrawer(pl, detail, { pa, ra, da, pg }, onJumpStage) {
           if (typeof onJumpStage === "function") onJumpStage(sk);
         });
       });
-      if (pl.key === "business_scope" && pg) {
+      if (commercial && pg) {
         try {
           const cons = await api(`/api/programs/${encodeURIComponent(pg)}/consolidation`);
           const box = drawerBody.querySelector("#drawer-pg-box");

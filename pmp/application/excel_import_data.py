@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pmp.domain.payment_nodes import find_payment_node, payment_node_key
+
 import re
 import unicodedata
 from collections import defaultdict
@@ -369,7 +371,12 @@ def _collect_detail(project: ProjectImport, role: str, fields: dict, source: str
 
     if role == "payment_plan":
         name = text("name")
-        node = project.payments.setdefault(name, {"name": name})
+        contract_no = text("contract_no")
+        explicit_id = text("payment_node_id")
+        key = payment_node_key({"name": name, "contract_no": contract_no, "id": explicit_id})
+        node = project.payments.setdefault(key, {"name": name, "contract_no": contract_no})
+        if explicit_id:
+            node["id"] = explicit_id
         for key in ("overdue_reason", "collection_measures", "payment_status", "payment_condition", "precondition_milestone", "contract_no"):
             if key in fields:
                 node[key] = text(key)
@@ -388,7 +395,7 @@ def _collect_detail(project: ProjectImport, role: str, fields: dict, source: str
         ):
             if (amount := money(key)) is not None:
                 add_ledger(role, kind, category, amount, day(date_key) or cutoff,
-                                               cutoff, source, "cumulative", name,
+                                               cutoff, source, "cumulative", key if (contract_no or explicit_id) else name,
                                                DATED_CUMULATIVE_RECEIPT if kind == "回款到账" and day(date_key) else "",
                                                bool(day(date_key)))
         node["source_ref"] = source
@@ -397,7 +404,12 @@ def _collect_detail(project: ProjectImport, role: str, fields: dict, source: str
     if role == "revenue_ledger":
         stage = text("stage")
         if (amount := money("contract_item_amount")) is not None:
-            project.payments.setdefault(stage, {"name": stage})["contract_node_amount"] = amount
+            contract_no = text("contract_no")
+            node = find_payment_node(project.payments.values(), stage, contract_no)
+            if node is None:
+                key = payment_node_key({"name": stage, "contract_no": contract_no})
+                node = project.payments.setdefault(key, {"name": stage, "contract_no": contract_no})
+            node["contract_node_amount"] = amount
         cumulative = money("cumulative_recognized")
         amount = cumulative if cumulative is not None else money("period_recognized")
         if amount is not None:
@@ -454,6 +466,15 @@ def proposed_baseline(
             nodes[name] = {**previous, **updates}
         return list(nodes.values())
 
+    payment_nodes = {payment_node_key(node): node for node in initial.payment_plan}
+    for updates in data.payments.values():
+        prior = find_payment_node(payment_nodes.values(), updates.get("id") or updates["name"],
+                                  updates.get("contract_no", ""))
+        key = payment_node_key(prior or updates)
+        if prior and updates.get("attachment_15") and prior.get("amount") is not None:
+            updates = {field: value for field, value in updates.items() if field != "planned_date"}
+        payment_nodes[key] = {**(prior or {}), **updates, "id": key}
+
     reports = dict(initial.source_meta.get("period_cost_reports", {}))
     for day, report in sorted(data.period_reports.items()):
         month = day[:7]
@@ -465,7 +486,7 @@ def proposed_baseline(
         etc_cost=summary.get("etc_cost", initial.etc_cost),
         cost_plan_periods=data.cost_periods or initial.cost_plan_periods,
         milestones=merge(initial.milestones, data.milestones, count_names=True),
-        payment_plan=merge(initial.payment_plan, data.payments),
+        payment_plan=list(payment_nodes.values()),
         source_meta={**initial.source_meta, **source_meta, "period_cost_reports": reports},
     )
 

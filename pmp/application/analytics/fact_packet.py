@@ -12,7 +12,6 @@ from datetime import date
 from typing import Any, Dict, List, Optional
 
 from pmp.domain.config import (
-    ALERT_SEVERITY,
     BRANCHES,
     BUSINESS_TYPES,
     DECISION_TYPES,
@@ -62,7 +61,6 @@ from pmp.domain.models import (
     SettlementAndCloseout,
     TimesheetEntry,
 )
-from pmp.domain.process_engine import POLICY_LIFECYCLE_STAGES, evaluate_project_process
 from pmp.domain.rules import (
     _parse_date,
     compute_overall_alert,
@@ -216,12 +214,18 @@ class FactPacketQueryMixin:
                     "pillar": pil.get("title"),
                     "alert_level": pil.get("alert_level"),
                     "count": pil.get("count", 0),
-                    "primary_stage": f"第{pil.get('primary_stage_order')}步·{pil.get('primary_stage_name')}",
+                    "activity": f"{pil['primary_stage_key']} · {pil['primary_stage_name']}",
                     "top_owner": pil.get("top_owner"),
                     "headline": pil.get("headline"),
                 }
                 for pil in (attr.get("lifecycle_pillars") or [])
                 if pil.get("count", 0) > 0
+            ],
+            "ontology_versions": lc["ontology"],
+            "ontology_flow_paths": [
+                {**path, "upstream": path["upstream"][:3], "downstream": path["downstream"][:3],
+                 "evidence": path["evidence"][:4]}
+                for path in attr.get("flow_paths", [])[:10]
             ],
             "deterministic_forecast": {
                 "confidence": (fc.get("confidence") or {}).get("level"),

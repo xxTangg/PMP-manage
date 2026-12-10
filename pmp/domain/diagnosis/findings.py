@@ -201,6 +201,7 @@ def build_structured_findings(
                 "确认客户最新书面付款计划，评估是否存在坏账或争议风险。",
             ],
             "source_refs": list(dict.fromkeys([bl_src, *rec_refs])),
+            "payment_node_ids": [node["id"] for node in overdue_nodes],
         })
 
     # 4. 分包借款超 90 天红线
@@ -424,9 +425,17 @@ def build_structured_findings(
             add_finding(
                 eg["gap_key"], "证据核验", "黄", eg["title"],
                 eg["fact"], "缺少证据不代表一定未完成，请核实后补充凭证或确认实际进展。",
-                "流程节点已触发或到期但未检测到已确认证据记录（三态判定：缺少证据待核实）。",
+                "检查流程活动的本地输入对象、跨流程交接和核验凭据。",
                 eg["policy_clause"], eg.get("verify_actions") or [],
                 nature="待核实线索",
+            )
+        for rule in process_eval.get("rule_alerts") or []:
+            add_finding(
+                rule["rule_key"], "本体规则", rule["alert_level"], rule["title"],
+                rule["fact"], rule["impact"], "按已发布本体条件对同范围业务对象校验。",
+                rule["policy_clause"], rule.get("verify_actions") or [],
+                sources=rule.get("source_refs") or [], amount=float(rule.get("impact_amount") or 0),
+                nature=rule["risk_kind"],
             )
         for sla in process_eval.get("sla_alerts") or []:
             add_finding(
@@ -434,7 +443,7 @@ def build_structured_findings(
                 sla["fact"], sla["impact"],
                 "依据《销售项目管理办法》时限规则自动比对截止日期。",
                 sla["policy_clause"], sla.get("verify_actions") or [],
-                nature="制度时限预警",
+                sources=sla.get("source_refs") or [], nature="制度时限预警",
             )
 
     findings.sort(key=lambda x: (-ALERT_SEVERITY.get(x["alert_level"], 0), -float(x.get("impact_amount", 0.0))))

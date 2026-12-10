@@ -130,29 +130,20 @@ def build_portfolio_correlations(
                     "check_color": chk.get("color"),
                 })
 
-        # 同步将经营硬漏洞（如先开工后签合同/无合同先投入、已终验未确收、范围蔓延等）纳入共性制度断层统计
-        _HARD_FINDING_TO_GAP = {
-            "process:work_before_contract": ("contract_before_work", "先开工后签合同 / 无合同先投入", 3, "合同或中标委托依据", "第7条"),
-            "inventory:uncontracted_cost": ("contract_before_work", "先开工后签合同 / 无合同先投入", 3, "合同或中标委托依据", "第7条"),
-            "commercial:accepted_unrecognized_revenue": ("accepted_unrecognized", "已终验超期未足额确收", 10, "结算确收回款", "第46、48条"),
-            "delivery:scope_creep_uncontracted": ("scope_creep", "客户范围蔓延未签补充协议", 7, "执行监控", "第11–14条"),
-            "delivery:quality_rework_signal": ("quality_rework", "交付质量返工（现场反复修补）", 7, "执行监控", "第18–22条"),
-            "cost:etc_understatement": ("etc_understatement", "申报剩余成本(ETC)严重低估", 7, "执行监控", "第37、44条"),
-        }
         for f in (summary.get("findings") or []):
-            fk = str(f.get("finding_key") or "")
-            if fk not in _HARD_FINDING_TO_GAP:
+            path = f.get("flow_attribution")
+            if not path or f.get("alert_level") not in ("红", "橙") or f["finding_key"].startswith("gap:"):
                 continue
-            gkey, gtitle, gst_order, gst_name, gclause = _HARD_FINDING_TO_GAP[fk]
+            gkey = f["finding_key"]
             if gkey in seen_checks:
                 continue
             seen_checks.add(gkey)
-            gbucket = gap_groups.setdefault((gst_order, gkey), {
+            gbucket = gap_groups.setdefault((f["stage_order"], gkey), {
                 "check_key": gkey,
-                "title": gtitle,
-                "stage_order": gst_order,
-                "stage_name": gst_name,
-                "policy_clause": gclause,
+                "title": f["title"],
+                "stage_order": f["stage_order"],
+                "stage_name": path["activity_name"],
+                "policy_clause": f["policy_clause"],
                 "project_count": 0,
                 "co_occurred_risk_count": 0,
                 "projects": [],

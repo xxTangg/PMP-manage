@@ -45,6 +45,7 @@ class BaselineInput(BaseModel):
     travel_special_budget: float = 0.0
     indirect_tax_budget: float = 0.0
     cost_items: Dict[str, float] = Field(default_factory=dict)
+    cost_plan_periods: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
     planned_duration_days: int = 90
     actual_elapsed_days: int = 0
     etc_cost: Optional[float] = None
@@ -300,7 +301,7 @@ class ClueCreateRequest(BaseModel):
     title: str
     content: str
     excerpt: str = ""
-    suggested_stage_key: str = "execution_and_monitoring"
+    suggested_stage_key: str = ""
     suggested_owner: str = ""
     suggested_due_date: str = ""
     operator: Optional[str] = None

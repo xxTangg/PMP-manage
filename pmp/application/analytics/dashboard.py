@@ -62,7 +62,7 @@ from pmp.domain.models import (
     SettlementAndCloseout,
     TimesheetEntry,
 )
-from pmp.domain.process_engine import POLICY_LIFECYCLE_STAGES, evaluate_project_process
+from pmp.domain.ontology import load_ontology
 from pmp.domain.rules import (
     _parse_date,
     compute_overall_alert,
@@ -174,9 +174,23 @@ class DashboardQueryMixin:
         high_risk_projects, margin_abnormal_projects, overdue_projects = [], [], []
         risk_matrix, cost_profit_forecast = [], []
         all_summaries_for_forecast = list(summary_by_pid.values())
-        distribution = {stage["key"]: {key: stage[key] for key in ("key", "name", "order")} |
-                        {"current_count": 0, "missing_count": 0, "inversion_count": 0}
-                        for stage in POLICY_LIFECYCLE_STAGES}
+        ontology = load_ontology()
+        activity_counts = ("current_count", "missing_count", "inversion_count", "blocked_count",
+                           "rule_alert_count", "signal_count")
+        distribution = {
+            stage["key"]: {key: stage[key] for key in ("key", "name", "order", "process_id", "process_name")}
+            | dict.fromkeys(activity_counts, 0)
+            for stage in ontology.activities()
+        }
+        process_distribution = {
+            process["modelId"]: {"id": process["modelId"], "name": ontology.models[process["modelId"]]["name"],
+                                 "version": ontology.models[process["modelId"]]["version"],
+                                 "current_project_count": 0, "affected_project_count": 0,
+                                 "inversion_count": 0, "blocked_count": 0, "rule_alert_count": 0,
+                                 "missing_count": 0, "hotspot_stages": []}
+            for process in ontology.processes
+        }
+        signal_colors = {"黄": "yellow", "橙": "orange", "红": "red"}
         lifecycle_attention = []
 
         aging_tiers = list(reversed(RECEIVABLE_OVERDUE_MONTH_TIERS))
@@ -194,19 +208,43 @@ class DashboardQueryMixin:
             lifecycle = summary["process_lifecycle"]
             current = lifecycle["current_stage"]
             distribution[current["key"]]["current_count"] += 1
+            process_distribution[current["process_id"]]["current_project_count"] += 1
+            affected_process_ids = {current["process_id"]}
             attention = []
+            rule_counts = defaultdict(int)
+            for issue in lifecycle["rule_alerts"]:
+                rule_counts[issue["stage_key"]] += 1
             for stage in lifecycle["stages"]:
                 item = distribution[stage["key"]]
-                if stage["order"] < current["order"]:
-                    item["missing_count"] += stage["missing_count"]
-                item["inversion_count"] += stage["inversion_count"]
-                attention.extend({"stage_key": stage["key"], "order": stage["order"], "title": check["title"],
-                                  "color": check["color"], "check_key": check["key"]}
-                                 for check in stage["checks"] if check["color"] in ("yellow", "orange", "red"))
+                signals = [signal for signal in stage["stage_signals"]
+                           if signal["alert_level"] in ("黄", "橙", "红") and not signal["finding_key"].startswith("gap:")]
+                counts = {
+                    "missing_count": stage["missing_count"], "inversion_count": stage["inversion_count"],
+                    "blocked_count": stage["state"] == "blocked" or any(c["state"] == "blocked" for c in stage["checks"]),
+                    "rule_alert_count": rule_counts[stage["key"]], "signal_count": len(signals),
+                }
+                for key, count in counts.items():
+                    item[key] += count
+                checks = [check for check in stage["checks"] if check["color"] in ("yellow", "orange", "red")]
+                if any(counts.values()) or checks:
+                    affected_process_ids.add(stage["process_id"])
+                entries = {c["title"]: (c["key"], c["color"]) for c in checks}
+                for signal in signals:
+                    entries.setdefault(signal["title"], (signal["finding_key"], signal_colors[signal["alert_level"]]))
+                if counts["blocked_count"] and not entries:
+                    entries[stage["reason"]] = ("", "orange")
+                attention.extend(
+                    {"stage_key": stage["key"], "process_id": stage["process_id"], "order": stage["order"],
+                     "title": title, "color": color, "check_key": key}
+                    for title, (key, color) in entries.items()
+                )
+            for process_id in affected_process_ids:
+                process_distribution[process_id]["affected_project_count"] += 1
             lifecycle_attention.append({
                 "project_id": summary["project"]["id"], "project_name": summary["project"]["name"],
                 "project_manager": summary["project"]["project_manager"],
-                "current_stage": {key: current[key] for key in ("key", "name", "order")},
+                "current_stage": {key: current[key] for key in ("key", "name", "order", "process_id")},
+                "process_ids": sorted(affected_process_ids),
                 "prerequisite_missing_count": lifecycle["prerequisite_missing_count"],
                 "alert_level": summary["metrics"]["overall_alert_level"], "attention": attention,
                 "core_warning": next((f["title"] for f in summary["findings"]
@@ -482,6 +520,13 @@ class DashboardQueryMixin:
         evaluated_total = sum(v for k, v in alert_counts.items() if k != "未评估")
         health_rate = round(((alert_counts["蓝"] + alert_counts["黄"]) / evaluated_total) * 100.0, 1) if evaluated_total else 0.0
 
+        for stage in distribution.values():
+            process = process_distribution[stage["process_id"]]
+            for key in ("missing_count", "inversion_count", "blocked_count", "rule_alert_count"):
+                process[key] += stage[key]
+            if any(stage[key] for key in activity_counts):
+                process["hotspot_stages"].append(stage)
+
         return {
             "kpi": {
                 "as_of_date": ref_global.isoformat(),
@@ -519,6 +564,7 @@ class DashboardQueryMixin:
                 "monthly_trend_note": monthly_trend_note,
             },
             "lifecycle_distribution": list(distribution.values()),
+            "process_distribution": list(process_distribution.values()),
             "focus_projects": [
                 {**{key: summary[key] for key in ("project", "metrics", "findings", "data_gaps", "latest_change", "attribution")},
                  "ai_attention_level": (latest_triage_map[int(summary["project"]["id"])].ai_attention_level if int(summary["project"]["id"]) in latest_triage_map else ""),

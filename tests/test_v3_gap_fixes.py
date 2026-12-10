@@ -155,9 +155,10 @@ class TestV3GapFixes(unittest.TestCase):
                 unadjusted_outlook=[], tailored_actions={}, raw_summary="高危需立即干预",
             ))
 
-        # #4 单项目影响图接入 delivery_signal 节点
-        graph = self.query.get_project_impact_graph(pid, as_of=date(2026, 6, 30))["graph"]
-        self.assertIn("delivery_signal", {n["entity_type"] for n in graph["nodes"]})
+        # #4 交付异常沿已发布活动给出可追溯的归因。
+        impact = self.query.get_project_impact_graph(pid, as_of=date(2026, 6, 30))
+        self.assertTrue(any(path["finding_key"].startswith(("delivery:", "schedule:")) and
+                            path["activity"].startswith("PM.") for path in impact["flow_paths"]))
 
         # #5 全公司关联诊断包含 high_risk_inventory_projects
         port = self.query.get_portfolio_correlations(as_of=date(2026, 6, 30))

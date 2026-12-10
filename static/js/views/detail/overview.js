@@ -1,12 +1,12 @@
 /** 视角 1：经营概况（KPI -> 水位线 -> 甘特图 -> 钱去哪了 -> 当前异常 -> 撞线预警与 AI 诊断） */
 
-import { state } from "../../state.js?v=2.10.1";
-import { api, esc, fmtMoney, toast } from "../../api.js?v=2.5.0";
-import { renderProjectGanttChart } from "../../charts.js?v=3.1.3";
-import { operatingFindings, renderOperatingFindings } from "../../project_summary.js?v=3.1.4";
-import { openVizDrawer } from "../../viz_drawer.js?v=3.1.0";
-import { renderFinanceCard } from "./finance.js?v=3.1.4";
-import { renderAiForecastResult } from "./forecast_ai.js?v=3.1.3";
+import { state } from "../../state.js?v=3.3.0-ontology";
+import { api, esc, fmtMoney, toast } from "../../api.js?v=3.3.0-ontology";
+import { renderProjectGanttChart } from "../../charts.js?v=3.3.0-ontology";
+import { operatingFindings, renderOperatingFindings } from "../../project_summary.js?v=3.3.0-ontology";
+import { openVizDrawer } from "../../viz_drawer.js?v=3.3.0-ontology";
+import { renderFinanceCard } from "./finance.js?v=3.3.0-ontology";
+import { renderAiForecastResult } from "./forecast_ai.js?v=3.3.0-ontology";
 
 function renderTriageCard(triagePanel, project, rep, triggerTriage) {
   if (!triagePanel || !rep) return;
@@ -104,9 +104,6 @@ export function renderOverviewPerspective(container, detail, forecast, reload, s
   const forecastReasons = forecast?.dimension_list
     .filter((dimension) => ["恶化", "关注"].includes(dimension.status))
     .slice(0, 2).map((dimension) => dimension.dimension).join("、");
-  const metric = (label, value, note, color = "") =>
-    `<div class="kpi-card"><span class="kpi-label">${label}</span><strong class="kpi-value ${color}">${value}</strong>
-      <span class="kpi-sub">${note}</span></div>`;
   const cases = (items) => items.length ? items.map((item) => `
     <article class="analogue-item">
       <button type="button" class="analogue-link" data-jump-project="${item.project_id}">${esc(item.name)}</button>
@@ -115,16 +112,6 @@ export function renderOverviewPerspective(container, detail, forecast, reload, s
     </article>`).join("") : '<p class="muted">暂无同类案例。</p>';
 
   container.innerHTML = `
-    <section class="data-panel detail-kpi-panel">
-    <div class="kpi-grid">
-      ${metric("合同额", m.has_contract ? fmtMoney(m.contract_amount) : "待补", "累计确收 " + fmtMoney(m.recognized_revenue))}
-      ${metric("预计毛利率", m.estimated_margin_reliable ? m.estimated_margin_rate + "%" : "待评估",
-        "控制线 " + m.target_margin_rate + "%", m.margin_alert ? "text-red" : "")}
-      ${metric("满月逾期回款", m.receivable.assessment_status === "data_missing" ? "待评估" : fmtMoney(m.receivable.total_overdue_amount),
-        "净现金流 " + fmtMoney(m.net_cash_flow), m.receivable.total_overdue_amount > 0 ? "text-red" : "")}
-      ${metric("实际成本", fmtMoney(m.actual_cost), "预计完工成本 " + (m.eac_reliable ? fmtMoney(m.eac_cost) : "待评估"))}
-    </section>
-
     ${forecast ? (() => {
       const wlTop = forecast.waterline || {};
       const bPct = Math.min(130, Number(wlTop.budget_waterline_pct || 0));
@@ -144,7 +131,7 @@ export function renderOverviewPerspective(container, detail, forecast, reload, s
           </span>
         </div>
         <div class="waterline-track"><div class="waterline-fill ${barTone}" style="width:${Math.min(100, bPct)}%;"></div></div>
-        ${wlTop.etc_understatement_flag ? `<div class="banner banner-red detail-spaced-top">按现在花钱速度，后面实际可能还要多花 <strong>${fmtMoney(wlTop.etc_understatement_gap)}</strong>（比目前报的剩余成本更高）。<span class="help-tip" title="按月均燃尽推算的 Trend-EAC 为 ${fmtMoney(wlTop.trend_eac)}，显著高于申报 EAC">?</span></div>` : ""}
+        ${wlTop.etc_understatement_flag ? `<div class="banner banner-red detail-spaced-top"><span>按现在花钱速度，后面实际可能还要多花 <strong>${fmtMoney(wlTop.etc_understatement_gap)}</strong>（比目前报的剩余成本更高）。</span><span class="help-tip" title="按月均燃尽推算的 Trend-EAC 为 ${fmtMoney(wlTop.trend_eac)}，显著高于申报 EAC">?</span></div>` : ""}
       </section>`;
     })() : ""}
 
@@ -205,7 +192,7 @@ export function renderOverviewPerspective(container, detail, forecast, reload, s
       </div>
 
       <div class="detail-panel-body">
-      ${penalty.summary ? `<div class="banner banner-yellow detail-flush"><strong>拖下去的代价：</strong>${esc(penalty.summary)}</div>` : ""}
+      ${penalty.summary ? `<div class="banner banner-yellow detail-flush"><span><strong>拖下去的代价：</strong>${esc(penalty.summary)}</span></div>` : ""}
 
       ${timeline.length ? `<div class="detail-spaced-top">
         <div class="muted detail-caption detail-spaced-sm">不处理的话，接下来 30 / 60 / 90 天会撞到哪些红线：</div>
@@ -256,7 +243,7 @@ export function renderOverviewPerspective(container, detail, forecast, reload, s
   }
   renderGantt(false);
   ganttModes.forEach((button) => button.addEventListener("click", () => renderGantt(button.dataset.ganttMode === "tasks")));
-  renderFinanceCard(container, detail, forecast, onJumpStage);
+  renderFinanceCard(container, detail, onJumpStage);
   if (onJumpStage) {
     container.querySelectorAll("[data-finding-jump-stage]").forEach((btn) => {
       btn.addEventListener("click", () => onJumpStage(btn.dataset.findingJumpStage));

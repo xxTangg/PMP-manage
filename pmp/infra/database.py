@@ -1,4 +1,4 @@
-"""SQLite 连接与 12 步生命周期数据库结构。"""
+"""SQLite 连接与本地项目经营数据结构。"""
 
 from __future__ import annotations
 
@@ -478,22 +478,12 @@ class Database:
         finally:
             conn.close()
 
-    @staticmethod
-    def _ensure_column(conn: sqlite3.Connection, table: str, column: str, ddl: str) -> None:
-        cols = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
-        if column not in cols:
-            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
-
     def init_schema(self) -> None:
         with self.transaction() as conn:
             version = conn.execute("PRAGMA user_version").fetchone()[0]
             has_projects = bool(
                 conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'projects'").fetchone()
             )
-            if has_projects and version not in (280, 300):
-                raise ValueError("数据库使用旧版结构，请为 12 步生命周期指定新的 SQLite 文件。")
-            if has_projects and version == 280:
-                self._ensure_column(conn, "projects", "program_group", "TEXT NOT NULL DEFAULT ''")
-                self._ensure_column(conn, "cost_and_cash_ledger", "service_period", "TEXT NOT NULL DEFAULT ''")
-                self._ensure_column(conn, "cost_and_cash_ledger", "reconciliation_status", "TEXT NOT NULL DEFAULT ''")
+            if has_projects and version != 300:
+                raise ValueError("数据库使用旧版结构，请指定项目经营 SQLite 文件。")
             conn.executescript(SCHEMA_SQL)

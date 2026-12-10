@@ -21,6 +21,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY --chown=pmp:pmp pmp ./pmp
 COPY --chown=pmp:pmp static ./static
+COPY --chown=pmp:pmp autoonto-bindings.json ontology_bundle.json ./
 COPY --chown=pmp:pmp run.py ./run.py
 
 USER pmp

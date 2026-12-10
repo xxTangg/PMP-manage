@@ -11,8 +11,8 @@ from dataclasses import replace
 from datetime import date
 from typing import Any, Dict, List, Optional
 
+from pmp.domain.causal_view import build_project_causal_view
 from pmp.domain.config import (
-    ALERT_SEVERITY,
     BRANCHES,
     BUSINESS_TYPES,
     DECISION_TYPES,
@@ -62,7 +62,6 @@ from pmp.domain.models import (
     SettlementAndCloseout,
     TimesheetEntry,
 )
-from pmp.domain.process_engine import POLICY_LIFECYCLE_STAGES, evaluate_project_process
 from pmp.domain.rules import (
     _parse_date,
     compute_overall_alert,
@@ -183,6 +182,7 @@ class ProjectViewsQueryMixin:
 
         return {
             **summary,
+            **build_project_causal_view(summary),
             "baselines": [b.to_dict() for b in baselines],
             "snapshots": [s.to_dict() for s in snapshots],
             "timesheets": timesheets,
@@ -388,8 +388,17 @@ class ProjectViewsQueryMixin:
             "overall_alert_level": m.get("overall_alert_level") or "未评估",
             "as_of_date": m["as_of_date"],
             "impact_chains": lc["impact_chains"],
+            "flow_paths": detail["attribution"]["flow_paths"],
+            "processes": lc["processes"],
+            "handoffs": lc["handoffs"],
+            "stage_summary": [
+                {key: stage[key] for key in ("key", "name", "process_id", "process_name", "state", "status",
+                                            "color", "owner_role", "missing_count", "inversion_count")}
+                for stage in lc["stages"]
+            ],
             "graph": lc["graph"],
             "observed_correlations": observed,
+            **build_project_causal_view(detail),
         }
 
     def get_portfolio_correlations(self, as_of: Optional[date] = None) -> Dict[str, Any]:

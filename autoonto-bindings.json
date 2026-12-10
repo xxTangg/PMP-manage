@@ -1,0 +1,1385 @@
+{
+  "autoontoBaseUrl": "http://127.0.0.1:8000",
+  "models": [
+    {
+      "modelId": "2c986ae232d64b4fbee01b22d0303c51",
+      "name": "项目管理",
+      "version": "v1",
+      "contentHash": "sha256:35a282ddaa8b549b30da42d534bb4b161985ed86ba12765522870967b8ffc246"
+    },
+    {
+      "modelId": "3393ebc5d78c44199502f5903fb9f363",
+      "name": "商机、投标与正式立项",
+      "version": "v2",
+      "contentHash": "sha256:c19418c820cbb785bb01ab5845bc009ec165179a14f8a64f1a97b05c09ccd4ab"
+    },
+    {
+      "modelId": "3527e4ac301a465297980ffd8944e3e8",
+      "name": "项目变更审批与基线升版",
+      "version": "v2",
+      "contentHash": "sha256:8974fd70f1a7c0a780a3d5249d30973c8a9383dde103c2e07b545443a6842011"
+    },
+    {
+      "modelId": "c1f7b53b9d7f4c9da74810d80b649ff2",
+      "name": "进度、质量与整改",
+      "version": "v2",
+      "contentHash": "sha256:c87b12a10e37e66d18de134c24249acfa972426cc3a274878eda0fcea2a6646d"
+    },
+    {
+      "modelId": "e5fb7c1c1b5a471a8ae5596e45f78a8a",
+      "name": "项目分包、验收及付款",
+      "version": "v2",
+      "contentHash": "sha256:7f4258d2db50fc403e12451f8bc785c14b84a5cedbbfd49425a57f6e94aeb33f"
+    },
+    {
+      "modelId": "5fc4e1fbb9544b7291129fd9b1b18201",
+      "name": "项目成本四算联动与偏差预警",
+      "version": "v2",
+      "contentHash": "sha256:81577a872aa422cef806fe6258a96ea651cba256ae433395279bce990cb31ead"
+    },
+    {
+      "modelId": "715e3e5f645744a08e04a299bb07ddef",
+      "name": "工时填报、人工成本分摊及入账",
+      "version": "v2",
+      "contentHash": "sha256:865c9139bf5cf3d3781d0d909c305fd980b73433bf2c70d3a26080b50168ee9e"
+    },
+    {
+      "modelId": "2be732ba82b641bd94fe35f91398522d",
+      "name": "项目风险识别、分级与升级",
+      "version": "v2",
+      "contentHash": "sha256:047c104de756143745d0d3149ced9407598e2b0b30d9a8a29f54a51a3a626556"
+    },
+    {
+      "modelId": "b0b4f5ce02f144769025f9864080e1c5",
+      "name": "项目验收、过程结算与回款督办",
+      "version": "v2",
+      "contentHash": "sha256:3271666b630c0f4ae9e4094e3b3baa30cbafb000de3432026bc970d0c7d7ffc1"
+    },
+    {
+      "modelId": "228e593e41e348d09575f6649ffa011c",
+      "name": "项目决算、复盘归档与关闭",
+      "version": "v2",
+      "contentHash": "sha256:95f484a17eb40345d3256a1ed8968271ba78adc3b51f0535497a47ae0b2e48bb"
+    },
+    {
+      "modelId": "f10e6e8af9974b82bd4cccdc6ae80089",
+      "name": "项目专项管理与突发事件处置",
+      "version": "v2",
+      "contentHash": "sha256:7af2a49317dea6b75b571cca761724532899fbe2b3c46bf16416e37e3598851e"
+    }
+  ],
+  "conceptBindings": {
+    "3c02e14729ba5aaea6089e80db9f2dbe": {
+      "conceptName": "销售项目",
+      "sources": [
+        {
+          "table": "projects",
+          "fields": {
+            "project_no": "project_code",
+            "project_name": "name",
+            "project_amount": "contract_amount",
+            "project_source": "ontology_source",
+            "strategic_class": "ontology_strategy",
+            "project_scale": "ontology_scale",
+            "business_type": "ontology_business",
+            "is_confidential": "is_confidential",
+            "initiation_approved": "initiation_approved",
+            "implementation_started": "implementation_started",
+            "final_settlement_completed": "final_settlement_completed",
+            "fully_collected": "fully_collected",
+            "normal_close_requested": "normal_close_requested",
+            "lifecycle_status": "ontology_status",
+            "program_group": "program_group"
+          },
+          "date": "formal_initiation_date"
+        }
+      ]
+    },
+    "9c335d5911b9561b90c8b302713c84c3": {
+      "conceptName": "销售商机",
+      "sources": [
+        {
+          "table": "projects",
+          "fields": {
+            "customer_name": "customer_name",
+            "bid_margin_pct": "target_margin_rate",
+            "pre_sales_approved": "pre_sales_approved",
+            "bid_review_ref": "bid_review_ref"
+          },
+          "any": [
+            "opportunity_code",
+            "pre_sales_approved",
+            "bid_review_ref"
+          ]
+        }
+      ]
+    },
+    "4370456e63ea5c6f852987e99fb021c1": {
+      "conceptName": "项目销售合同",
+      "sources": [
+        {
+          "table": "contracts",
+          "fields": {
+            "contract_no": "contract_no",
+            "customer_name": "counterparty",
+            "contract_amount": "amount",
+            "effective_on": "effective_date"
+          },
+          "where": {
+            "contract_type": [
+              "主合同",
+              "补充协议"
+            ],
+            "status": "已生效"
+          },
+          "date": "effective_date"
+        }
+      ]
+    },
+    "a8d358cac0325e2097e31b89e42ee4f0": {
+      "conceptName": "项目立项申请",
+      "sources": [
+        {
+          "table": "projects",
+          "fields": {
+            "basis_ref": "initiation_basis_ref",
+            "approval_ref": "initiation_approval_ref",
+            "approved_on": "formal_initiation_date",
+            "termination_ref": "termination_ref"
+          },
+          "any": [
+            "formal_initiation_date",
+            "initiation_approval_ref",
+            "initiation_basis_ref",
+            "termination_ref"
+          ],
+          "date": "formal_initiation_date"
+        }
+      ]
+    },
+    "a6f94312e17e539d8b7a2f5d2d0fdccf": {
+      "conceptName": "项目实施策划及基线",
+      "sources": [
+        {
+          "table": "baseline_plans",
+          "fields": {
+            "version_no": "version_text",
+            "target_cost": "total_target_cost",
+            "planned_margin_pct": "planned_margin_pct",
+            "planned_duration": "planned_duration_days",
+            "scope": "project_scope",
+            "acceptance_criteria": "acceptance_criteria"
+          },
+          "where": {
+            "approval_status": "已批准"
+          },
+          "date": "business_date"
+        }
+      ]
+    },
+    "776758b10de75506b7068954e6c008d8": {
+      "conceptName": "项目里程碑及进度",
+      "sources": [
+        {
+          "table": "baseline_plans",
+          "fields": {
+            "milestone_name": "name",
+            "planned_on": "planned_end",
+            "completed_on": "actual_end",
+            "planned_duration": "planned_days",
+            "elapsed_duration": "elapsed_days",
+            "is_final": "is_final_acceptance",
+            "evidence_ref": "evidence_ref",
+            "schedule_delay_pct": "schedule_delay_pct"
+          },
+          "rows": "milestones",
+          "key": "id",
+          "date": "actual_end"
+        }
+      ]
+    },
+    "7de872da06ee5b1a9c420743d5d5b15e": {
+      "conceptName": "项目合同回款节点",
+      "sources": [
+        {
+          "table": "baseline_plans",
+          "fields": {
+            "stage_name": "name",
+            "payment_condition": "precondition",
+            "due_on": "planned_date",
+            "planned_amount": "planned_amount",
+            "received_total": "received_amount",
+            "follow_up_owner": "owner"
+          },
+          "rows": "payment_plan",
+          "key": "id"
+        }
+      ]
+    },
+    "859ec029b5a3572682f572a39c56cb95": {
+      "conceptName": "项目验收记录",
+      "sources": [
+        {
+          "table": "settlement_and_closeout",
+          "fields": {
+            "kind": {
+              "value": "内部预验收"
+            },
+            "passed": "pre_acceptance_passed",
+            "passed_on": "pre_acceptance_date",
+            "signed_evidence_ref": "pre_acceptance_ref"
+          },
+          "any": [
+            "pre_acceptance_recorded"
+          ],
+          "suffix": "pre",
+          "date": "pre_acceptance_date"
+        },
+        {
+          "table": "settlement_and_closeout",
+          "fields": {
+            "kind": {
+              "value": "客户最终验收"
+            },
+            "passed": "final_acceptance_passed",
+            "passed_on": "final_acceptance_date",
+            "archived_on": "acceptance_archived_on",
+            "signed_evidence_ref": "final_acceptance_ref"
+          },
+          "any": [
+            "final_acceptance_recorded"
+          ],
+          "suffix": "final",
+          "date": "final_acceptance_date"
+        },
+        {
+          "table": "evidence_items",
+          "fields": {
+            "kind": {
+              "value": "客户阶段验收"
+            },
+            "passed": {
+              "value": true
+            },
+            "passed_on": "evidence_date",
+            "signed_evidence_ref": "ref"
+          },
+          "where": {
+            "check_key": "stage_acceptance",
+            "verification_status": "已确认完成"
+          },
+          "date": "evidence_date"
+        }
+      ]
+    },
+    "91259229442a54e2a24b76e94788a952": {
+      "conceptName": "项目成本决算",
+      "sources": [
+        {
+          "table": "settlement_and_closeout",
+          "fields": {
+            "final_cost": "final_cost",
+            "actual_profit": "final_profit",
+            "variance_explanation": "variance_text",
+            "approval_ref": "final_account_ref",
+            "approved_on": "settlement_completed_date"
+          },
+          "any": [
+            "settlement_recorded"
+          ],
+          "date": "settlement_completed_date"
+        }
+      ]
+    },
+    "b4327ae549fc50458afb2ae511f3f8c8": {
+      "conceptName": "项目复盘与资料归档",
+      "sources": [
+        {
+          "table": "settlement_and_closeout",
+          "fields": {
+            "review_ref": "retrospective_notes",
+            "archive_ref": "archive_ref",
+            "archived_on": "archive_completed_date",
+            "exception_close_ref": "exception_close_ref"
+          },
+          "any": [
+            "archive_recorded",
+            "exception_close_ref",
+            "retrospective_notes"
+          ],
+          "date": "archive_completed_date"
+        }
+      ]
+    },
+    "67714f873c5653c19082607b673af153": {
+      "conceptName": "项目成本台账",
+      "sources": [
+        {
+          "table": "cost_and_cash_ledger",
+          "fields": {
+            "category": "category",
+            "period_planned": "period_planned",
+            "period_actual": "period_actual",
+            "actual_to_date": "actual_to_date",
+            "service_period": "service_period"
+          },
+          "where": {
+            "entry_type": "实际成本"
+          },
+          "date": "occurred_date"
+        }
+      ]
+    },
+    "fad7f9beb8d35218a18c40adca3c5e03": {
+      "conceptName": "项目收入确认记录",
+      "sources": [
+        {
+          "table": "cost_and_cash_ledger",
+          "fields": {
+            "recognized_amount": "amount",
+            "recognized_on": "occurred_date",
+            "evidence_ref": "source_ref"
+          },
+          "where": {
+            "entry_type": "收入确认"
+          },
+          "date": "occurred_date"
+        }
+      ]
+    },
+    "ad1aecc6ea0652b28f31df26e79c379e": {
+      "conceptName": "项目回款到账记录",
+      "sources": [
+        {
+          "table": "cost_and_cash_ledger",
+          "fields": {
+            "received_on": "occurred_date",
+            "amount": "amount",
+            "bank_evidence_ref": "bank_evidence_ref",
+            "finance_verified": "finance_verified",
+            "finance_evidence_ref": "finance_evidence_ref",
+            "reconciliation_status": "reconciliation_status"
+          },
+          "where": {
+            "entry_type": "回款到账"
+          },
+          "date": "occurred_date"
+        }
+      ]
+    },
+    "18e9a9869c1a599e930f4f10bcc0d16f": {
+      "conceptName": "项目分包借款",
+      "sources": [
+        {
+          "table": "cost_and_cash_ledger",
+          "fields": {
+            "amount": "amount",
+            "term_days": "loan_term_days",
+            "approval_ref": "loan_approval_ref",
+            "offset_ref": "offset_ref"
+          },
+          "where": {
+            "entry_type": "分包借款"
+          },
+          "date": "occurred_date"
+        }
+      ]
+    },
+    "ba50fc94a0ea5499835b144b13a4b269": {
+      "conceptName": "项目变更申请",
+      "sources": [
+        {
+          "table": "change_and_risk_records",
+          "fields": {
+            "description": "description",
+            "approval_level": "ontology_change_level",
+            "budget_change_pct": "budget_change_pct",
+            "schedule_change_pct": "schedule_change_pct",
+            "approval_ref": "approval_ref",
+            "supplemental_contract_ref": "supplemental_contract_ref"
+          },
+          "where": {
+            "record_type": "变更申请"
+          },
+          "date": "occurred_date"
+        }
+      ]
+    },
+    "215b881dadd55d1ba8afacee0f79c11b": {
+      "conceptName": "项目风险及整改记录",
+      "sources": [
+        {
+          "table": "change_and_risk_records",
+          "fields": {
+            "risk_dimension": "ontology_risk_dimension",
+            "risk_level": "ontology_risk_level",
+            "cause": "description",
+            "owner": "owner",
+            "corrective_action": "rectification_plan",
+            "action_due_on": "due_date",
+            "verified_result": "control_result"
+          },
+          "where": {
+            "record_type": "风险预警"
+          },
+          "date": "occurred_date"
+        }
+      ]
+    },
+    "ca6762a9160854e29a8b1c775c8cdd0a": {
+      "conceptName": "项目分包合同及验收",
+      "sources": [
+        {
+          "table": "contracts",
+          "fields": {
+            "subcontract_no": "contract_no",
+            "qualification_ref": "qualification_ref",
+            "acceptance_ref": "acceptance_ref",
+            "payment_approval_ref": "payment_approval_ref"
+          },
+          "where": {
+            "contract_type": "分包合同",
+            "status": "已生效"
+          },
+          "date": "effective_date"
+        }
+      ]
+    },
+    "b9b757fb36a4577e816850e31982ccc7": {
+      "conceptName": "项目工时台账",
+      "sources": [
+        {
+          "table": "timesheet_entries",
+          "fields": {
+            "work_on": "work_date",
+            "staff_name": "employee_name",
+            "hours": "hours",
+            "work_summary": "work_content",
+            "review_ref": "review_ref"
+          },
+          "date": "work_date"
+        }
+      ]
+    },
+    "bb97a4f04a3d57358c669fb2bd233c0b": {
+      "conceptName": "项目人工成本分摊",
+      "sources": [
+        {
+          "table": "labor_allocations",
+          "fields": {
+            "daily_rate": "approved_daily_rate",
+            "share_pct": "allocation_ratio_pct",
+            "allocated_amount": "allocated_amount",
+            "project_department_signed": "dual_signed",
+            "operations_signed": "dual_signed",
+            "posting_ref": "posting_ref"
+          },
+          "where": {
+            "source_attachment": 9
+          },
+          "date": "submission_date"
+        }
+      ]
+    },
+    "8f3b7868b5b75236931b3cf537bef6a2": {
+      "conceptName": "过程结算记录",
+      "sources": [
+        {
+          "table": "process_settlements",
+          "fields": {
+            "claimed_amount": "submitted_amount",
+            "approved_amount": "approved_amount",
+            "reduction_amount": "deducted_amount",
+            "signed_ref": "signed_ref"
+          },
+          "date": "settlement_date"
+        }
+      ]
+    },
+    "ddafe0706a3b574fb194925e1dc0f3e5": {
+      "conceptName": "项目开票及交接记录",
+      "sources": [
+        {
+          "table": "invoice_trackings",
+          "fields": {
+            "invoice_no": "invoice_no",
+            "issued_on": "invoice_date",
+            "amount": "amount",
+            "delivery_evidence_ref": "delivery_evidence_ref",
+            "customer_flow_status": "customer_flow_status"
+          },
+          "date": "invoice_date"
+        },
+        {
+          "table": "cost_and_cash_ledger",
+          "fields": {
+            "invoice_no": "invoice_no",
+            "issued_on": "occurred_date",
+            "amount": "amount",
+            "delivery_evidence_ref": "delivery_evidence_ref"
+          },
+          "where": {
+            "entry_type": "开票记录"
+          },
+          "date": "occurred_date"
+        }
+      ]
+    },
+    "5cd73b9f7c5955dd9fd3f3b42850830e": {
+      "conceptName": "项目经理交接记录",
+      "sources": [
+        {
+          "table": "evidence_items",
+          "fields": {
+            "handover_started_on": "work_started_on",
+            "handover_finished_on": "evidence_date",
+            "customer_confirmation_ref": "customer_confirmation_ref"
+          },
+          "where": {
+            "check_key": "manager_handover",
+            "verification_status": "已确认完成"
+          },
+          "date": "evidence_date"
+        }
+      ]
+    },
+    "0b6963cac8815e9184bce23950f80823": {
+      "conceptName": "项目绩效与满意度记录",
+      "sources": [
+        {
+          "table": "projects",
+          "fields": {
+            "customer_score": "satisfaction_score",
+            "assessment_ref": "assessment_ref"
+          },
+          "any": [
+            "satisfaction_score",
+            "assessment_ref"
+          ]
+        }
+      ]
+    },
+    "3e633c83e10452ca8f1c98366f46474a": {
+      "conceptName": "项目突发事件记录",
+      "sources": [
+        {
+          "table": "evidence_items",
+          "fields": {
+            "event_kind": "title",
+            "discovered_on": "evidence_date",
+            "report_ref": "ref",
+            "response": "note"
+          },
+          "where": {
+            "check_key": "incident",
+            "verification_status": "已确认完成"
+          },
+          "date": "evidence_date"
+        }
+      ]
+    },
+    "d7cf4a6c3d3c562a92dfd2859338f09e": {
+      "conceptName": "项目管理制度依据",
+      "sources": [
+        {
+          "table": "ontology_rules",
+          "fields": {
+            "article_no": "article_no",
+            "form_no": "form_no",
+            "source_title": "source_title",
+            "requirement": "requirement"
+          }
+        }
+      ]
+    }
+  },
+  "evidenceChecks": [
+    {
+      "activity": "PM.01.01",
+      "key": "opportunity",
+      "title": "商机立项审批单",
+      "objectId": "9c335d5911b9561b90c8b302713c84c3",
+      "attachment": 3
+    },
+    {
+      "activity": "PM.01.02",
+      "key": "bid_review",
+      "title": "投标评审结论",
+      "objectId": "9c335d5911b9561b90c8b302713c84c3"
+    },
+    {
+      "activity": "PM.01.02",
+      "key": "low_margin",
+      "title": "低毛利专项审批",
+      "objectId": "9c335d5911b9561b90c8b302713c84c3"
+    },
+    {
+      "activity": "PM.01.03",
+      "key": "contract",
+      "title": "生效合同、中标通知书或委托函",
+      "objectId": "4370456e63ea5c6f852987e99fb021c1"
+    },
+    {
+      "activity": "PM.01.06",
+      "key": "classification",
+      "title": "定密审批",
+      "objectId": "a8d358cac0325e2097e31b89e42ee4f0"
+    },
+    {
+      "activity": "PM.01.06",
+      "key": "security_plan",
+      "title": "专项保密方案",
+      "objectId": "a6f94312e17e539d8b7a2f5d2d0fdccf"
+    },
+    {
+      "activity": "PM.01.07",
+      "key": "initiation",
+      "title": "正式立项批准凭据",
+      "objectId": "a8d358cac0325e2097e31b89e42ee4f0",
+      "attachment": 4
+    },
+    {
+      "activity": "PM.01.15",
+      "key": "budget",
+      "title": "项目预算表",
+      "objectId": "a6f94312e17e539d8b7a2f5d2d0fdccf",
+      "attachment": 5
+    },
+    {
+      "activity": "PM.01.15",
+      "key": "execution_plan",
+      "title": "整体实施策划",
+      "objectId": "a6f94312e17e539d8b7a2f5d2d0fdccf",
+      "attachment": 7
+    },
+    {
+      "activity": "PM.01.15",
+      "key": "payment_plan",
+      "title": "回款计划",
+      "objectId": "7de872da06ee5b1a9c420743d5d5b15e",
+      "attachment": 15
+    },
+    {
+      "activity": "PM.03.01",
+      "key": "milestones",
+      "title": "里程碑计划",
+      "objectId": "776758b10de75506b7068954e6c008d8",
+      "attachment": 6
+    },
+    {
+      "activity": "PM.03.03",
+      "key": "progress",
+      "title": "周度进度更新",
+      "objectId": "776758b10de75506b7068954e6c008d8",
+      "attachment": 11
+    },
+    {
+      "activity": "PM.03.04",
+      "key": "monthly_review",
+      "title": "月度经营复核",
+      "objectId": "215b881dadd55d1ba8afacee0f79c11b"
+    },
+    {
+      "activity": "PM.03.05",
+      "key": "quality",
+      "title": "质量检查与缺陷整改",
+      "objectId": "215b881dadd55d1ba8afacee0f79c11b"
+    },
+    {
+      "activity": "PM.07.01",
+      "key": "risk_register",
+      "title": "风险及整改台账",
+      "objectId": "215b881dadd55d1ba8afacee0f79c11b",
+      "attachment": 18
+    },
+    {
+      "activity": "PM.10.06",
+      "key": "incident",
+      "title": "重大事件报告",
+      "objectId": "3e633c83e10452ca8f1c98366f46474a",
+      "attachment": 20
+    },
+    {
+      "activity": "PM.10.03",
+      "key": "manager_handover",
+      "title": "项目经理交接材料",
+      "objectId": "5cd73b9f7c5955dd9fd3f3b42850830e"
+    },
+    {
+      "activity": "PM.06.02",
+      "key": "cost_plan",
+      "title": "分期成本计划",
+      "objectId": "a6f94312e17e539d8b7a2f5d2d0fdccf",
+      "attachment": 8
+    },
+    {
+      "activity": "PM.05.02",
+      "key": "timesheet",
+      "title": "工时月报",
+      "objectId": "b9b757fb36a4577e816850e31982ccc7",
+      "attachment": 12
+    },
+    {
+      "activity": "PM.05.05",
+      "key": "dual_sign",
+      "title": "两部门双签人工分摊表",
+      "objectId": "bb97a4f04a3d57358c669fb2bd233c0b",
+      "attachment": 9
+    },
+    {
+      "activity": "PM.06.03",
+      "key": "actual_cost",
+      "title": "实际成本台账",
+      "objectId": "67714f873c5653c19082607b673af153",
+      "attachment": 13
+    },
+    {
+      "activity": "PM.04.02",
+      "key": "subcontract",
+      "title": "分包合同与准入材料",
+      "objectId": "ca6762a9160854e29a8b1c775c8cdd0a"
+    },
+    {
+      "activity": "PM.04.04",
+      "key": "subcontract_acceptance",
+      "title": "分包验收凭据",
+      "objectId": "ca6762a9160854e29a8b1c775c8cdd0a"
+    },
+    {
+      "activity": "PM.04.07",
+      "key": "subcontract_payment",
+      "title": "分包付款审核凭据",
+      "objectId": "ca6762a9160854e29a8b1c775c8cdd0a"
+    },
+    {
+      "activity": "PM.04.08",
+      "key": "loan_approval",
+      "title": "分包借款批准凭据",
+      "objectId": "18e9a9869c1a599e930f4f10bcc0d16f"
+    },
+    {
+      "activity": "PM.04.10",
+      "key": "loan",
+      "title": "分包借款冲抵凭据",
+      "objectId": "18e9a9869c1a599e930f4f10bcc0d16f"
+    },
+    {
+      "activity": "PM.02.06",
+      "key": "change_approval",
+      "title": "变更分级审批及基线更新",
+      "objectId": "ba50fc94a0ea5499835b144b13a4b269",
+      "attachment": 10
+    },
+    {
+      "activity": "PM.02.07",
+      "key": "supplemental_contract",
+      "title": "合同补充协议",
+      "objectId": "ba50fc94a0ea5499835b144b13a4b269"
+    },
+    {
+      "activity": "PM.08.01",
+      "key": "pre_acceptance",
+      "title": "内部预验收确认单",
+      "objectId": "859ec029b5a3572682f572a39c56cb95"
+    },
+    {
+      "activity": "PM.08.02",
+      "key": "final_acceptance",
+      "title": "客户正式验收单",
+      "objectId": "859ec029b5a3572682f572a39c56cb95"
+    },
+    {
+      "activity": "PM.08.02",
+      "key": "stage_acceptance",
+      "title": "客户阶段验收单",
+      "objectId": "859ec029b5a3572682f572a39c56cb95"
+    },
+    {
+      "activity": "PM.08.04",
+      "key": "acceptance_archive",
+      "title": "验收资料归档",
+      "objectId": "b4327ae549fc50458afb2ae511f3f8c8"
+    },
+    {
+      "activity": "PM.08.04",
+      "key": "revenue",
+      "title": "确收台账",
+      "objectId": "fad7f9beb8d35218a18c40adca3c5e03",
+      "attachment": 14
+    },
+    {
+      "activity": "PM.10.02",
+      "key": "satisfaction",
+      "title": "客户满意度反馈",
+      "objectId": "0b6963cac8815e9184bce23950f80823",
+      "attachment": 19
+    },
+    {
+      "activity": "PM.08.05",
+      "key": "process_settlement",
+      "title": "过程结算单",
+      "objectId": "8f3b7868b5b75236931b3cf537bef6a2",
+      "attachment": 16
+    },
+    {
+      "activity": "PM.08.06",
+      "key": "invoice_delivery",
+      "title": "发票交接凭据",
+      "objectId": "ddafe0706a3b574fb194925e1dc0f3e5"
+    },
+    {
+      "activity": "PM.08.07",
+      "key": "receipt",
+      "title": "实际到账凭据",
+      "objectId": "ad1aecc6ea0652b28f31df26e79c379e",
+      "attachment": 15
+    },
+    {
+      "activity": "PM.08.09",
+      "key": "finance_verification",
+      "title": "财资核销凭据",
+      "objectId": "ad1aecc6ea0652b28f31df26e79c379e"
+    },
+    {
+      "activity": "PM.08.10",
+      "key": "payment_precondition",
+      "title": "合同付款前置里程碑",
+      "objectId": "7de872da06ee5b1a9c420743d5d5b15e",
+      "attachment": 15
+    },
+    {
+      "activity": "PM.09.03",
+      "key": "final_account",
+      "title": "项目成本决算报告及批准日期",
+      "objectId": "91259229442a54e2a24b76e94788a952",
+      "attachment": 17
+    },
+    {
+      "activity": "PM.09.03",
+      "key": "settlement_seal",
+      "title": "决算封口",
+      "objectId": "91259229442a54e2a24b76e94788a952"
+    },
+    {
+      "activity": "PM.09.05",
+      "key": "full_archive",
+      "title": "全套资料归档",
+      "objectId": "b4327ae549fc50458afb2ae511f3f8c8"
+    },
+    {
+      "activity": "PM.09.04",
+      "key": "retrospective",
+      "title": "经营复盘报告",
+      "objectId": "b4327ae549fc50458afb2ae511f3f8c8"
+    },
+    {
+      "activity": "PM.09.06",
+      "key": "closeout",
+      "title": "项目关闭记录",
+      "objectId": "3c02e14729ba5aaea6089e80db9f2dbe"
+    },
+    {
+      "activity": "PM.09.08",
+      "key": "exception_close",
+      "title": "异常关闭专项审批",
+      "objectId": "b4327ae549fc50458afb2ae511f3f8c8"
+    }
+  ],
+  "stepProof": [
+    {
+      "activity": "PM.01.07",
+      "objectId": "3c02e14729ba5aaea6089e80db9f2dbe",
+      "field": "initiation_approved",
+      "equals": true
+    },
+    {
+      "activity": "PM.01.15",
+      "objectId": "a6f94312e17e539d8b7a2f5d2d0fdccf",
+      "field": "version_no"
+    },
+    {
+      "activity": "PM.02.06",
+      "objectId": "ba50fc94a0ea5499835b144b13a4b269",
+      "field": "approval_ref"
+    },
+    {
+      "activity": "PM.03.03",
+      "objectId": "776758b10de75506b7068954e6c008d8",
+      "field": "evidence_ref"
+    },
+    {
+      "activity": "PM.04.04",
+      "objectId": "ca6762a9160854e29a8b1c775c8cdd0a",
+      "field": "acceptance_ref"
+    },
+    {
+      "activity": "PM.04.07",
+      "objectId": "ca6762a9160854e29a8b1c775c8cdd0a",
+      "field": "payment_approval_ref"
+    },
+    {
+      "activity": "PM.04.10",
+      "objectId": "18e9a9869c1a599e930f4f10bcc0d16f",
+      "field": "offset_ref"
+    },
+    {
+      "activity": "PM.05.02",
+      "objectId": "b9b757fb36a4577e816850e31982ccc7",
+      "field": "review_ref"
+    },
+    {
+      "activity": "PM.05.05",
+      "objectId": "bb97a4f04a3d57358c669fb2bd233c0b",
+      "field": "project_department_signed",
+      "equals": true
+    },
+    {
+      "activity": "PM.05.05",
+      "objectId": "bb97a4f04a3d57358c669fb2bd233c0b",
+      "field": "operations_signed",
+      "equals": true
+    },
+    {
+      "activity": "PM.05.06",
+      "objectId": "bb97a4f04a3d57358c669fb2bd233c0b",
+      "field": "posting_ref"
+    },
+    {
+      "activity": "PM.08.01",
+      "objectId": "859ec029b5a3572682f572a39c56cb95",
+      "field": "kind",
+      "equals": "内部预验收"
+    },
+    {
+      "activity": "PM.08.01",
+      "objectId": "859ec029b5a3572682f572a39c56cb95",
+      "field": "passed",
+      "equals": true
+    },
+    {
+      "activity": "PM.08.01",
+      "objectId": "859ec029b5a3572682f572a39c56cb95",
+      "field": "signed_evidence_ref"
+    },
+    {
+      "activity": "PM.08.02",
+      "objectId": "859ec029b5a3572682f572a39c56cb95",
+      "field": "kind",
+      "equals": [
+        "客户最终验收",
+        "客户阶段验收"
+      ]
+    },
+    {
+      "activity": "PM.08.02",
+      "objectId": "859ec029b5a3572682f572a39c56cb95",
+      "field": "passed",
+      "equals": true
+    },
+    {
+      "activity": "PM.08.02",
+      "objectId": "859ec029b5a3572682f572a39c56cb95",
+      "field": "signed_evidence_ref"
+    },
+    {
+      "activity": "PM.08.05",
+      "objectId": "8f3b7868b5b75236931b3cf537bef6a2",
+      "field": "signed_ref"
+    },
+    {
+      "activity": "PM.08.06",
+      "objectId": "ddafe0706a3b574fb194925e1dc0f3e5",
+      "field": "issued_on"
+    },
+    {
+      "activity": "PM.08.07",
+      "objectId": "ad1aecc6ea0652b28f31df26e79c379e",
+      "field": "bank_evidence_ref"
+    },
+    {
+      "activity": "PM.08.09",
+      "objectId": "ad1aecc6ea0652b28f31df26e79c379e",
+      "field": "finance_verified",
+      "equals": true
+    },
+    {
+      "activity": "PM.08.09",
+      "objectId": "ad1aecc6ea0652b28f31df26e79c379e",
+      "field": "finance_evidence_ref"
+    },
+    {
+      "activity": "PM.09.03",
+      "objectId": "91259229442a54e2a24b76e94788a952",
+      "field": "approved_on"
+    },
+    {
+      "activity": "PM.09.05",
+      "objectId": "b4327ae549fc50458afb2ae511f3f8c8",
+      "field": "archived_on"
+    },
+    {
+      "activity": "PM.09.08",
+      "objectId": "b4327ae549fc50458afb2ae511f3f8c8",
+      "field": "exception_close_ref"
+    }
+  ],
+  "handoffBindings": {
+    "900c0377fb554c5c9de7eb24b0e1da36": {
+      "source": "PM.01.15",
+      "target": "PM.03.01",
+      "required": true,
+      "requires": [
+        {
+          "objectId": "3c02e14729ba5aaea6089e80db9f2dbe",
+          "field": "initiation_approved",
+          "equals": true
+        },
+        {
+          "objectId": "a6f94312e17e539d8b7a2f5d2d0fdccf",
+          "field": "version_no"
+        }
+      ]
+    },
+    "a7f49ab7155145ef98ed3bef6a0de0ef": {
+      "source": "PM.01.07",
+      "target": "PM.06.02",
+      "required": true,
+      "requires": [
+        {
+          "objectId": "a6f94312e17e539d8b7a2f5d2d0fdccf",
+          "field": "version_no"
+        }
+      ]
+    },
+    "7978eca0d90e45b289bc71d623ee3478": {
+      "source": "PM.02.06",
+      "target": "PM.03.01",
+      "required": false,
+      "requires": [
+        {
+          "objectId": "a6f94312e17e539d8b7a2f5d2d0fdccf",
+          "field": "version_no"
+        }
+      ]
+    },
+    "c98715eaca8949c8a0d7302e7f4132a7": {
+      "source": "PM.02.06",
+      "target": "PM.06.02",
+      "required": false,
+      "requires": [
+        {
+          "objectId": "a6f94312e17e539d8b7a2f5d2d0fdccf",
+          "field": "target_cost"
+        }
+      ]
+    },
+    "b2e78ed81f63445fb1cc048bddb17c8a": {
+      "source": "PM.03.04",
+      "target": "PM.07.01",
+      "required": false,
+      "requires": [
+        {
+          "objectId": "776758b10de75506b7068954e6c008d8",
+          "field": "milestone_name"
+        },
+        {
+          "objectId": "215b881dadd55d1ba8afacee0f79c11b",
+          "field": "cause"
+        }
+      ]
+    },
+    "6a05c12f01904cc9b463668703ef9004": {
+      "source": "PM.03.05",
+      "target": "PM.10.06",
+      "required": false,
+      "requires": [
+        {
+          "objectId": "3e633c83e10452ca8f1c98366f46474a",
+          "field": "report_ref"
+        }
+      ]
+    },
+    "cedc44c7c0de449dbef67dbde35c3487": {
+      "source": "PM.03.07",
+      "target": "PM.08.01",
+      "required": false,
+      "requires": [
+        {
+          "objectId": "776758b10de75506b7068954e6c008d8",
+          "field": "evidence_ref"
+        }
+      ]
+    },
+    "f513038e16224ac79936cc134bb97065": {
+      "source": "PM.04.10",
+      "target": "PM.06.03",
+      "required": false,
+      "requires": [
+        {
+          "objectId": "ca6762a9160854e29a8b1c775c8cdd0a",
+          "field": "payment_approval_ref"
+        },
+        {
+          "objectId": "18e9a9869c1a599e930f4f10bcc0d16f",
+          "field": "offset_ref"
+        }
+      ]
+    },
+    "334802112b1c4877b2eeec5c5acdd50a": {
+      "source": "PM.06.08",
+      "target": "PM.02.01",
+      "required": false,
+      "requires": [
+        {
+          "objectId": "a6f94312e17e539d8b7a2f5d2d0fdccf",
+          "field": "target_cost"
+        },
+        {
+          "objectId": "67714f873c5653c19082607b673af153",
+          "field": "period_actual"
+        }
+      ]
+    },
+    "a1f7c7952f3f4cf987217a9f5cde9ccd": {
+      "source": "PM.06.06",
+      "target": "PM.09.01",
+      "required": false,
+      "requires": [
+        {
+          "objectId": "67714f873c5653c19082607b673af153",
+          "field": "period_actual"
+        },
+        {
+          "objectId": "fad7f9beb8d35218a18c40adca3c5e03",
+          "field": "recognized_amount"
+        }
+      ]
+    },
+    "cfbf9d4c1c3e42eba85e605f1b803743": {
+      "source": "PM.05.06",
+      "target": "PM.06.03",
+      "required": true,
+      "when": "labor_cost",
+      "scopeFields": [
+        "period"
+      ],
+      "requires": [
+        {
+          "objectId": "bb97a4f04a3d57358c669fb2bd233c0b",
+          "field": "project_department_signed",
+          "equals": true
+        },
+        {
+          "objectId": "bb97a4f04a3d57358c669fb2bd233c0b",
+          "field": "operations_signed",
+          "equals": true
+        }
+      ]
+    },
+    "231168b28dcc46d9904a5ad77dff3f33": {
+      "source": "PM.07.07",
+      "target": "PM.09.04",
+      "required": false,
+      "requires": [
+        {
+          "objectId": "215b881dadd55d1ba8afacee0f79c11b",
+          "field": "verified_result"
+        }
+      ]
+    },
+    "a6b838e0bf9a438c8ba740c7d12e4573": {
+      "source": "PM.08.08",
+      "target": "PM.07.01",
+      "required": false,
+      "requires": [
+        {
+          "objectId": "7de872da06ee5b1a9c420743d5d5b15e",
+          "field": "due_on"
+        },
+        {
+          "objectId": "215b881dadd55d1ba8afacee0f79c11b",
+          "field": "risk_level"
+        }
+      ]
+    },
+    "e627a5198a274ba8a6a7fa4621b35714": {
+      "source": "PM.08.09",
+      "target": "PM.09.06",
+      "required": false,
+      "requires": [
+        {
+          "objectId": "859ec029b5a3572682f572a39c56cb95",
+          "field": "passed",
+          "equals": true
+        },
+        {
+          "objectId": "ad1aecc6ea0652b28f31df26e79c379e",
+          "field": "finance_verified",
+          "equals": true
+        }
+      ]
+    },
+    "f2160e8b85804a4da82329e70c229191": {
+      "source": "PM.08.09",
+      "target": "PM.04.10",
+      "required": true,
+      "scopeFields": [
+        "payment"
+      ],
+      "requires": [
+        {
+          "objectId": "ad1aecc6ea0652b28f31df26e79c379e",
+          "field": "bank_evidence_ref"
+        }
+      ]
+    },
+    "2c864cb6803d497ab1f51a0276daba08": {
+      "source": "PM.09.07",
+      "target": "PM.08.07",
+      "required": false,
+      "requires": [
+        {
+          "objectId": "7de872da06ee5b1a9c420743d5d5b15e",
+          "field": "due_on"
+        }
+      ]
+    },
+    "c85e5494c83743feaca37fbbb35a7634": {
+      "source": "PM.09.09",
+      "target": "PM.10.02",
+      "required": false,
+      "requires": [
+        {
+          "objectId": "b4327ae549fc50458afb2ae511f3f8c8",
+          "field": "archive_ref"
+        },
+        {
+          "objectId": "0b6963cac8815e9184bce23950f80823",
+          "field": "assessment_ref"
+        }
+      ]
+    },
+    "bdca2cd9e83745358f688f2790128374": {
+      "source": "PM.10.07",
+      "target": "PM.07.01",
+      "required": false,
+      "requires": [
+        {
+          "objectId": "3e633c83e10452ca8f1c98366f46474a",
+          "field": "report_ref"
+        }
+      ]
+    }
+  },
+  "metricObjects": {
+    "baseline": "a6f94312e17e539d8b7a2f5d2d0fdccf",
+    "progress": "776758b10de75506b7068954e6c008d8",
+    "cost": "67714f873c5653c19082607b673af153",
+    "margin": "67714f873c5653c19082607b673af153",
+    "eac": "67714f873c5653c19082607b673af153",
+    "profit": "67714f873c5653c19082607b673af153",
+    "schedule": "776758b10de75506b7068954e6c008d8",
+    "quality": "859ec029b5a3572682f572a39c56cb95",
+    "receivable": "7de872da06ee5b1a9c420743d5d5b15e",
+    "invoice": "ddafe0706a3b574fb194925e1dc0f3e5",
+    "labor": "bb97a4f04a3d57358c669fb2bd233c0b",
+    "timesheet": "b9b757fb36a4577e816850e31982ccc7",
+    "loan": "18e9a9869c1a599e930f4f10bcc0d16f",
+    "subcontract": "ca6762a9160854e29a8b1c775c8cdd0a",
+    "change": "ba50fc94a0ea5499835b144b13a4b269",
+    "delivery": "776758b10de75506b7068954e6c008d8",
+    "commercial": "fad7f9beb8d35218a18c40adca3c5e03",
+    "asset": "67714f873c5653c19082607b673af153",
+    "inventory": "67714f873c5653c19082607b673af153",
+    "governance": "a8d358cac0325e2097e31b89e42ee4f0",
+    "settlement": "91259229442a54e2a24b76e94788a952",
+    "cash": "ad1aecc6ea0652b28f31df26e79c379e",
+    "receivable:reconciliation_gap": "ad1aecc6ea0652b28f31df26e79c379e"
+  },
+  "ordering": [
+    {
+      "activity": "PM.01.03",
+      "key": "work_before_contract",
+      "evidence": "contract",
+      "title": "实质性投入早于合同或立项依据",
+      "after": "implementation_date",
+      "before": "contract_signed_date",
+      "clause": "第7条"
+    },
+    {
+      "activity": "PM.01.07",
+      "key": "work_before_initiation",
+      "evidence": "initiation",
+      "title": "实质性投入早于正式立项",
+      "after": "implementation_date",
+      "before": "formal_initiation_date",
+      "clause": "第7条"
+    },
+    {
+      "activity": "PM.09.03",
+      "key": "post_settlement_spend",
+      "title": "项目决算后仍有新增实际支出或变更",
+      "forbid_after": true,
+      "clause": "第50条"
+    }
+  ],
+  "deadlines": [
+    {
+      "activity": "PM.08.04",
+      "title": "验收后十个工作日内归档",
+      "unit": "workdays",
+      "amount": 10,
+      "start": {
+        "objectId": "859ec029b5a3572682f572a39c56cb95",
+        "field": "passed_on"
+      },
+      "finish": {
+        "objectId": "859ec029b5a3572682f572a39c56cb95",
+        "field": "archived_on"
+      },
+      "clause": "第47条"
+    },
+    {
+      "activity": "PM.09.05",
+      "title": "决算后一个月内完成全套归档",
+      "unit": "months",
+      "amount": 1,
+      "start": {
+        "objectId": "91259229442a54e2a24b76e94788a952",
+        "field": "approved_on"
+      },
+      "finish": {
+        "objectId": "b4327ae549fc50458afb2ae511f3f8c8",
+        "field": "archived_on"
+      },
+      "clause": "第54条"
+    }
+  ],
+  "periodReporting": [
+    {
+      "activity": "PM.05.02",
+      "title": "月度工时报送",
+      "clause": "第31条",
+      "nextMonthDay": 3,
+      "sources": [
+        {"table": "timesheet_entries", "period": "work_date", "date": "reviewed_at", "where": {"review_status": "已审核"}},
+        {"table": "labor_allocations", "period": "allocation_month", "date": "submission_date", "where": {"source_attachment": 12}}
+      ]
+    },
+    {
+      "activity": "PM.05.05",
+      "title": "人工成本分摊双签报送",
+      "clause": "第31—32条",
+      "nextMonthDay": 12,
+      "sources": [
+        {"table": "labor_allocations", "period": "allocation_month", "date": "submission_date",
+         "where": {"source_attachment": 9, "dual_signed": true}}
+      ]
+    }
+  ],
+  "paymentPreconditionActivity": "PM.08.07",
+  "warningRules": [
+    "bd92e9e48ec251dda4b5e4d57919776f",
+    "cf719083d7fe57bcb742ea4168041ad3"
+  ]
+}

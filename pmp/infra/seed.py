@@ -17,7 +17,7 @@ from pmp.domain.models import (
     Project,
     TimesheetEntry,
 )
-from pmp.domain.process_engine import POLICY_LIFECYCLE_STAGES
+from pmp.domain.ontology import load_ontology
 from pmp.domain.rules import calculate_timesheet_allocation, determine_scale_level
 from pmp.infra.database import Database
 from pmp.infra.repos import (
@@ -602,7 +602,7 @@ def seed_demo_data(db: Database) -> int:
         today = date.today()
         previous_month_end = today.replace(day=1) - timedelta(days=1)
         check_catalog = {item["key"]: (stage["key"], item["title"])
-                         for stage in POLICY_LIFECYCLE_STAGES for item in stage["checks"]}
+                         for stage in load_ontology().activities() for item in stage["checks"] if item["key"] != "activity"}
         allocations = {}
         for spec in specs:
             proj = ProjectRepo.create(conn, spec["project"], operator="系统初始化", reason="1:1制度演示数据建档")

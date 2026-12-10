@@ -26,7 +26,18 @@ docker compose up -d --build
 默认访问 http://127.0.0.1:8080（可通过 `.env` 中 `PMP_PORT` 修改宿主机端口），接口文档见 `/docs`。
 
 首次启动自动灌入 12 条演示数据，数据持久化在 `./data/pmp_lifecycle.db`。
-新版可用 Excel、CSV 或直接粘贴经营表格。12 步体检库使用独立的 SQLite 文件，凭据原件保存在数据库同目录的 `evidences/`。
+可用 Excel、CSV 或直接粘贴经营表格。凭据原件保存在数据库同目录的 `evidences/`。
+
+## AutoOnto 规格同步
+
+PMP 从 `ontology_bundle.json` 读取已发布的本体、流程和交接网络，通过 `autoonto-bindings.json` 映射本地 SQLite 记录。启动、导入和归因均使用本地规格。同步只读取模型定义，经营台账和凭据留在本地。
+
+配置本机 AutoOnto 的访问令牌到环境变量 `AUTOONTO_TOKEN` 后执行：
+
+```bash
+python scripts/sync_ontology.py --check  # 检查发布版本、哈希和字段差异
+python scripts/sync_ontology.py          # 刷新本地规格及版本锚定
+```
 
 ## 本地运行
 

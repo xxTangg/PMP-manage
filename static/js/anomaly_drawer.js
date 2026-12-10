@@ -1,8 +1,8 @@
 /** 异常解释抽屉：结论先行（默认单行摘要），按需展开（五问证据与溯源） */
 
-import { state, todayStr } from "./state.js?v=2.10.1";
-import { alertBadge, api, confirmAction, esc, getOperator, toast } from "./api.js?v=2.5.0";
-import { operatingFindings, projectVerdict, renderOperatingFindings } from "./project_summary.js?v=3.1.4";
+import { state, todayStr } from "./state.js?v=3.3.0-ontology";
+import { alertBadge, api, confirmAction, esc, getOperator, toast } from "./api.js?v=3.3.0-ontology";
+import { operatingFindings, projectVerdict, renderOperatingFindings } from "./project_summary.js?v=3.3.0-ontology";
 
 let onNavigateToDetail = () => {};
 let onAfterMutate = () => {};

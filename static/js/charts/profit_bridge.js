@@ -1,7 +1,7 @@
 /** 利润差额瀑布桥图（先收入后成本 · 台阶虚线连接 · 汇总柱中性色区分 · 标签位置统一） */
 
-import { esc, fmtMoney, toWan } from "../api.js?v=2.5.0";
-import { initChart, wrapLabel } from "./base.js?v=3.1.3";
+import { esc, fmtMoney, toWan } from "../api.js?v=3.3.0-ontology";
+import { initChart, wrapLabel } from "./base.js?v=3.3.0-ontology";
 
 /** 将利润桥后端长文案映射为 2 行大白话短标签（零省略号、一眼分清收入/成本） */
 function formatBridgeLabel(rawItem) {

@@ -1,6 +1,6 @@
 /** API 请求封装、金额/文本格式化与通用 UI 辅助 */
 
-import { state } from "./state.js?v=2.10.1";
+import { state } from "./state.js?v=3.3.0-ontology";
 
 export function getOperator() {
   const el = document.getElementById("global-operator");

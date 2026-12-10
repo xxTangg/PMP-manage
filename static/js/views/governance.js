@@ -1,7 +1,7 @@
 /** 视图 6：制度口径与管理字段配置（双层字段治理中心） */
 
-import { state } from "../state.js?v=2.10.1";
-import { api, esc, toast } from "../api.js?v=2.5.0";
+import { state } from "../state.js?v=3.3.0-ontology";
+import { api, esc, toast } from "../api.js?v=3.3.0-ontology";
 
 export async function renderGovernanceView() {
   state.meta = await api("/api/meta");

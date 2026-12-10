@@ -91,7 +91,7 @@ class TestPhase3CluesAndReview(unittest.TestCase):
                     "title": "6月底前提交客户终验并回款",
                     "content": "经营会上承诺在 2026-06-30 前推动客户完成终验签字并收回 80 万尾款。",
                     "excerpt": "陈经理在会上明确承诺6月30日前完成终验签字并回款80万元。",
-                    "suggested_stage_key": "final_acceptance",
+                    "suggested_stage_key": "PM.08.02",
                     "suggested_owner": "陈经理",
                     "suggested_due_date": "2026-06-30",
                 },
@@ -100,7 +100,7 @@ class TestPhase3CluesAndReview(unittest.TestCase):
                     "title": "客户正式验收单（已签章）",
                     "content": "客户已于 2026-06-28 签署终验单原件。",
                     "excerpt": "甲方信息部已于6月28日完成终验单盖章确认。",
-                    "suggested_stage_key": "final_acceptance",
+                    "suggested_stage_key": "PM.08.02",
                     "suggested_owner": "陈经理",
                     "suggested_due_date": "2026-06-28",
                 },
@@ -109,7 +109,7 @@ class TestPhase3CluesAndReview(unittest.TestCase):
                     "title": "误识别的无关事项",
                     "content": "非本项目相关讨论。",
                     "excerpt": "其他项目讨论片段",
-                    "suggested_stage_key": "execution_and_monitoring",
+                    "suggested_stage_key": "PM.07.01",
                     "suggested_owner": "陈经理",
                     "suggested_due_date": "",
                 },
@@ -133,10 +133,11 @@ class TestPhase3CluesAndReview(unittest.TestCase):
         # 2. 采纳线索 2 -> 写入节点证据并触发项目生命线重算
         r2 = self.commands.review_clue(c2["id"], "已采纳", "陈经理", "已核对盖章扫描件", adopt_action="to_evidence")
         fin_stage = next(
-            s for s in r2["project_detail"]["process_lifecycle"]["stages"] if s["key"] == "final_acceptance"
+            s for s in r2["project_detail"]["process_lifecycle"]["stages"] if s["key"] == "PM.08.02"
         )
-        self.assertEqual(fin_stage["evidences"][0]["check_key"], "final_acceptance")
-        self.assertEqual(fin_stage["evidences"][0]["verification_status"], "缺少证据待核实")
+        check = next(c for c in fin_stage["checks"] if c["key"] == "final_acceptance")
+        self.assertEqual(check["evidences"][0]["check_key"], "final_acceptance")
+        self.assertEqual(check["evidences"][0]["verification_status"], "缺少证据待核实")
 
         # 3. 驳回线索 3 -> 不新增风险或证据
         r3 = self.commands.review_clue(c3["id"], "已驳回", "陈经理", "非本项目事项")

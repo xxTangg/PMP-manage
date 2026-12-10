@@ -127,13 +127,10 @@ def evaluate_delivery_process_signals(
         )
 
     # C2. 口头进度打假（高进度低客观证据）
-    confirmed_ev_stages = {
-        ev.stage_key for ev in evidences if ev.verification_status in ("已确认完成", "特批豁免")
-    }
-    confirmed_ev_milestones = {
-        ev.related_milestone for ev in evidences
-        if ev.verification_status in ("已确认完成", "特批豁免") and (ev.related_milestone or "").strip()
-    }
+    verified_delivery = [ev for ev in evidences if ev.verification_status == "已确认完成"
+                         and ev.check_key in ("progress", "quality", "stage_acceptance",
+                                               "pre_acceptance", "final_acceptance")]
+    final_milestone_count = sum(m.get("is_final_acceptance", False) for m in schedule_eval.get("milestones", ()))
     unverified_milestones: List[str] = []
     for m in schedule_eval.get("milestones") or []:
         prog = float(m.get("progress_pct") or 0.0)
@@ -141,8 +138,13 @@ def evaluate_delivery_process_signals(
         if not is_high:
             continue
         ms_name = str(m.get("name") or "")
-        target_stages = {"final_acceptance"} if m.get("is_final_acceptance") else {"pre_acceptance", "final_acceptance", "execution_and_monitoring"}
-        has_ev = (ms_name in confirmed_ev_milestones) or bool(confirmed_ev_stages & target_stages)
+        has_ev = any(
+            ev.related_milestone == ms_name or (
+                not ev.related_milestone and ev.check_key == "final_acceptance"
+                and m.get("is_final_acceptance") and final_milestone_count == 1
+            )
+            for ev in verified_delivery
+        )
         if not has_ev:
             unverified_milestones.append(f"{ms_name}({int(prog) if prog else 100}%)")
 

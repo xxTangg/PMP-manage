@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pmp.domain.process_engine import POLICY_LIFECYCLE_STAGES
+from pmp.domain.ontology import load_ontology
 
 import json
 import re
@@ -407,11 +407,14 @@ class AIWorkflows:
         self._require_llm()
         detail = self.queries.get_project_detail(project_id)
         p = detail["project"]
+        activities = load_ontology().steps
 
         user_prompt = (
             f"项目名称：{p['name']}（编号：{p['project_code'] or '未编号'}，项目经理：{p['project_manager']}，当前状态：{p['status']}）。\n"
             f"材料类型：{source_doc_type}；材料名称：{source_doc_name or '未命名材料'}。\n"
-            "请阅读以下材料原文并抽取候选线索 JSON：\n\n"
+            "建议活动必须选自以下本体活动编码："
+            + "，".join(f"{code} {step['name']}" for code, step in activities.items())
+            + "\n\n请阅读以下材料原文并抽取候选线索 JSON：\n\n"
             + text[:12000]
         )
         res = self.client.chat_with_meta(
@@ -425,9 +428,6 @@ class AIWorkflows:
             raise AIServiceError("DeepSeek 返回的线索抽取结果不是预期的 JSON 结构，请重试。")
 
         allowed_clue_types = set(CLUE_TYPES)
-        allowed_stages = {
-            stage["key"] for stage in POLICY_LIFECYCLE_STAGES
-        }
         saved: List[Dict[str, Any]] = []
         with self.queries.db.transaction() as conn:
             for raw in parsed["clues"][:12]:
@@ -438,7 +438,7 @@ class AIWorkflows:
                 if not title or not content:
                     continue
                 ctype = str(raw.get("clue_type") or "管理承诺").strip()
-                stage = str(raw.get("suggested_stage_key") or "execution_and_monitoring").strip()
+                stage = str(raw.get("suggested_stage_key") or "").strip()
                 due = str(raw.get("suggested_due_date") or "").strip()
                 if due and not re.match(r"^\d{4}-\d{2}-\d{2}$", due):
                     due = ""
@@ -453,7 +453,7 @@ class AIWorkflows:
                         title=title,
                         content=content,
                         excerpt=str(raw.get("excerpt") or "").strip()[:200],
-                        suggested_stage_key=stage if stage in allowed_stages else "execution_and_monitoring",
+                        suggested_stage_key=stage if stage in activities else "",
                         suggested_owner=str(raw.get("suggested_owner") or p["project_manager"] or "项目经理").strip()[:32],
                         suggested_due_date=due,
                         review_status="待核实",

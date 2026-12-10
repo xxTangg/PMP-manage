@@ -24,6 +24,7 @@ from pmp.domain.models import (
     TimesheetEntry,
 )
 from pmp.domain.rules import _parse_date, effective_ledgers_for_type, filter_ledgers_as_of
+from pmp.domain.payment_nodes import find_payment_node
 
 from pmp.domain.attribution.common import _fmt_wan, _make_finding
 
@@ -38,9 +39,12 @@ def evaluate_receivable_and_invoice_attribution(
     as_of: date,
     *,
     schedule_eval: Optional[Dict[str, Any]] = None,
+    contract_numbers: Optional[Dict[int, str]] = None,
 ) -> Dict[str, Any]:
     """归因链 B：回款核销对账桥、发票流转卡点定位与营业收现率虚绿反直觉校验。"""
     findings: List[Dict[str, Any]] = []
+    nodes = receivable_eval.get("items") or []
+    contract_numbers = contract_numbers or {}
     scoped, _ = filter_ledgers_as_of(ledgers, as_of)
     receipt_rows = effective_ledgers_for_type(scoped, "回款到账")[0]
 
@@ -57,6 +61,9 @@ def evaluate_receivable_and_invoice_attribution(
                 "ledger_id": r.id,
                 "occurred_date": r.occurred_date,
                 "payment_milestone": r.payment_milestone,
+                "payment_node_id": (find_payment_node(
+                    nodes, r.payment_milestone, contract_numbers.get(r.contract_id, "")
+                ) or {}).get("id"),
                 "amount": amt,
                 "description": r.description,
             })
@@ -112,6 +119,7 @@ def evaluate_receivable_and_invoice_attribution(
             "id": inv.id,
             "invoice_no": inv.invoice_no or f"INV#{inv.id}",
             "payment_milestone": inv.payment_milestone,
+            "payment_node_id": (find_payment_node(nodes, inv.payment_milestone) or {}).get("id"),
             "invoice_date": inv.invoice_date,
             "amount": float(inv.amount),
             "customer_recipient": inv.customer_recipient,
@@ -178,30 +186,34 @@ def evaluate_receivable_and_invoice_attribution(
     five_level_root_causes: List[Dict[str, Any]] = []
     inv_by_ms: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     for x in stalled_invoices:
-        inv_by_ms[x["payment_milestone"]].append({**x, "_kind": "卡在客户内部流转"})
+        inv_by_ms[x["payment_node_id"]].append({**x, "_kind": "卡在客户内部流转"})
     for x in blackbox_invoices:
-        inv_by_ms[x["payment_milestone"]].append({**x, "_kind": "开票去向黑盒"})
+        inv_by_ms[x["payment_node_id"]].append({**x, "_kind": "开票去向黑盒"})
 
     for node in receivable_eval.get("items") or []:
         if float(node.get("unpaid_amount", 0.0) or 0.0) <= 0:
             continue
-        ms_invs = inv_by_ms.get(node["name"], [])
+        ms_invs = inv_by_ms.get(node["id"], []) if node.get("id") else []
         if business_reported_unreconciled > 0 and any(
-            u["payment_milestone"] == node["name"] for u in unreconciled_items
+            u.get("payment_node_id") and u["payment_node_id"] == node.get("id") for u in unreconciled_items
         ):
             stage_cause = "业务已到账待财务核销"
         elif any(i["_kind"] == "卡在客户内部流转" for i in ms_invs):
             stage_cause = "卡在客户内部流转"
         elif any(i["_kind"] == "开票去向黑盒" for i in ms_invs):
             stage_cause = "开票去向黑盒"
-        elif node.get("precondition_status") in ("确认未完成", "缺少证据待核实"):
+        elif node.get("precondition_status") == "确认未完成":
             stage_cause = "前置条件未达成"
+        elif node.get("precondition_status") in ("缺少证据待核实", "匹配待核对"):
+            stage_cause = "付款前置条件待核实"
         elif node.get("invoiced_amount") is not None and float(node.get("invoiced_amount") or 0.0) < float(node.get("planned_amount") or 0.0):
             stage_cause = "已达条件但未开票"
         else:
             stage_cause = node.get("overdue_root_cause") or "已开票待回款"
         five_level_root_causes.append({
             "payment_node": node["name"],
+            "payment_node_id": node.get("id"),
+            "contract_no": node.get("contract_no"),
             "unpaid_amount": node["unpaid_amount"],
             "root_cause_level": stage_cause,
             "stalled_invoices": ms_invs,
