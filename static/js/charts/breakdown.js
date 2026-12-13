@@ -1,7 +1,7 @@
 /** 分项预算偏差图与通用 Top-6 横向排行条形图 */
 
-import { esc, fmtMoney, toWan } from "../api.js?v=3.8.2-loop";
-import { initChart, wrapLabel } from "./base.js?v=3.8.2-loop";
+import { esc, fmtMoney, toWan } from "../api.js?v=3.9.0-pmap";
+import { initChart, wrapLabel } from "./base.js?v=3.9.0-pmap";
 
 export function renderCostStructureChart(structureDomId, m) {
   const csv = m.cost_structure_variance || [];

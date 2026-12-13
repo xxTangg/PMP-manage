@@ -1,20 +1,21 @@
 /** 前端入口引导：稳定 5+1 ERP 导航、角色视角切换、统一问题抽屉、Hash 路由与全局 ⌘K 项目速查 */
 
-import { ROLE_PRESETS, selectWorkflow, state, VIEW_META } from "./state.js?v=3.8.2-loop";
-import { alertBadge, api, esc, refreshProjectsCache, toast } from "./api.js?v=3.8.2-loop";
-import { initAnomalyDrawer, openAnomalyDrawer } from "./anomaly_drawer.js?v=3.8.2-loop";
-import { initCaseDrawer } from "./case_drawer.js?v=3.8.2-loop";
-import { initAIAssistant, refreshAIAssistantContext } from "./assistant.js?v=3.8.2-loop";
-import { setupAIBriefingModal, setupNewProjectModal } from "./modals.js?v=3.8.2-loop";
-import { renderDashboard } from "./views/dashboard.js?v=3.8.2-loop";
-import { renderProjectsList } from "./views/projects.js?v=3.8.2-loop";
-import { renderCasesView, syncCasesSidebarBadge } from "./views/cases.js?v=3.8.2-loop";
-import { renderAnalyticsCenter } from "./views/analytics_center.js?v=3.8.2-loop";
-import { renderProjectDetail } from "./views/detail.js?v=3.8.2-loop";
-import { renderImportsView } from "./views/imports.js?v=3.8.2-loop";
-import { renderGovernanceView } from "./views/governance.js?v=3.8.2-loop";
+import { ROLE_PRESETS, selectWorkflow, state, VIEW_META } from "./state.js?v=3.9.0-pmap";
+import { alertBadge, api, esc, refreshProjectsCache, toast } from "./api.js?v=3.9.0-pmap";
+import { initAnomalyDrawer, openAnomalyDrawer } from "./anomaly_drawer.js?v=3.9.0-pmap";
+import { initCaseDrawer } from "./case_drawer.js?v=3.9.0-pmap";
+import { initAIAssistant, refreshAIAssistantContext } from "./assistant.js?v=3.9.0-pmap";
+import { setupAIBriefingModal, setupNewProjectModal } from "./modals.js?v=3.9.0-pmap";
+import { renderDashboard } from "./views/dashboard.js?v=3.9.0-pmap";
+import { renderProjectsList } from "./views/projects.js?v=3.9.0-pmap";
+import { renderCasesView, syncCasesSidebarBadge } from "./views/cases.js?v=3.9.0-pmap";
+import { renderAnalyticsCenter } from "./views/analytics_center.js?v=3.9.0-pmap";
+import { renderProjectDetail } from "./views/detail.js?v=3.9.0-pmap";
+import { renderImportsView } from "./views/imports.js?v=3.9.0-pmap";
+import { renderProcessMapView } from "./views/ontology_explorer.js?v=3.9.2-rf";
+import { renderGovernanceView } from "./views/governance.js?v=3.9.0-pmap";
 
-const GLOBAL_VIEWS = new Set(["dashboard", "projects", "cases", "analytics", "imports", "governance"]);
+const GLOBAL_VIEWS = new Set(["dashboard", "projects", "cases", "analytics", "imports", "process_map", "governance"]);
 const VALID_DETAIL_TABS = new Set(["overview", "ledger", "process", "issues", "settlement"]);
 const VALID_ANALYTICS_TABS = new Set(["profit", "cash", "delivery", "trend"]);
 const VALID_IMPORT_TABS = new Set(["grid", "upload", "timesheet"]);
@@ -91,6 +92,9 @@ function buildHashForState() {
   if (state.currentView === "imports") {
     return `#/imports/${state.importsSubTab || "grid"}`;
   }
+  if (state.currentView === "process_map") {
+    return "#/process-map";
+  }
   return `#/${state.currentView || "dashboard"}`;
 }
 
@@ -131,6 +135,9 @@ function parseHashRoute(rawHash) {
   if (parts[0] === "imports") {
     const sub = VALID_IMPORT_TABS.has(parts[1]) ? parts[1] : "grid";
     return { view: "imports", importsSubTab: sub };
+  }
+  if (parts[0] === "process-map" || parts[0] === "process_map") {
+    return { view: "process_map" };
   }
   if (GLOBAL_VIEWS.has(parts[0])) {
     return { view: parts[0] };
@@ -248,7 +255,8 @@ export async function renderCurrentView() {
     else if (state.currentView === "analytics") await renderAnalyticsCenter(switchView);
     else if (state.currentView === "detail") await renderProjectDetail(switchView);
     else if (state.currentView === "imports") await renderImportsView(switchView);
-    else if (state.currentView === "governance") await renderGovernanceView();
+    else if (state.currentView === "process_map") await renderProcessMapView();
+    else if (state.currentView === "governance") await renderGovernanceView(switchView);
     updateSidebarBadges();
     syncSidebarActiveState();
     updateTopbarHeading();

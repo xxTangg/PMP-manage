@@ -1,7 +1,7 @@
 /** 项目工作区 Tab 3：风险整改跟踪（原隐藏在抽屉折叠区，现升级为独立闭环工作区） */
 
-import { state, todayStr } from "../../state.js?v=3.8.2-loop";
-import { api, confirmAction, esc, getOperator, refreshProjectsCache, toast } from "../../api.js?v=3.8.2-loop";
+import { state, todayStr } from "../../state.js?v=3.9.0-pmap";
+import { api, confirmAction, esc, getOperator, refreshProjectsCache, toast } from "../../api.js?v=3.9.0-pmap";
 
 export function renderRectificationTab(container, detail, reload) {
   const p = detail.project;

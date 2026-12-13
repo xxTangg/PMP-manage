@@ -1,8 +1,8 @@
 /** 异常解释抽屉：结论先行（默认单行摘要），按需展开（五问证据与溯源） */
 
-import { state, todayStr } from "./state.js?v=3.8.2-loop";
-import { alertBadge, api, confirmAction, esc, getOperator, toast } from "./api.js?v=3.8.2-loop";
-import { operatingFindings, projectVerdict, renderOperatingFindings } from "./project_summary.js?v=3.8.2-loop";
+import { state, todayStr } from "./state.js?v=3.9.0-pmap";
+import { alertBadge, api, confirmAction, esc, getOperator, toast } from "./api.js?v=3.9.0-pmap";
+import { operatingFindings, projectVerdict, renderOperatingFindings } from "./project_summary.js?v=3.9.0-pmap";
 
 let onNavigateToDetail = () => {};
 let onAfterMutate = () => {};

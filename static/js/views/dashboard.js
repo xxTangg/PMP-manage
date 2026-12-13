@@ -1,9 +1,9 @@
 /** 工作台：管理者每天打开的第一个页面（第一屏核心指标 → 第二屏重点问题/我的待办清单 → 第三屏近期变化） */
 
-import { ROLE_PRESETS, state } from "../state.js?v=3.8.2-loop";
-import { alertBadge, api, esc, fmtMoney, getOperator } from "../api.js?v=3.8.2-loop";
-import { openCaseDrawer } from "../case_drawer.js?v=3.8.2-loop";
-import { syncCasesSidebarBadge } from "./cases.js?v=3.8.2-loop";
+import { ROLE_PRESETS, state } from "../state.js?v=3.9.0-pmap";
+import { alertBadge, api, esc, fmtMoney, getOperator } from "../api.js?v=3.9.0-pmap";
+import { openCaseDrawer } from "../case_drawer.js?v=3.9.0-pmap";
+import { syncCasesSidebarBadge } from "./cases.js?v=3.9.0-pmap";
 
 const SEV_WEIGHT = { "红": 3, "橙": 2, "黄": 1, "未评估": 0.5, "蓝": 0 };
 

@@ -444,3 +444,260 @@ def format_evidence_summary(evidence: List[Dict[str, Any]], max_items: int = 6) 
         parts.append(f"{item['field']}={val_str}")
     return "，".join(parts)
 
+
+def _compute_process_layout(steps: List[Dict[str, Any]], routes: List[Dict[str, Any]]) -> Tuple[List[str], Dict[str, int], Dict[str, int], int]:
+    """Compute role swimlanes and topological column indices for a static process skeleton."""
+    lanes: List[str] = []
+    lane_index: Dict[str, int] = {}
+    for step in steps:
+        primary_role = (step.get("roles") or ["未指定角色"])[0]
+        if primary_role not in lane_index:
+            lane_index[primary_role] = len(lanes)
+            lanes.append(primary_role)
+
+    by_id = {s["id"]: s for s in steps}
+    order_idx = {s["code"]: idx for idx, s in enumerate(steps)}
+    forward_adj: Dict[str, List[str]] = defaultdict(list)
+    indegree: Dict[str, int] = {s["code"]: 0 for s in steps}
+    for route in routes:
+        if route.get("kind") in ("return", "withdraw"):
+            continue
+        src = by_id.get(route.get("source"))
+        dst = by_id.get(route.get("target"))
+        if not src or not dst or src["code"] == dst["code"]:
+            continue
+        if dst["code"] not in forward_adj[src["code"]]:
+            forward_adj[src["code"]].append(dst["code"])
+            indegree[dst["code"]] += 1
+
+    col_map: Dict[str, int] = {}
+    queue = sorted([c for c, deg in indegree.items() if deg == 0], key=lambda c: order_idx[c])
+    for c in queue:
+        col_map[c] = 0
+    visited = 0
+    while queue:
+        cur = queue.pop(0)
+        visited += 1
+        cur_col = col_map[cur]
+        for nxt in sorted(forward_adj.get(cur, ()), key=lambda c: order_idx[c]):
+            col_map[nxt] = max(col_map.get(nxt, 0), cur_col + 1)
+            indegree[nxt] -= 1
+            if indegree[nxt] == 0:
+                queue.append(nxt)
+        queue.sort(key=lambda c: order_idx[c])
+
+    if visited < len(steps):
+        next_col = (max(col_map.values()) + 1) if col_map else 0
+        for s in steps:
+            if s["code"] not in col_map:
+                col_map[s["code"]] = next_col
+                next_col += 1
+
+    step_lane = {s["code"]: lane_index[(s.get("roles") or ["未指定角色"])[0]] for s in steps}
+    column_count = (max(col_map.values()) + 1) if col_map else 1
+    return lanes, step_lane, col_map, column_count
+
+
+def build_ontology_catalog(ontology: Ontology) -> Dict[str, Any]:
+    """Build a self-contained read-only ontology & process catalog for visualization."""
+    concept_bindings = ontology.bindings.get("conceptBindings", {})
+    handoff_bindings = ontology.bindings.get("handoffBindings", {})
+    warning_rules = set(ontology.bindings.get("warningRules", ()))
+
+    ontology_anchor = next(
+        (ontology.models[p["binding"]["ontologyId"]] for p in ontology.processes if p["binding"]["ontologyId"] in ontology.models),
+        next(iter(ontology.models.values())),
+    )
+
+    degree = defaultdict(int)
+    relationships = []
+    for rel in ontology.relationships:
+        src_obj = ontology.objects.get(rel["source"])
+        dst_obj = ontology.objects.get(rel["target"])
+        if not src_obj or not dst_obj:
+            continue
+        degree[rel["source"]] += 1
+        degree[rel["target"]] += 1
+        relationships.append({
+            "id": rel["id"],
+            "source": rel["source"],
+            "source_name": src_obj["name"],
+            "target": rel["target"],
+            "target_name": dst_obj["name"],
+            "type": rel["type"],
+        })
+
+    rules_list = []
+    for rid, r in ontology.rules.items():
+        expr_ast = r[4] if len(r) > 4 else None
+        executable = bool(expr_ast) and not is_placeholder_expression(expr_ast)
+        rules_list.append({
+            "id": rid,
+            "name": r[1],
+            "expression": r[2],
+            "citation": r[3],
+            "mandatory": bool(r[5]) if len(r) > 5 else True,
+            "executable": executable,
+            "is_warning": rid in warning_rules,
+        })
+
+    objects_list = []
+    for oid, obj in ontology.objects.items():
+        cb = concept_bindings.get(oid, {})
+        tables = []
+        for src in cb.get("sources", ()):
+            tables.append({
+                "table": src.get("table", ""),
+                "field_count": len(src.get("fields", {})),
+                "fields": src.get("fields", {}),
+            })
+        producers = [
+            {
+                "code": s["code"],
+                "name": s["name"],
+                "process_id": s["modelId"],
+                "process_name": ontology.models[s["modelId"]]["name"],
+            }
+            for s in ontology.producers.get(oid, ())
+        ]
+        consumers = [
+            {
+                "code": s["code"],
+                "name": s["name"],
+                "process_id": s["modelId"],
+                "process_name": ontology.models[s["modelId"]]["name"],
+            }
+            for s in ontology.consumers.get(oid, ())
+        ]
+        objects_list.append({
+            "id": oid,
+            "name": obj["name"],
+            "fields": obj.get("fields", []),
+            "rule_ids": obj.get("rules", []),
+            "tables": tables,
+            "primary_table": tables[0]["table"] if tables else "unmapped",
+            "producers": producers,
+            "consumers": consumers,
+            "degree": degree.get(oid, 0),
+        })
+
+    handoffs_list = []
+    handoffs_by_source = defaultdict(list)
+    handoffs_by_target = defaultdict(list)
+    for h in ontology.handoffs:
+        hb = handoff_bindings.get(h["id"])
+        src_model = ontology.models.get(h["sourceModelId"], {})
+        dst_model = ontology.models.get(h["targetModelId"], {})
+        item = {
+            "id": h["id"],
+            "source_model_id": h["sourceModelId"],
+            "source_name": src_model.get("name", h["sourceModelId"]),
+            "target_model_id": h["targetModelId"],
+            "target_name": dst_model.get("name", h["targetModelId"]),
+            "kind": h.get("kind", "DATA_FLOW"),
+            "payload": h.get("payload", []),
+            "condition": h.get("condition", ""),
+            "bound": bool(hb),
+            "binding_source": hb.get("source") if hb else "",
+            "binding_target": hb.get("target") if hb else "",
+            "required": bool(hb.get("required")) if hb else False,
+        }
+        handoffs_list.append(item)
+        handoffs_by_source[h["sourceModelId"]].append(item)
+        handoffs_by_target[h["targetModelId"]].append(item)
+
+    processes_list = []
+    for proc in ontology.processes:
+        mid = proc["modelId"]
+        model_meta = ontology.models[mid]
+        steps = proc["steps"]
+        routes_raw = proc.get("routes", [])
+        lanes, step_lane, step_col, col_count = _compute_process_layout(steps, routes_raw)
+        by_id = {s["id"]: s for s in steps}
+
+        nodes = []
+        for s in steps:
+            roles = s.get("roles") or ["未指定角色"]
+            nodes.append({
+                "id": s["id"],
+                "code": s["code"],
+                "name": s["name"],
+                "trigger": s.get("trigger", ""),
+                "outcome": s.get("outcome", ""),
+                "roles": roles,
+                "primary_role": roles[0],
+                "co_roles": roles[1:],
+                "lane_index": step_lane[s["code"]],
+                "col_index": step_col[s["code"]],
+                "inputs": [
+                    {"id": cid, "name": ontology.objects[cid]["name"]}
+                    for cid in s.get("inputs", ()) if cid in ontology.objects
+                ],
+                "outputs": [
+                    {"id": cid, "name": ontology.objects[cid]["name"]}
+                    for cid in s.get("outputs", ()) if cid in ontology.objects
+                ],
+                "rule_ids": s.get("ruleIds", []),
+                "decisions": s.get("decisions", []),
+            })
+
+        routes = []
+        for r in routes_raw:
+            src = by_id.get(r.get("source"))
+            dst = by_id.get(r.get("target"))
+            if not src or not dst:
+                continue
+            routes.append({
+                "id": r["id"],
+                "source": src["code"],
+                "target": dst["code"],
+                "kind": r.get("kind", "advance"),
+                "condition": r.get("condition", ""),
+            })
+
+        ext_handoffs = []
+        for h in proc.get("handoffs", ()):
+            src_step = by_id.get(h.get("source"))
+            tgt_model = ontology.models.get(h.get("targetModelId"), {})
+            ext_handoffs.append({
+                "activity": src_step["code"] if src_step else "",
+                "target_model_id": h.get("targetModelId", ""),
+                "target_name": tgt_model.get("name", ""),
+                "artifact": h.get("artifact", ""),
+                "condition": h.get("condition", ""),
+            })
+
+        processes_list.append({
+            "id": mid,
+            "name": model_meta["name"],
+            "version": model_meta["version"],
+            "step_count": len(nodes),
+            "route_count": len(routes),
+            "lanes": lanes,
+            "column_count": col_count,
+            "nodes": nodes,
+            "routes": routes,
+            "external_handoffs": ext_handoffs,
+            "outgoing_count": len(handoffs_by_source.get(mid, ())),
+            "incoming_count": len(handoffs_by_target.get(mid, ())),
+        })
+
+    return {
+        "summary": {
+            "domain_name": ontology_anchor["name"],
+            "version": ontology_anchor["version"],
+            "object_count": len(objects_list),
+            "relationship_count": len(relationships),
+            "rule_count": len(rules_list),
+            "process_count": len(processes_list),
+            "step_count": len(ontology.steps),
+            "handoff_count": len(handoffs_list),
+            "bound_handoff_count": sum(1 for h in handoffs_list if h["bound"]),
+        },
+        "objects": objects_list,
+        "relationships": relationships,
+        "rules": rules_list,
+        "processes": processes_list,
+        "handoffs": handoffs_list,
+    }
+

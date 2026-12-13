@@ -1,6 +1,6 @@
 /** API 请求封装、金额/文本格式化与通用 UI 辅助 */
 
-import { state } from "./state.js?v=3.8.2-loop";
+import { state } from "./state.js?v=3.9.0-pmap";
 
 export function getOperator() {
   const el = document.getElementById("global-operator");
@@ -162,6 +162,7 @@ export async function refreshProjectsCache() {
 
 /** 运行态本体规则编译治理 API 封装 */
 export const ontologyRulesApi = {
+  getCatalog: () => api("/api/ontology-rules/catalog"),
   listStatuses: () => api("/api/ontology-rules/status"),
   getContext: (ruleId, objectId = "") =>
     api(`/api/ontology-rules/${encodeURIComponent(ruleId)}/context${objectId ? `?object_id=${encodeURIComponent(objectId)}` : ""}`),

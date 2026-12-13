@@ -1,6 +1,11 @@
 __pycache__/
 *.py[cod]
 *.db
-data/
+# 用 data/* 而非 data/：父目录被整体排除时 git 不会进入其中，取反规则将失效
+data/*
 .env
 .DS_Store
+# 不带尾斜杠，才能同时匹配目录与指向仓库外的同名符号链接
+node_modules
+# 取反必须置于最后：*.db 与 data/* 都会命中它，以最后匹配的规则为准
+!data/pmp_lifecycle.db

@@ -1,10 +1,10 @@
 /** 共性风险雷达：由左侧二级小导航直接切换 6 大风险维度，主内容区聚焦左图右钻与 AI 督办总结 */
 
-import { state } from "../state.js?v=3.8.2-loop";
-import { api, esc, refreshProjectsCache } from "../api.js?v=3.8.2-loop";
-import { syncImpactSidebarBadges } from "../sidebar_sync.js?v=3.8.2-loop";
-import { sendPromptToAi } from "./impact/shared.js?v=3.8.2-loop";
-import { renderPortfolioSection } from "./impact/portfolio.js?v=3.8.2-loop";
+import { state } from "../state.js?v=3.9.0-pmap";
+import { api, esc, refreshProjectsCache } from "../api.js?v=3.9.0-pmap";
+import { syncImpactSidebarBadges } from "../sidebar_sync.js?v=3.9.0-pmap";
+import { sendPromptToAi } from "./impact/shared.js?v=3.9.0-pmap";
+import { renderPortfolioSection } from "./impact/portfolio.js?v=3.9.0-pmap";
 
 function skeletonHtml() {
   return `

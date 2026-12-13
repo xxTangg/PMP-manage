@@ -1,9 +1,9 @@
 /** 关联诊断 — 全公司 6 维共性雷区左图右钻视图 */
 
-import { state } from "../../state.js?v=3.8.2-loop";
-import { esc, fmtMoney, toWan } from "../../api.js?v=3.8.2-loop";
-import { renderSimpleRankingChart } from "../../charts.js?v=3.8.2-loop";
-import { DIM_META, DIM_ORDER, bindProjectPills, projectPillHtml, readableGapTitle } from "./shared.js?v=3.8.2-loop";
+import { state } from "../../state.js?v=3.9.0-pmap";
+import { esc, fmtMoney, toWan } from "../../api.js?v=3.9.0-pmap";
+import { renderSimpleRankingChart } from "../../charts.js?v=3.9.0-pmap";
+import { DIM_META, DIM_ORDER, bindProjectPills, projectPillHtml, readableGapTitle } from "./shared.js?v=3.9.0-pmap";
 
 function normalizePortfolioDimItems(dimKey, data) {
   if (dimKey === "cost") {

@@ -1,6 +1,6 @@
 /** 视图 6：制度口径、运行态规则活化工作台与管理字段配置 */
 
-import { state } from "../state.js?v=3.8.2-loop";
+import { state } from "../state.js?v=3.9.0-pmap";
 import {
   api,
   confirmAction,
@@ -9,7 +9,7 @@ import {
   ontologyRulesApi,
   refreshProjectsCache,
   toast,
-} from "../api.js?v=3.8.2-loop";
+} from "../api.js?v=3.9.0-pmap";
 
 const COMPILE_STATUS_META = {
   compiled_active: { label: "运行态已启用", cls: "badge-ok" },
@@ -20,6 +20,7 @@ const COMPILE_STATUS_META = {
 };
 
 let activeRuleFilter = "all";
+let cachedSwitchView = null;
 
 function ensureCompilerModal() {
   let modal = document.getElementById("modal-rule-compiler");
@@ -343,7 +344,10 @@ async function openRuleCompilerModal(ruleItem, onActivated) {
   syncActivateState();
 }
 
-export async function renderGovernanceView() {
+export async function renderGovernanceView(switchView) {
+  if (typeof switchView === "function") cachedSwitchView = switchView;
+  const el = document.getElementById("view-governance");
+
   const [metaRes, ruleStatuses] = await Promise.all([
     api("/api/meta"),
     ontologyRulesApi.listStatuses().catch(() => null),
@@ -352,7 +356,6 @@ export async function renderGovernanceView() {
   const fields = state.meta.management_fields || [];
   const gov = state.meta.rule_governance;
   const margins = state.meta.default_margin_by_business_type || {};
-  const el = document.getElementById("view-governance");
 
   const counts = ruleStatuses?.counts || { compiled_active: 0, native: 0, placeholder: 0, unformalized: 0, stale: 0 };
   const activeTotal = (counts.compiled_active || 0) + (counts.native || 0);
@@ -367,6 +370,10 @@ export async function renderGovernanceView() {
 
   el.innerHTML = `
     <div class="page-stack governance-page">
+      <div class="filter-bar filter-bar-spread">
+        <span class="muted" style="font-size:12.5px;">制度规则运行态活化、硬规则口径与可配置管理字段</span>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-gov-open-process-map">查看业务流程全景 →</button>
+      </div>
       ${
         ruleStatuses
           ? `<section class="data-panel" aria-label="制度规则运行态活化工作台">
@@ -558,6 +565,10 @@ export async function renderGovernanceView() {
       </details>
     </div>
   `;
+
+  el.querySelector("#btn-gov-open-process-map")?.addEventListener("click", () => {
+    if (typeof cachedSwitchView === "function") cachedSwitchView("process_map");
+  });
 
   el.querySelectorAll("[data-rule-filter]").forEach((btn) => {
     btn.addEventListener("click", () => {

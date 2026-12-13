@@ -1,9 +1,9 @@
 /** 单项目页签 2：经营账（回答五个核心经营问题：目标毛利 / 预计毛利 / 差额 / 利润减少原因 / 实际回款与节点核销） */
 
-import { alertBadge, api, esc, fmtMoney } from "../../api.js?v=3.8.2-loop";
-import { openVizDrawer } from "../../viz_drawer.js?v=3.8.2-loop";
-import { openCaseDrawer } from "../../case_drawer.js?v=3.8.2-loop";
-import { renderFinanceCard } from "./finance.js?v=3.8.2-loop";
+import { alertBadge, api, esc, fmtMoney } from "../../api.js?v=3.9.0-pmap";
+import { openVizDrawer } from "../../viz_drawer.js?v=3.9.0-pmap";
+import { openCaseDrawer } from "../../case_drawer.js?v=3.9.0-pmap";
+import { renderFinanceCard } from "./finance.js?v=3.9.0-pmap";
 
 function signedMoney(v) {
   if (v == null || Number.isNaN(Number(v))) return "—";

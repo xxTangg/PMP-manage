@@ -1,8 +1,8 @@
 /** 视图 5：决算与复盘归档页（附件 17：5 类利润偏差归因勾选 + AI 自动起草复盘摘要 + 归档封口校验） */
 
-import { state } from "../state.js?v=3.8.2-loop";
-import { api, confirmAction, esc, fmtMoney, getOperator, refreshProjectsCache, toast } from "../api.js?v=3.8.2-loop";
-import { renderMarkdown } from "../markdown.js?v=3.8.2-loop";
+import { state } from "../state.js?v=3.9.0-pmap";
+import { api, confirmAction, esc, fmtMoney, getOperator, refreshProjectsCache, toast } from "../api.js?v=3.9.0-pmap";
+import { renderMarkdown } from "../markdown.js?v=3.9.0-pmap";
 
 export async function renderSettlementView() {
   await refreshProjectsCache();

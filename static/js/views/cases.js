@@ -1,8 +1,8 @@
 /** 风险与督办中心：独立管理对象「经营问题 RiskCase」（待核实 → 处理中 → 待复核 → 已办结） */
 
-import { addDaysStr, state } from "../state.js?v=3.8.2-loop";
-import { alertBadge, api, esc, getOperator, refreshProjectsCache, toast } from "../api.js?v=3.8.2-loop";
-import { openCaseDrawer } from "../case_drawer.js?v=3.8.2-loop";
+import { addDaysStr, state } from "../state.js?v=3.9.0-pmap";
+import { alertBadge, api, esc, getOperator, refreshProjectsCache, toast } from "../api.js?v=3.9.0-pmap";
+import { openCaseDrawer } from "../case_drawer.js?v=3.9.0-pmap";
 
 const STATUS_TABS = ["待核实", "处理中", "待复核", "已办结"];
 

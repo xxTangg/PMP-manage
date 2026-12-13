@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from pmp.domain.ontology import Ontology, load_ontology
+from pmp.domain.ontology import Ontology, build_ontology_catalog, load_ontology
 from scripts.sync_ontology import _load_token, rebind_config
 
 
@@ -30,6 +30,28 @@ class TestOntologySyncAndBindings(unittest.TestCase):
         self.assertEqual(len(ont.rules), 35)
         self.assertEqual(len(ont.steps), 110)
         self.assertEqual(len(ont.handoffs), 26)
+
+    def test_build_ontology_catalog_covers_objects_processes_and_handoffs(self):
+        ont = load_ontology(ROOT)
+        catalog = build_ontology_catalog(ont)
+        s = catalog["summary"]
+        self.assertEqual(s["domain_name"], "项目管理")
+        self.assertEqual(s["object_count"], 25)
+        self.assertEqual(s["relationship_count"], 22)
+        self.assertEqual(s["rule_count"], 35)
+        self.assertEqual(s["process_count"], 10)
+        self.assertEqual(s["step_count"], 110)
+        self.assertEqual(s["handoff_count"], 26)
+        self.assertEqual(s["bound_handoff_count"], 18)
+        for proc in catalog["processes"]:
+            self.assertGreater(len(proc["lanes"]), 0)
+            self.assertGreater(proc["column_count"], 0)
+            self.assertEqual(len(proc["nodes"]), proc["step_count"])
+            for node in proc["nodes"]:
+                self.assertGreaterEqual(node["lane_index"], 0)
+                self.assertLess(node["lane_index"], len(proc["lanes"]))
+                self.assertGreaterEqual(node["col_index"], 0)
+                self.assertLess(node["col_index"], proc["column_count"])
 
     def test_ontology_rejects_stale_binding_references(self):
         bundle, bindings = _load_raw()

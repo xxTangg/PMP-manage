@@ -1,7 +1,7 @@
 /** 项目进度与回款节点甘特图 */
 
-import { esc, fmtMoney } from "../api.js?v=3.8.2-loop";
-import { disposeChart, initChart } from "./base.js?v=3.8.2-loop";
+import { esc, fmtMoney } from "../api.js?v=3.9.0-pmap";
+import { disposeChart, initChart } from "./base.js?v=3.9.0-pmap";
 
 const DAY = 86400000;
 const GANTT_COLORS = { plan: "#cbd5e1", done: "#16a34a", active: "#2563eb", late: "#f97316", severe: "#dc2626" };

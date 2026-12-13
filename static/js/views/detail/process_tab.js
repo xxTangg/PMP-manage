@@ -1,9 +1,9 @@
 /** 单项目页签 3：流程与进度（默认只呈现四件事：当前办理 / 被阻塞 / 缺件 / 下一步责任人；完整图谱与凭据按需展开） */
 
-import { esc } from "../../api.js?v=3.8.2-loop";
-import { renderProjectGanttChart } from "../../charts.js?v=3.8.2-loop";
-import { renderProcessIssueWorkspace } from "./process_issue_map.js?v=3.8.2-loop";
-import { renderLifecycleWorkspace } from "./lifecycle.js?v=3.8.2-loop";
+import { esc } from "../../api.js?v=3.9.0-pmap";
+import { renderProjectGanttChart } from "../../charts.js?v=3.9.0-pmap";
+import { renderProcessIssueWorkspace } from "./process_issue_map.js?v=3.9.0-pmap";
+import { renderLifecycleWorkspace } from "./lifecycle.js?v=3.9.0-pmap";
 
 export function renderProcessTab(container, detail, reload, switchView, openEvidenceSection = null) {
   const { project, metrics: m } = detail;

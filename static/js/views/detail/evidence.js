@@ -1,14 +1,14 @@
 /** 视角 3：数据依据与明细（装配区块并绑定表单/作废/复核事件） */
 
-import { state, todayStr } from "../../state.js?v=3.8.2-loop";
-import { api, confirmAction, esc, getOperator, refreshProjectsCache, toast } from "../../api.js?v=3.8.2-loop";
+import { state, todayStr } from "../../state.js?v=3.9.0-pmap";
+import { api, confirmAction, esc, getOperator, refreshProjectsCache, toast } from "../../api.js?v=3.9.0-pmap";
 import {
   buildCluesAndBaselinesHtml,
   buildInvoicesAndLaborHtml,
   buildMilestonesAndReceivablesHtml,
   buildPeriodAndSettlementHtml,
   buildProfileChangesLedgersHtml,
-} from "./evidence_sections.js?v=3.8.2-loop";
+} from "./evidence_sections.js?v=3.9.0-pmap";
 
 export function renderEvidencePerspective(container, detail, bl, reload) {
   const p = detail.project;

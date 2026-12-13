@@ -38,6 +38,14 @@ class DisableRuleRequest(BaseModel):
     reason: str = Field(default="停用运行态编译规则", max_length=200)
 
 
+from pmp.domain.ontology import build_ontology_catalog, load_ontology
+
+
+@router.get("/catalog")
+def get_ontology_catalog():
+    return build_ontology_catalog(load_ontology())
+
+
 @router.get("/status")
 def list_ontology_rule_statuses(request: Request):
     return request.app.state.container.queries.list_ontology_rule_statuses()

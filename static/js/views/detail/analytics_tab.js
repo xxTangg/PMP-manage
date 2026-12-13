@@ -1,10 +1,10 @@
 /** 独立视角：进度与财务（进度甘特图 / 钱去哪了与归因体检 / 未来 30-90 天撞线预警与六维风险雷达） */
 
-import { state } from "../../state.js?v=3.8.2-loop";
-import { api, esc } from "../../api.js?v=3.8.2-loop";
-import { renderProjectGanttChart, renderSixDimRadarChart } from "../../charts.js?v=3.8.2-loop";
-import { renderFinanceCard } from "./finance.js?v=3.8.2-loop";
-import { renderAiForecastResult } from "./forecast_ai.js?v=3.8.2-loop";
+import { state } from "../../state.js?v=3.9.0-pmap";
+import { api, esc } from "../../api.js?v=3.9.0-pmap";
+import { renderProjectGanttChart, renderSixDimRadarChart } from "../../charts.js?v=3.9.0-pmap";
+import { renderFinanceCard } from "./finance.js?v=3.9.0-pmap";
+import { renderAiForecastResult } from "./forecast_ai.js?v=3.9.0-pmap";
 
 export function renderAnalyticsTab(container, detail, forecast, reload, switchView, onJumpStage = null) {
   const { project, metrics: m } = detail;

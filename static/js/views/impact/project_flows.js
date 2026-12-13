@@ -1,7 +1,7 @@
-import { selectWorkflow, state } from "../../state.js?v=3.8.2-loop";
-import { alertBadge, esc } from "../../api.js?v=3.8.2-loop";
-import { mountCausalGraph, renderCausalEvidence, renderIssueChoices } from "../detail/causal_graph.js?v=3.8.2-loop";
-import { sendPromptToAi } from "./shared.js?v=3.8.2-loop";
+import { selectWorkflow, state } from "../../state.js?v=3.9.0-pmap";
+import { alertBadge, esc } from "../../api.js?v=3.9.0-pmap";
+import { mountCausalGraph, renderCausalEvidence, renderIssueChoices } from "../detail/causal_graph.js?v=3.9.0-pmap";
+import { sendPromptToAi } from "./shared.js?v=3.9.0-pmap";
 
 export function renderProjectSection(container, page, switchView, reloadView) {
   const { project_id: projectId, issue_chains: issues, causal_graphs: graphs, observed_correlations: correlations } = page;

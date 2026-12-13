@@ -1,10 +1,10 @@
 /** 单项目核心展示层：02 预警与问题清单 + 03 流程与问题关联图谱（解释「为什么错」与「按流程应该怎样」） */
 
-import { alertBadge, esc, fmtMoney } from "../../api.js?v=3.8.2-loop";
-import { operatingFindings, processHealth } from "../../project_summary.js?v=3.8.2-loop";
-import { mountCausalGraph } from "./causal_graph.js?v=3.8.2-loop";
-import { bindSwimlane, renderSwimlane } from "./swimlane.js?v=3.8.2-loop";
-import { bindBusinessPanorama, renderBusinessPanorama } from "./business_panorama.js?v=3.8.2-loop";
+import { alertBadge, esc, fmtMoney } from "../../api.js?v=3.9.0-pmap";
+import { operatingFindings, processHealth } from "../../project_summary.js?v=3.9.0-pmap";
+import { mountCausalGraph } from "./causal_graph.js?v=3.9.0-pmap";
+import { bindSwimlane, renderSwimlane } from "./swimlane.js?v=3.9.0-pmap";
+import { bindBusinessPanorama, renderBusinessPanorama } from "./business_panorama.js?v=3.9.0-pmap";
 
 const ALERT_RANK = { "红": 0, "橙": 1, "黄": 2, "蓝": 3, "未评估": 4 };
 const KIND_META = {

@@ -1,17 +1,17 @@
 /** 单项目工作区：固定 5 个 ERP 页签（项目概况 / 经营账 / 流程与进度 / 问题与整改 / 验收与决算） */
 
-import { selectWorkflow, state } from "../state.js?v=3.8.2-loop";
-import { alertBadge, api, esc, fmtMoney, refreshProjectsCache } from "../api.js?v=3.8.2-loop";
-import { projectVerdictParts } from "../project_summary.js?v=3.8.2-loop";
-import { openVizDrawer } from "../viz_drawer.js?v=3.8.2-loop";
-import { renderOverviewPerspective } from "./detail/overview.js?v=3.8.2-loop";
-import { renderLedgerTab } from "./detail/ledger_tab.js?v=3.8.2-loop";
-import { renderProcessTab } from "./detail/process_tab.js?v=3.8.2-loop";
-import { renderProjectCasesTab } from "./cases.js?v=3.8.2-loop";
-import { renderSettlementTab } from "./detail/settlement_tab.js?v=3.8.2-loop";
-import { renderChangesPerspective } from "./detail/changes.js?v=3.8.2-loop";
-import { renderEvidencePerspective } from "./detail/evidence.js?v=3.8.2-loop";
-import { renderAiDiagnosis } from "./detail/forecast_ai.js?v=3.8.2-loop";
+import { selectWorkflow, state } from "../state.js?v=3.9.0-pmap";
+import { alertBadge, api, esc, fmtMoney, refreshProjectsCache } from "../api.js?v=3.9.0-pmap";
+import { projectVerdictParts } from "../project_summary.js?v=3.9.0-pmap";
+import { openVizDrawer } from "../viz_drawer.js?v=3.9.0-pmap";
+import { renderOverviewPerspective } from "./detail/overview.js?v=3.9.0-pmap";
+import { renderLedgerTab } from "./detail/ledger_tab.js?v=3.9.0-pmap";
+import { renderProcessTab } from "./detail/process_tab.js?v=3.9.0-pmap";
+import { renderProjectCasesTab } from "./cases.js?v=3.9.0-pmap";
+import { renderSettlementTab } from "./detail/settlement_tab.js?v=3.9.0-pmap";
+import { renderChangesPerspective } from "./detail/changes.js?v=3.9.0-pmap";
+import { renderEvidencePerspective } from "./detail/evidence.js?v=3.9.0-pmap";
+import { renderAiDiagnosis } from "./detail/forecast_ai.js?v=3.9.0-pmap";
 
 const PROJECT_TABS = [
   { key: "overview", label: "项目概况" },

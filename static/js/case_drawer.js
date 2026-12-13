@@ -1,7 +1,7 @@
 /** 统一经营问题抽屉（全系统共用同一套问题详情：发生了什么 → 依据是什么 → 可能原因 → 唯一主操作与复核闭环） */
 
-import { addDaysStr, state } from "./state.js?v=3.8.2-loop";
-import { alertBadge, api, esc, fmtMoney, getOperator, toast } from "./api.js?v=3.8.2-loop";
+import { addDaysStr, state } from "./state.js?v=3.9.0-pmap";
+import { alertBadge, api, esc, fmtMoney, getOperator, toast } from "./api.js?v=3.9.0-pmap";
 
 let drawerHooks = {
   navigateToDetail: () => {},

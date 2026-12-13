@@ -6,7 +6,7 @@ export {
   renderDashboardForecastCharts,
   renderMonthlyTrendChart,
   renderOverdueClimbingChart,
-} from "./charts/dashboard.js?v=3.8.2-loop";
-export { renderProjectGanttChart } from "./charts/gantt.js?v=3.8.2-loop";
-export { orderBridgeItems, renderProfitBridgeChart } from "./charts/profit_bridge.js?v=3.8.2-loop";
-export { renderCostStructureChart, renderSimpleRankingChart, renderSixDimRadarChart } from "./charts/breakdown.js?v=3.8.2-loop";
+} from "./charts/dashboard.js?v=3.9.0-pmap";
+export { renderProjectGanttChart } from "./charts/gantt.js?v=3.9.0-pmap";
+export { orderBridgeItems, renderProfitBridgeChart } from "./charts/profit_bridge.js?v=3.9.0-pmap";
+export { renderCostStructureChart, renderSimpleRankingChart, renderSixDimRadarChart } from "./charts/breakdown.js?v=3.9.0-pmap";
