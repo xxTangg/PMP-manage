@@ -447,6 +447,58 @@ CREATE TABLE IF NOT EXISTS compiled_ontology_rules (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS risk_cases (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_no TEXT NOT NULL DEFAULT '',
+    project_id INTEGER NOT NULL,
+    business_key TEXT NOT NULL,
+    rule_family TEXT NOT NULL DEFAULT 'operating',
+    object_type TEXT NOT NULL DEFAULT 'project',
+    object_id TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT '经营风险',
+    alert_level TEXT NOT NULL DEFAULT '橙',
+    priority TEXT NOT NULL DEFAULT 'P2',
+    title TEXT NOT NULL,
+    confirmed_fact TEXT NOT NULL DEFAULT '',
+    missing_evidence TEXT NOT NULL DEFAULT '',
+    possible_causes TEXT NOT NULL DEFAULT '',
+    policy_clause TEXT NOT NULL DEFAULT '',
+    stage_key TEXT NOT NULL DEFAULT '',
+    stage_name TEXT NOT NULL DEFAULT '',
+    impact_amount REAL NOT NULL DEFAULT 0,
+    impact_days INTEGER NOT NULL DEFAULT 0,
+    impact_label TEXT NOT NULL DEFAULT '',
+    case_status TEXT NOT NULL DEFAULT '待核实',
+    task_status TEXT NOT NULL DEFAULT '待办理',
+    owner TEXT NOT NULL DEFAULT '',
+    co_owner TEXT NOT NULL DEFAULT '',
+    due_date TEXT NOT NULL DEFAULT '',
+    deliverable TEXT NOT NULL DEFAULT '',
+    action_plan TEXT NOT NULL DEFAULT '',
+    evidence_note TEXT NOT NULL DEFAULT '',
+    review_conclusion TEXT NOT NULL DEFAULT '',
+    first_seen_date TEXT NOT NULL DEFAULT '',
+    last_seen_date TEXT NOT NULL DEFAULT '',
+    reopen_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS case_reviews (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id INTEGER NOT NULL,
+    action TEXT NOT NULL,
+    reviewer TEXT NOT NULL DEFAULT '',
+    before_status TEXT NOT NULL DEFAULT '',
+    after_status TEXT NOT NULL DEFAULT '',
+    metric_snapshot_json TEXT NOT NULL DEFAULT '{}',
+    evidence_ref TEXT NOT NULL DEFAULT '',
+    comment TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (case_id) REFERENCES risk_cases(id) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_audit_project ON audit_logs(project_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_snapshot_project ON project_snapshots(project_id, snapshot_date, id);
 CREATE INDEX IF NOT EXISTS idx_contracts_project ON contracts(project_id, contract_type);
@@ -458,6 +510,9 @@ CREATE INDEX IF NOT EXISTS idx_clues_project ON extracted_clues(project_id, revi
 CREATE INDEX IF NOT EXISTS idx_invoice_trackings_project ON invoice_trackings(project_id, customer_flow_status, is_voided);
 CREATE INDEX IF NOT EXISTS idx_ai_triage_project_hash ON ai_triage_reports(project_id, fact_packet_hash, id DESC);
 CREATE INDEX IF NOT EXISTS idx_compiled_rules_rule_status ON compiled_ontology_rules(rule_id, status, id DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_risk_cases_biz_key ON risk_cases(project_id, business_key);
+CREATE INDEX IF NOT EXISTS idx_risk_cases_status ON risk_cases(case_status, alert_level, project_id);
+CREATE INDEX IF NOT EXISTS idx_case_reviews_case ON case_reviews(case_id, id DESC);
 PRAGMA user_version = 300;
 """
 

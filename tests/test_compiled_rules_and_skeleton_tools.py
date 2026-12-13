@@ -176,17 +176,17 @@ class TestCompiledRulesAndSkeletonToolsE2E(unittest.TestCase):
         ontology = load_ontology()
         self.assertEqual(statuses["total"], len(ontology.rules))
 
-        # 选择一条原生未形式化（unformalized）且绑定对象有真实投影实例的规则
+        # 选择一条尚未真实编译（placeholder）且绑定对象有真实投影实例的规则
         target_item = None
         ctx = None
         for item in statuses["items"]:
-            if item["compile_status"] == "unformalized" and item["bound_activities"]:
+            if item["compile_status"] == "placeholder" and item["bound_activities"]:
                 candidate_ctx = self.queries.get_rule_compilation_context(item["rule_id"])
                 if candidate_ctx["instance_count"] > 0 and candidate_ctx["allowed_fields"]:
                     target_item = item
                     ctx = candidate_ctx
                     break
-        self.assertIsNotNone(target_item, "应至少找到一条可验证的未形式化本体规则")
+        self.assertIsNotNone(target_item, "应至少找到一条可验证的未编译本体规则")
         assert target_item is not None and ctx is not None
 
         rule_id = target_item["rule_id"]

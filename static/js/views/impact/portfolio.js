@@ -1,9 +1,9 @@
 /** 关联诊断 — 全公司 6 维共性雷区左图右钻视图 */
 
-import { state } from "../../state.js?v=3.3.0-ontology";
-import { esc, fmtMoney, toWan } from "../../api.js?v=3.3.0-ontology";
-import { renderSimpleRankingChart } from "../../charts.js?v=3.4.4-radar";
-import { DIM_META, DIM_ORDER, bindProjectPills, projectPillHtml, readableGapTitle } from "./shared.js?v=3.3.0-ontology";
+import { state } from "../../state.js?v=3.8.2-loop";
+import { esc, fmtMoney, toWan } from "../../api.js?v=3.8.2-loop";
+import { renderSimpleRankingChart } from "../../charts.js?v=3.8.2-loop";
+import { DIM_META, DIM_ORDER, bindProjectPills, projectPillHtml, readableGapTitle } from "./shared.js?v=3.8.2-loop";
 
 function normalizePortfolioDimItems(dimKey, data) {
   if (dimKey === "cost") {
@@ -109,7 +109,7 @@ function renderPortfolioDimensionPanel(panelEl, dimKey, data, switchView) {
         <span class="badge badge-ok">全部正常</span>
       </div>
       <div class="data-panel-body">
-        <div class="corr-clear-strip">✓ 这一项目前干干净净，没有跨项目异常。</div>
+        <div class="corr-clear-strip">当前维度无跨项目异常记录。</div>
       </div>
     `;
     return;
@@ -171,7 +171,7 @@ function renderPortfolioDimensionPanel(panelEl, dimKey, data, switchView) {
       <div class="spot-detail-headline">${esc(item.headline)}</div>
       <p class="corr-plain-fact">${esc(item.conclusion)}</p>
       <div>
-        <div class="muted corr-inline-meta spot-detail-hint">点项目卡片，直接看它的卡点线路图：</div>
+        <div class="muted corr-inline-meta spot-detail-hint">涉及项目明细（点击进入项目分析）：</div>
         <div class="corr-pills">
           ${item.projects.map((p) => projectPillHtml(p.proj, p.extra, dimKey)).join("")}
         </div>
@@ -192,7 +192,6 @@ function renderPortfolioDimensionPanel(panelEl, dimKey, data, switchView) {
 }
 
 export function renderPortfolioSection(container, data, switchView) {
-  const s = data.summary || {};
   const counts = {
     cost: (data.systemic_cost_overruns || []).length,
     manager: (data.shared_manager_overload || []).length,
@@ -202,94 +201,17 @@ export function renderPortfolioSection(container, data, switchView) {
     inventory: (data.high_risk_inventory_projects || []).length,
   };
 
-  const cards = [
-    { key: "cost", count: counts.cost, label: DIM_META.cost.label, value: `${counts.cost} 个科目`, tone: "text-red", badge: "badge-红", sub: `合计超支 ${fmtMoney(s.systemic_cost_total_variance || 0)}` },
-    { key: "inventory", count: counts.inventory, label: DIM_META.inventory.label, value: `${counts.inventory} 个项目`, tone: "text-red", badge: "badge-红", sub: `压住资金 ${fmtMoney(s.high_risk_inventory_total_amount || 0)}` },
-    { key: "customer", count: counts.customer, label: DIM_META.customer.label, value: `${counts.customer} 家甲方`, tone: "text-red", badge: "badge-红", sub: "同客户多个项目逾期或预警" },
-    { key: "labor", count: counts.labor, label: DIM_META.labor.label, value: `${counts.labor} 条异常`, tone: "text-red", badge: "badge-红", sub: "单月分摊合计偏离 100%" },
-    { key: "manager", count: counts.manager, label: DIM_META.manager.label, value: `${counts.manager} 位经理`, tone: "text-orange", badge: "badge-橙", sub: "同时管 ≥2 项且含高风险" },
-    { key: "gaps", count: counts.gaps, label: DIM_META.gaps.label, value: `${counts.gaps} 类动作`, tone: "text-orange", badge: "badge-黄", sub: "多个项目重复漏做或超期" },
-  ];
-
-  const riskCards = cards.filter((c) => c.count > 0);
-  const normalCards = cards.filter((c) => c.count === 0);
-
+  const firstRiskDim = DIM_ORDER.find((key) => counts[key] > 0) || "cost";
   if (!DIM_ORDER.includes(state.impactPortfolioDim)) {
-    state.impactPortfolioDim = riskCards[0]?.key || "cost";
+    state.impactPortfolioDim = firstRiskDim;
   }
-  if (!state.impactPortfolioDimPinned && counts[state.impactPortfolioDim] === 0 && riskCards.length) {
-    state.impactPortfolioDim = riskCards[0].key;
+  if (!state.impactPortfolioDimPinned && counts[state.impactPortfolioDim] === 0) {
+    state.impactPortfolioDim = firstRiskDim;
   }
   const activeDim = state.impactPortfolioDim;
 
-  container.innerHTML = `
-    <section class="data-panel" aria-label="共性风险维度">
-      <div class="data-panel-header">
-        <div class="data-panel-title">共性风险维度</div>
-        <div class="data-panel-caption">选择维度，下钻查看涉及项目与处置线索</div>
-      </div>
-      <div class="data-panel-body">
-        ${
-          riskCards.length
-            ? `<div class="spot-grid" role="tablist" aria-label="当前有异常的共性维度">
-                ${riskCards
-                  .map((k) => {
-                    const selected = k.key === activeDim;
-                    return `
-                      <button type="button"
-                        class="spot-card ${selected ? "is-active" : ""}"
-                        role="tab"
-                        aria-selected="${selected}"
-                        data-dim="${k.key}">
-                        <span class="spot-card-head">
-                          <span>${esc(k.label)}</span>
-                          <span class="badge ${k.badge}">有异常</span>
-                        </span>
-                        <span class="spot-card-val ${k.tone}">${esc(k.value)}</span>
-                        <span class="spot-card-sub">${esc(k.sub)}</span>
-                      </button>
-                    `;
-                  })
-                  .join("")}
-              </div>`
-            : `<div class="corr-clear-strip">✓ 全公司 6 项共性体检全部正常，暂无跨项目系统性雷区。</div>`
-        }
-
-        ${
-          normalCards.length
-            ? `<div class="spot-normal-bar">
-                <span>✓ 其余 ${normalCards.length} 项目前正常</span>
-                <div class="spot-normal-chips">
-                  ${normalCards
-                    .map((k) => `<button type="button" class="filter-pill spot-normal-chip ${k.key === activeDim ? "is-active" : ""}" data-dim="${k.key}">${esc(k.label)}</button>`)
-                    .join("")}
-                </div>
-              </div>`
-            : ""
-        }
-      </div>
-    </section>
-
-    <section class="data-panel corr-dim-panel" id="impact-dim-panel"></section>
-  `;
-
+  // 6 维切换已收口至左侧「共性风险雷达」二级小导航，主内容区直接呈现聚焦排行图与项目下钻
+  container.innerHTML = `<section class="data-panel corr-dim-panel" id="impact-dim-panel"></section>`;
   const panelEl = container.querySelector("#impact-dim-panel");
-
-  const activateDim = (dim) => {
-    if (!dim || !DIM_META[dim]) return;
-    state.impactPortfolioDim = dim;
-    state.impactPortfolioDimPinned = true;
-    container.querySelectorAll("[data-dim]").forEach((el) => {
-      const hit = el.dataset.dim === dim;
-      el.classList.toggle("is-active", hit);
-      if (el.getAttribute("role") === "tab") el.setAttribute("aria-selected", String(hit));
-    });
-    renderPortfolioDimensionPanel(panelEl, dim, data, switchView);
-  };
-
-  container.querySelectorAll("[data-dim]").forEach((btn) => {
-    btn.addEventListener("click", () => activateDim(btn.dataset.dim));
-  });
-
   renderPortfolioDimensionPanel(panelEl, activeDim, data, switchView);
 }

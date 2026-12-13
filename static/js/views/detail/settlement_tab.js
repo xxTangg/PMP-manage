@@ -1,8 +1,8 @@
 /** 项目工作区 Tab 5：验收、决算复盘与阶段流转（收编原独立 settlement.js，所有状态推进集中一处） */
 
-import { state } from "../../state.js?v=3.3.0-ontology";
-import { api, confirmAction, esc, fmtMoney, getOperator, refreshProjectsCache, toast } from "../../api.js?v=3.3.0-ontology";
-import { renderMarkdown } from "../../markdown.js?v=3.3.0-ontology";
+import { state } from "../../state.js?v=3.8.2-loop";
+import { api, confirmAction, esc, fmtMoney, getOperator, refreshProjectsCache, toast } from "../../api.js?v=3.8.2-loop";
+import { renderMarkdown } from "../../markdown.js?v=3.8.2-loop";
 
 function renderOpportunityInitSection(p, bl) {
   const reqFields = (state.meta.management_fields || []).filter((f) => {

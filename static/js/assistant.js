@@ -1,8 +1,8 @@
 /** 右下角悬浮「AI 经营问数助手」（上下文感知 + 后端只读 Tool Calling，所有数字可溯源） */
 
-import { state } from "./state.js?v=3.3.0-ontology";
-import { api, esc, toast } from "./api.js?v=3.3.0-ontology";
-import { renderMarkdown } from "./markdown.js?v=3.3.0-ontology";
+import { state } from "./state.js?v=3.8.2-loop";
+import { api, esc, toast } from "./api.js?v=3.8.2-loop";
+import { renderMarkdown } from "./markdown.js?v=3.8.2-loop";
 
 const TOOL_LABELS = {
   get_dashboard: "全局驾驶舱 KPI",

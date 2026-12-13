@@ -1,6 +1,6 @@
 /** 共性风险雷达共享常量、项目直达胶囊与 AI 联动辅助 */
 
-import { esc } from "../../api.js?v=3.3.0-ontology";
+import { esc } from "../../api.js?v=3.8.2-loop";
 
 export const DIM_ORDER = ["cost", "manager", "gaps", "customer", "labor", "inventory"];
 

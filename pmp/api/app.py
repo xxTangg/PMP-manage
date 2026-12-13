@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from pmp.ai.client import AIServiceError
 from pmp.api.deps import AppContainer
-from pmp.api.routes import ai, dashboard, fields, imports, ontology_rules, projects, timesheets
+from pmp.api.routes import ai, cases, dashboard, fields, imports, ontology_rules, projects, timesheets
 from pmp.domain.config import RULE_ENGINE_VERSION
 from pmp.domain.rules import RuleViolationError
 from pmp.infra.database import DEFAULT_DB_PATH
@@ -59,6 +59,7 @@ def create_app(db_path: str = DEFAULT_DB_PATH, seed: bool = True) -> FastAPI:
 
     app.include_router(dashboard.router)
     app.include_router(projects.router)
+    app.include_router(cases.router)
     app.include_router(timesheets.router)
     app.include_router(fields.router)
     app.include_router(imports.router)

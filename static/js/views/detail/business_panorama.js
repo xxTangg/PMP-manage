@@ -1,12 +1,12 @@
 /** 整体业务全景流程图：复用统一正交流程图引擎（4 列拓扑 + 3 泳道 + 跨流程交接） */
 
-import { esc } from "../../api.js?v=3.3.0-ontology";
+import { esc } from "../../api.js?v=3.8.2-loop";
 import {
   bindFlowchartInteractions,
   renderFlowchartCanvas,
   roundedPolylinePath,
   routeOrthogonalEdge,
-} from "../../components/flowchart.js?v=3.4.3-pop";
+} from "../../components/flowchart.js?v=3.8.2-loop";
 
 const NODE_W = 160;
 const NODE_H = 56;

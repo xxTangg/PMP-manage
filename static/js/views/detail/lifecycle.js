@@ -1,11 +1,11 @@
 /** 已发布本体流程、经营对象和本地凭据。 */
 
-import { selectWorkflow, state } from "../../state.js?v=3.3.0-ontology";
-import { api, esc, fmtMoney, getOperator, refreshProjectsCache, toast } from "../../api.js?v=3.3.0-ontology";
-import { processHealth } from "../../project_summary.js?v=3.3.0-ontology";
-import { mountCausalGraph, renderCausalEvidence, renderIssueChoices, sourceLinks } from "./causal_graph.js?v=3.4.3-pop";
-import { bindSwimlane, renderSwimlane } from "./swimlane.js?v=3.4.3-pop";
-import { bindBusinessPanorama, renderBusinessPanorama } from "./business_panorama.js?v=3.4.3-pop";
+import { selectWorkflow, state } from "../../state.js?v=3.8.2-loop";
+import { api, esc, fmtMoney, getOperator, refreshProjectsCache, toast } from "../../api.js?v=3.8.2-loop";
+import { processHealth } from "../../project_summary.js?v=3.8.2-loop";
+import { mountCausalGraph, renderCausalEvidence, renderIssueChoices, sourceLinks } from "./causal_graph.js?v=3.8.2-loop";
+import { bindSwimlane, renderSwimlane } from "./swimlane.js?v=3.8.2-loop";
+import { bindBusinessPanorama, renderBusinessPanorama } from "./business_panorama.js?v=3.8.2-loop";
 
 function evidenceFields(check, projectId, milestones, contracts, scope) {
   const evidences = check.evidences || [];
@@ -302,55 +302,75 @@ export function renderLifecycleWorkspace(card, detail, reload, switchView, openE
   const issueBelongsToLane = Boolean(issue && issue.process_id === lane.id);
   const effectiveView = view === "causal" && hasGraphForCurrentIssue ? "causal" : "swimlane";
 
+  const wasDiagramOpen = Boolean(card.querySelector("#lc-diagram-disclosure")?.open);
+
   card.innerHTML = `
-    <div class="data-panel-header"><h2 class="data-panel-title">卡点归因与凭据核验</h2>
-      <span class="data-panel-caption">截至 <time>${esc(lifecycle.as_of_date)}</time></span></div>
+    <div class="data-panel-header">
+      <div>
+        <h2 class="data-panel-title">凭据核验与活动明细</h2>
+        <p class="muted detail-flush detail-caption">聚焦当前环节的业务实例、原件凭据上传与制度规则校验（流程全景与因果图可在「体检总览」直接查看）</p>
+      </div>
+      <span class="data-panel-caption">截至 <time>${esc(lifecycle.as_of_date)}</time></span>
+    </div>
     <div class="detail-panel-body lc-workspace">
-      ${renderBusinessPanorama(detail, lane.id, active.key, processHealthById)}
-
-      <section class="wf-focus-card" aria-label="当前卡点聚焦流程图">
-        <div class="wf-focus-header">
-          <div>
-            <h3 class="wf-focus-title">${issue ? "当前卡点流程图" : "当前流程明细图"}</h3>
-            <p class="wf-focus-sub">
-              所属流程：<strong>${esc(lane.name)}</strong> · 聚焦节点：<strong>${esc(active.name)}</strong>（${esc(active.owner_role || "待核定")}）
-            </p>
-          </div>
-          <div class="workflow-visual-toolbar">
-            <div class="workflow-view-switch" role="group" aria-label="切换卡点视图">
-              ${hasGraphForCurrentIssue ? `<button type="button" class="btn btn-ghost" data-workflow-view="causal" aria-pressed="${effectiveView === "causal"}">卡点阻塞流程图</button>` : ""}
-              <button type="button" class="btn btn-ghost" data-workflow-view="swimlane" aria-pressed="${effectiveView === "swimlane"}">子流程角色泳道</button>
-            </div>
-            ${effectiveView === "causal" ? '<button type="button" class="btn btn-secondary btn-sm" data-workflow-center-lane>展开所属角色泳道</button>' : ""}
-          </div>
-        </div>
-
-        <div class="wf-focus-choices" aria-label="${issue ? "优先处理卡点" : "当前待办"}">
-          <div class="wf-focus-choices-label">${issue ? `优先处理卡点（${issues.length}）` : "当前待办"}</div>
-          ${issue ? renderIssueChoices(issues, issue.id, 3, wasExpanded || issues.indexOf(issue) >= 3) :
-            todos.length ? `<div class="workflow-choices">${todos.map((todo) => `<button type="button"
-              class="workflow-choice" data-workflow-todo="${esc(todo.activity)}" aria-pressed="${todo.activity === active.key}">
-              <strong>${esc(todo.title)}</strong><span>${esc(todo.owner)}</span>
-              ${todo.inputs.length ? `<small>需准备 ${esc(todo.inputs.join("、"))}</small>` : ""}</button>`).join("")}</div>`
-            : '<p class="muted">当前没有待办理的活动，点击上方全景图任意流程可查看其角色泳道。</p>'}
-        </div>
-
-        <div class="workflow-visual" aria-label="流程可视化">
-          ${effectiveView === "causal" ? '<div data-causal-slot></div>' : `
-            <select class="compact-select workflow-process-picker" data-workflow-process-picker aria-label="选择工作流程">
-              ${swimlanes.map((process) => {
-                const { issues: count } = processHealthById.get(process.id);
-                return `<option value="${esc(process.id)}" ${process.id === lane.id ? "selected" : ""}>
-                  ${esc(process.name)}${count ? ` · ${count} 项关注` : ""}</option>`;
-              }).join("")}
-            </select>
-            ${!issueBelongsToLane && issue ? `<div class="wf-lane-hint muted">当前正在查看「${esc(lane.name)}」完整角色泳道 · 点击上方卡点卡片可随时回到阻塞因果图</div>` : ""}
-            ${renderSwimlane(lane, active.key)}`}
-        </div>
-      </section>
+      <div class="wf-focus-choices" aria-label="${issue ? "按卡点快速切换环节" : "当前待办"}">
+        <div class="wf-focus-choices-label">${issue ? `快速切换卡点环节（${issues.length}）` : "当前待办环节"}</div>
+        ${issue ? renderIssueChoices(issues, issue.id, 3, wasExpanded || issues.indexOf(issue) >= 3) :
+          todos.length ? `<div class="workflow-choices">${todos.map((todo) => `<button type="button"
+            class="workflow-choice" data-workflow-todo="${esc(todo.activity)}" aria-pressed="${todo.activity === active.key}">
+            <strong>${esc(todo.title)}</strong><span>${esc(todo.owner)}</span>
+            ${todo.inputs.length ? `<small>需准备 ${esc(todo.inputs.join("、"))}</small>` : ""}</button>`).join("")}</div>`
+          : `<div class="row-actions">
+              <select class="compact-select workflow-process-picker" data-workflow-process-picker aria-label="选择工作流程">
+                ${swimlanes.map((process) => {
+                  const { issues: count } = processHealthById.get(process.id);
+                  return `<option value="${esc(process.id)}" ${process.id === lane.id ? "selected" : ""}>
+                    ${esc(process.name)}${count ? ` · ${count} 项关注` : ""}</option>`;
+                }).join("")}
+              </select>
+            </div>`}
+      </div>
 
       ${activityDetail(active, node, detail, selection, graph)}
       ${unresolvedPayments(detail)}
+
+      <details class="compact-disclosure" id="lc-diagram-disclosure" ${wasDiagramOpen ? "open" : ""}>
+        <summary>展开完整流程全景图与角色泳道对照（${esc(lane.name)}）</summary>
+        <div class="lc-workspace detail-spaced-top">
+          ${renderBusinessPanorama(detail, lane.id, active.key, processHealthById)}
+
+          <section class="wf-focus-card" aria-label="当前卡点聚焦流程图">
+            <div class="wf-focus-header">
+              <div>
+                <h3 class="wf-focus-title">${issue ? "当前卡点流程图" : "当前流程明细图"}</h3>
+                <p class="wf-focus-sub">
+                  所属流程：<strong>${esc(lane.name)}</strong> · 聚焦节点：<strong>${esc(active.name)}</strong>（${esc(active.owner_role || "待核定")}）
+                </p>
+              </div>
+              <div class="workflow-visual-toolbar">
+                <div class="workflow-view-switch" role="group" aria-label="切换卡点视图">
+                  ${hasGraphForCurrentIssue ? `<button type="button" class="btn btn-ghost" data-workflow-view="causal" aria-pressed="${effectiveView === "causal"}">卡点阻塞流程图</button>` : ""}
+                  <button type="button" class="btn btn-ghost" data-workflow-view="swimlane" aria-pressed="${effectiveView === "swimlane"}">子流程角色泳道</button>
+                </div>
+                ${effectiveView === "causal" ? '<button type="button" class="btn btn-secondary btn-sm" data-workflow-center-lane>展开所属角色泳道</button>' : ""}
+              </div>
+            </div>
+
+            <div class="workflow-visual" aria-label="流程可视化">
+              ${effectiveView === "causal" ? '<div data-causal-slot></div>' : `
+                <select class="compact-select workflow-process-picker" data-workflow-process-picker aria-label="选择工作流程">
+                  ${swimlanes.map((process) => {
+                    const { issues: count } = processHealthById.get(process.id);
+                    return `<option value="${esc(process.id)}" ${process.id === lane.id ? "selected" : ""}>
+                      ${esc(process.name)}${count ? ` · ${count} 项关注` : ""}</option>`;
+                  }).join("")}
+                </select>
+                ${!issueBelongsToLane && issue ? `<div class="wf-lane-hint muted">当前正在查看「${esc(lane.name)}」完整角色泳道 · 点击上方卡点卡片可随时回到阻塞因果图</div>` : ""}
+                ${renderSwimlane(lane, active.key)}`}
+            </div>
+          </section>
+        </div>
+      </details>
     </div>`;
 
   bindBusinessPanorama(card, detail, lane.id);

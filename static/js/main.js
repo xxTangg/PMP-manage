@@ -1,20 +1,54 @@
-/** 前端入口引导：Hash 路由、上下文返回栈、全局 ⌘K 项目速查与实时风险角标 */
+/** 前端入口引导：稳定 5+1 ERP 导航、角色视角切换、统一问题抽屉、Hash 路由与全局 ⌘K 项目速查 */
 
-import { selectWorkflow, state, VIEW_META } from "./state.js?v=3.3.0-ontology";
-import { alertBadge, api, esc, refreshProjectsCache, toast } from "./api.js?v=3.3.0-ontology";
-import { initAnomalyDrawer, openAnomalyDrawer } from "./anomaly_drawer.js?v=3.3.0-ontology";
-import { initAIAssistant, refreshAIAssistantContext } from "./assistant.js?v=3.3.0-ontology";
-import { setupAIBriefingModal, setupNewProjectModal } from "./modals.js?v=3.3.0-ontology";
-import { renderDashboard } from "./views/dashboard.js?v=3.3.0-ontology";
-import { renderImportsView } from "./views/imports.js?v=3.3.0-ontology";
-import { renderProjectsList } from "./views/projects.js?v=3.3.0-ontology";
-import { renderProjectDetail } from "./views/detail.js?v=3.3.0-ontology";
-import { renderImpactGraphView } from "./views/impact_graph.js?v=3.3.0-ontology";
-import { renderGovernanceView } from "./views/governance.js?v=3.3.0-ontology";
+import { ROLE_PRESETS, selectWorkflow, state, VIEW_META } from "./state.js?v=3.8.2-loop";
+import { alertBadge, api, esc, refreshProjectsCache, toast } from "./api.js?v=3.8.2-loop";
+import { initAnomalyDrawer, openAnomalyDrawer } from "./anomaly_drawer.js?v=3.8.2-loop";
+import { initCaseDrawer } from "./case_drawer.js?v=3.8.2-loop";
+import { initAIAssistant, refreshAIAssistantContext } from "./assistant.js?v=3.8.2-loop";
+import { setupAIBriefingModal, setupNewProjectModal } from "./modals.js?v=3.8.2-loop";
+import { renderDashboard } from "./views/dashboard.js?v=3.8.2-loop";
+import { renderProjectsList } from "./views/projects.js?v=3.8.2-loop";
+import { renderCasesView, syncCasesSidebarBadge } from "./views/cases.js?v=3.8.2-loop";
+import { renderAnalyticsCenter } from "./views/analytics_center.js?v=3.8.2-loop";
+import { renderProjectDetail } from "./views/detail.js?v=3.8.2-loop";
+import { renderImportsView } from "./views/imports.js?v=3.8.2-loop";
+import { renderGovernanceView } from "./views/governance.js?v=3.8.2-loop";
 
-const GLOBAL_VIEWS = new Set(["dashboard", "projects", "impact", "governance"]);
-const VALID_DETAIL_TABS = new Set(["overview", "attribution", "rectification", "changes", "settlement"]);
+const GLOBAL_VIEWS = new Set(["dashboard", "projects", "cases", "analytics", "imports", "governance"]);
+const VALID_DETAIL_TABS = new Set(["overview", "ledger", "process", "issues", "settlement"]);
+const VALID_ANALYTICS_TABS = new Set(["profit", "cash", "delivery", "trend"]);
 const VALID_IMPORT_TABS = new Set(["grid", "upload", "timesheet"]);
+
+const LEGACY_DETAIL_TAB_MAP = {
+  analytics: "ledger",
+  attribution: "process",
+  rectification: "issues",
+  changes: "overview",
+};
+
+const SUB_TITLE_MAP = {
+  dashboard: { focus: "工作台 / 重点项目", todo: "工作台 / 我的待办" },
+  cases: {
+    "待核实": "风险与督办 / 待核实",
+    "处理中": "风险与督办 / 处理中",
+    "待复核": "风险与督办 / 待复核",
+    "已办结": "风险与督办 / 已办结",
+  },
+  analytics: {
+    profit: "经营分析 / 盈利与成本",
+    cash: "经营分析 / 回款与资金",
+    delivery: "经营分析 / 交付与资源",
+    trend: "经营分析 / 趋势与对标",
+  },
+  detail: {
+    overview: "项目管理 / 项目概况",
+    ledger: "项目管理 / 经营账",
+    process: "项目管理 / 流程与进度",
+    issues: "项目管理 / 问题与整改",
+    settlement: "项目管理 / 验收与决算",
+  },
+  imports: { grid: "数据中心 / 在线填报", upload: "数据中心 / 批量导入", timesheet: "数据中心 / 工时与分摊" },
+};
 
 let suppressHashSync = false;
 
@@ -36,9 +70,23 @@ export function updateSidebarBadges() {
   }
 }
 
+function syncSidebarActiveState() {
+  const view = state.currentView;
+  const navHighlight = view === "detail" ? "projects" : view;
+  document.querySelectorAll(".nav-item[data-view]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.view === navHighlight);
+  });
+}
+
 function buildHashForState() {
   if (state.currentView === "detail" && state.selectedProjectId) {
     return `#/projects/${state.selectedProjectId}/${state.detailTab || "overview"}`;
+  }
+  if (state.currentView === "dashboard") {
+    return state.workbenchTab === "todo" ? "#/dashboard/todo" : "#/dashboard/focus";
+  }
+  if (state.currentView === "analytics") {
+    return `#/analytics/${state.analyticsTab || "profit"}`;
   }
   if (state.currentView === "imports") {
     return `#/imports/${state.importsSubTab || "grid"}`;
@@ -62,8 +110,23 @@ function parseHashRoute(rawHash) {
   if (!clean) return { view: "dashboard" };
   const parts = clean.split("/").filter(Boolean);
   if (parts[0] === "projects" && parts[1] && /^\d+$/.test(parts[1])) {
-    const tab = VALID_DETAIL_TABS.has(parts[2]) ? parts[2] : "overview";
+    const rawTab = parts[2] || "overview";
+    const mapped = LEGACY_DETAIL_TAB_MAP[rawTab] || rawTab;
+    const tab = VALID_DETAIL_TABS.has(mapped) ? mapped : "overview";
     return { view: "detail", projectId: Number(parts[1]), detailTab: tab };
+  }
+  if (parts[0] === "dashboard") {
+    if (parts[1] === "analytics") return { view: "analytics", analyticsTab: "trend" };
+    return { view: "dashboard", workbenchTab: parts[1] === "todo" ? "todo" : "focus" };
+  }
+  if (parts[0] === "impact") {
+    const dim = parts[1];
+    const tab = dim === "customer" ? "cash" : ["labor", "manager", "gaps"].includes(dim) ? "delivery" : "profit";
+    return { view: "analytics", analyticsTab: tab, impactDim: dim };
+  }
+  if (parts[0] === "analytics") {
+    const tab = VALID_ANALYTICS_TABS.has(parts[1]) ? parts[1] : "profit";
+    return { view: "analytics", analyticsTab: tab };
   }
   if (parts[0] === "imports") {
     const sub = VALID_IMPORT_TABS.has(parts[1]) ? parts[1] : "grid";
@@ -79,13 +142,26 @@ function updateTopbarBackButton() {
   const btn = document.getElementById("topbar-back-btn");
   const label = document.getElementById("topbar-back-label");
   if (!btn || !label) return;
-  if (GLOBAL_VIEWS.has(state.currentView)) {
+  if (state.currentView !== "detail") {
     btn.classList.add("hidden");
     return;
   }
-  const ctx = state.returnContext || { view: "dashboard", label: "经营驾驶舱" };
+  const ctx = state.returnContext || { view: "projects", label: "项目管理" };
   label.textContent = `返回${ctx.label}`;
   btn.classList.remove("hidden");
+}
+
+function updateTopbarHeading() {
+  const view = state.currentView;
+  let title = (VIEW_META[view] && VIEW_META[view][0]) || "工作台";
+  if (view === "dashboard") title = SUB_TITLE_MAP.dashboard[state.workbenchTab] || title;
+  else if (view === "cases") title = SUB_TITLE_MAP.cases[state.casesStatusTab] || title;
+  else if (view === "analytics") title = SUB_TITLE_MAP.analytics[state.analyticsTab] || title;
+  else if (view === "detail") title = SUB_TITLE_MAP.detail[state.detailTab] || title;
+  else if (view === "imports") title = SUB_TITLE_MAP.imports[state.importsSubTab] || title;
+  document.getElementById("page-title").textContent = title;
+  const subtitle = document.getElementById("page-subtitle");
+  if (subtitle) subtitle.hidden = true;
 }
 
 function defaultLabelForView(viewName, projectId) {
@@ -93,11 +169,10 @@ function defaultLabelForView(viewName, projectId) {
     const hit = (state.projectsCache || []).find((x) => x.project.id === Number(projectId));
     return hit ? `「${hit.project.name}」` : "项目工作区";
   }
-  return (VIEW_META[viewName] && VIEW_META[viewName][0]) || "经营驾驶舱";
+  return (VIEW_META[viewName] && VIEW_META[viewName][0]) || "工作台";
 }
 
 export function switchView(viewName, projectId, opts = {}) {
-  // 兼容旧视图别名：决算收编至项目工作区 Tab 5，工时补录收编至数据更新 Tab 3
   let targetView = viewName;
   const nextOpts = { ...opts };
   if (targetView === "settlement") {
@@ -106,10 +181,15 @@ export function switchView(viewName, projectId, opts = {}) {
   } else if (targetView === "timesheet") {
     targetView = "imports";
     nextOpts.importsSubTab = "timesheet";
+  } else if (targetView === "impact") {
+    targetView = "analytics";
   }
 
-  // 记录来源上下文，支持面包屑一键返回
-  if (!GLOBAL_VIEWS.has(targetView)) {
+  if (nextOpts.detailTab && LEGACY_DETAIL_TAB_MAP[nextOpts.detailTab]) {
+    nextOpts.detailTab = LEGACY_DETAIL_TAB_MAP[nextOpts.detailTab];
+  }
+
+  if (targetView === "detail") {
     if (nextOpts.fromView) {
       state.returnContext = {
         view: nextOpts.fromView,
@@ -117,12 +197,12 @@ export function switchView(viewName, projectId, opts = {}) {
         projectId: nextOpts.fromProjectId || null,
         detailTab: nextOpts.fromDetailTab || null,
       };
-    } else if (!nextOpts.preserveReturn && state.currentView !== targetView) {
+    } else if (!nextOpts.preserveReturn && state.currentView !== "detail") {
       state.returnContext = {
         view: state.currentView,
         label: defaultLabelForView(state.currentView, state.selectedProjectId),
-        projectId: state.currentView === "detail" ? state.selectedProjectId : null,
-        detailTab: state.currentView === "detail" ? state.detailTab : null,
+        projectId: null,
+        detailTab: null,
       };
     }
   } else {
@@ -131,41 +211,30 @@ export function switchView(viewName, projectId, opts = {}) {
 
   state.currentView = targetView;
 
-  if (nextOpts.detailTab && VALID_DETAIL_TABS.has(nextOpts.detailTab)) {
-    state.detailTab = nextOpts.detailTab;
+  if (nextOpts.workbenchTab) state.workbenchTab = nextOpts.workbenchTab;
+  if (nextOpts.analyticsTab && VALID_ANALYTICS_TABS.has(nextOpts.analyticsTab)) state.analyticsTab = nextOpts.analyticsTab;
+  if (nextOpts.impactDim) {
+    state.impactPortfolioDim = nextOpts.impactDim;
+    state.impactPortfolioDimPinned = true;
   }
-  if (nextOpts.importsSubTab && VALID_IMPORT_TABS.has(nextOpts.importsSubTab)) {
-    state.importsSubTab = nextOpts.importsSubTab;
-  }
+  if (nextOpts.detailTab && VALID_DETAIL_TABS.has(nextOpts.detailTab)) state.detailTab = nextOpts.detailTab;
+  if (nextOpts.importsSubTab && VALID_IMPORT_TABS.has(nextOpts.importsSubTab)) state.importsSubTab = nextOpts.importsSubTab;
   if (projectId && Number(projectId) !== state.selectedProjectId) {
     if (state.workflowSelection.projectId !== Number(projectId)) selectWorkflow(Number(projectId));
     state.selectedProjectId = Number(projectId);
   }
 
-  // 侧边栏高亮：在单项目页高亮「项目台账」或来源全局视图，避免无高亮状态
-  const activeNavView = GLOBAL_VIEWS.has(targetView)
-    ? targetView
-    : (state.returnContext && GLOBAL_VIEWS.has(state.returnContext.view) ? state.returnContext.view : "projects");
-
-  document.querySelectorAll(".nav-item").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.view === activeNavView);
-  });
   document.querySelectorAll(".view-section").forEach((sec) => {
     sec.classList.toggle("active", sec.id === "view-" + targetView);
   });
 
-  const meta = VIEW_META[targetView] || ["", ""];
-  document.getElementById("page-title").textContent = meta[0];
-  const subtitle = document.getElementById("page-subtitle");
-  subtitle.hidden = targetView === "dashboard" || targetView === "detail";
-  subtitle.textContent = meta[1];
+  syncSidebarActiveState();
+  updateTopbarHeading();
+  updateTopbarBackButton();
 
-  const gotoImpBtn = document.getElementById("btn-goto-imports");
-  if (gotoImpBtn) gotoImpBtn.hidden = targetView === "imports" || targetView === "detail";
   const briefingBtn = document.getElementById("btn-open-ai-briefing");
   if (briefingBtn) briefingBtn.hidden = targetView === "detail";
 
-  updateTopbarBackButton();
   if (!nextOpts.skipHash) syncHash();
   refreshAIAssistantContext();
   renderCurrentView();
@@ -174,12 +243,15 @@ export function switchView(viewName, projectId, opts = {}) {
 export async function renderCurrentView() {
   try {
     if (state.currentView === "dashboard") await renderDashboard(switchView);
-    else if (state.currentView === "imports") await renderImportsView(switchView);
     else if (state.currentView === "projects") await renderProjectsList(switchView);
+    else if (state.currentView === "cases") await renderCasesView(switchView);
+    else if (state.currentView === "analytics") await renderAnalyticsCenter(switchView);
     else if (state.currentView === "detail") await renderProjectDetail(switchView);
-    else if (state.currentView === "impact") await renderImpactGraphView(switchView);
+    else if (state.currentView === "imports") await renderImportsView(switchView);
     else if (state.currentView === "governance") await renderGovernanceView();
     updateSidebarBadges();
+    syncSidebarActiveState();
+    updateTopbarHeading();
     updateTopbarBackButton();
     refreshAIAssistantContext();
   } catch (err) {
@@ -224,6 +296,8 @@ function setupGlobalSearchAndShortcuts() {
       return (
         String(p.name || "").toLowerCase().includes(q) ||
         String(p.project_code || "").toLowerCase().includes(q) ||
+        String(p.customer_name || "").toLowerCase().includes(q) ||
+        String(p.contract_no || "").toLowerCase().includes(q) ||
         String(p.project_manager || "").toLowerCase().includes(q) ||
         String(p.branch || "").toLowerCase().includes(q)
       );
@@ -241,7 +315,7 @@ function setupGlobalSearchAndShortcuts() {
           <div class="global-search-item ${idx === 0 ? "is-active" : ""}" role="option" aria-selected="${idx === 0}" data-gs-pid="${p.id}">
             <div class="global-search-item-main">
               <div class="global-search-item-title">${esc(p.name)}</div>
-              <div class="global-search-item-sub">${esc(p.project_code || "待编号")} · ${esc(p.project_manager)} · ${esc(p.branch)}</div>
+              <div class="global-search-item-sub">${esc(p.project_code || "待编号")} · ${esc(p.customer_name || "")} · ${esc(p.project_manager)}</div>
             </div>
             <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
               ${alertBadge(m.overall_alert_level)}
@@ -261,9 +335,8 @@ function setupGlobalSearchAndShortcuts() {
       dropdown.querySelectorAll("[data-gs-anom]").forEach((btn) => {
         btn.addEventListener("click", (e) => {
           e.stopPropagation();
-          const pid = Number(btn.dataset.gsAnom);
           hideDropdown();
-          openAnomalyDrawer(pid);
+          openAnomalyDrawer(Number(btn.dataset.gsAnom));
         });
       });
     }
@@ -308,18 +381,40 @@ function setupGlobalSearchAndShortcuts() {
         input.blur();
         return;
       }
-      // 模态弹窗（新建项目 / AI 简报 / 规则编译器 / 确认框）各自管理 Escape，避免绕过未保存确认或中断流式请求
       const aiPanel = document.getElementById("panel-ai-assistant");
       if (aiPanel && !aiPanel.classList.contains("hidden")) aiPanel.classList.add("hidden");
     }
   });
 }
 
+function setupSidebarNavigation() {
+  document.querySelectorAll(".nav-item[data-view]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.view;
+      if (target === "imports") state.importTargetProject = null;
+      switchView(target);
+    });
+  });
+
+  const roleSelect = document.getElementById("global-role-select");
+  if (roleSelect) {
+    roleSelect.value = ROLE_PRESETS[state.userRole] ? state.userRole : "executive";
+    roleSelect.addEventListener("change", () => {
+      state.userRole = roleSelect.value;
+      localStorage.setItem("pmp_user_role", state.userRole);
+      const preset = ROLE_PRESETS[state.userRole] || ROLE_PRESETS.executive;
+      state.workbenchTab = preset.defaultTab;
+      toast(`已切换至「${preset.label}」视角`, "info");
+      if (state.currentView === "dashboard") renderDashboard(switchView);
+    });
+  }
+}
+
 async function boot() {
   state.meta = await api("/api/meta");
   const badge = document.getElementById("sidebar-rule-badge");
   if (badge && state.meta && state.meta.rule_version) {
-    badge.textContent = `体检口径 v${state.meta.rule_version}`;
+    badge.textContent = `核算口径 v${state.meta.rule_version}`;
   }
 
   const deskOp = document.getElementById("global-operator");
@@ -340,26 +435,25 @@ async function boot() {
   syncOp(deskOp, mobOp);
   syncOp(mobOp, deskOp);
 
-  setupNewProjectModal((pid) => switchView("detail", pid, { detailTab: "overview", fromView: "projects", fromLabel: "项目台账" }));
+  setupNewProjectModal((pid) => switchView("detail", pid, { detailTab: "overview", fromView: "projects", fromLabel: "项目管理" }));
   setupAIBriefingModal();
   initAIAssistant();
   initAnomalyDrawer({
     navigateToDetail: (pid, tab = "overview") => switchView("detail", pid, { detailTab: tab }),
     afterMutate: () => renderCurrentView(),
   });
+  initCaseDrawer({
+    navigateToDetail: (pid, tab = "overview", stageKey = null) => {
+      if (stageKey) selectWorkflow(pid, { activity: stageKey, view: "swimlane" });
+      switchView("detail", pid, { detailTab: tab });
+    },
+    afterMutate: () => renderCurrentView(),
+  });
   setupGlobalSearchAndShortcuts();
-
-  document.querySelectorAll(".nav-item[data-view]").forEach((btn) => {
-    btn.addEventListener("click", () => switchView(btn.dataset.view));
-  });
-
-  document.getElementById("btn-goto-imports")?.addEventListener("click", () => {
-    state.importTargetProject = null;
-    switchView("imports", null, { importsSubTab: "grid" });
-  });
+  setupSidebarNavigation();
 
   document.getElementById("topbar-back-btn")?.addEventListener("click", () => {
-    const ctx = state.returnContext || { view: "dashboard" };
+    const ctx = state.returnContext || { view: "projects" };
     switchView(ctx.view, ctx.projectId || null, {
       detailTab: ctx.detailTab || undefined,
       preserveReturn: false,
@@ -368,6 +462,7 @@ async function boot() {
 
   document.getElementById("btn-refresh")?.addEventListener("click", async () => {
     state.impactPortfolioCache = null;
+    state.casesCache = null;
     await refreshProjectsCache();
     renderCurrentView();
     toast("数据已刷新", "info");
@@ -377,6 +472,9 @@ async function boot() {
     if (suppressHashSync) return;
     const route = parseHashRoute(window.location.hash);
     switchView(route.view, route.projectId, {
+      workbenchTab: route.workbenchTab,
+      analyticsTab: route.analyticsTab,
+      impactDim: route.impactDim,
       detailTab: route.detailTab,
       importsSubTab: route.importsSubTab,
       skipHash: true,
@@ -387,8 +485,17 @@ async function boot() {
   await refreshProjectsCache();
   updateSidebarBadges();
 
+  // 预加载经营问题角标
+  api("/api/cases").then((res) => {
+    state.casesCache = res;
+    syncCasesSidebarBadge(res.counts);
+  }).catch(() => {});
+
   const initialRoute = parseHashRoute(window.location.hash);
   switchView(initialRoute.view, initialRoute.projectId, {
+    workbenchTab: initialRoute.workbenchTab,
+    analyticsTab: initialRoute.analyticsTab,
+    impactDim: initialRoute.impactDim,
     detailTab: initialRoute.detailTab,
     importsSubTab: initialRoute.importsSubTab,
     skipHash: false,

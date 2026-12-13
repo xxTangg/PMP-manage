@@ -1,7 +1,7 @@
 /** 零星工时补录、审核和归集。 */
 
-import { state, todayStr } from "../state.js?v=3.3.0-ontology";
-import { api, confirmAction, esc, fmtFullMoney, getOperator, refreshProjectsCache, toast } from "../api.js?v=3.3.0-ontology";
+import { state, todayStr } from "../state.js?v=3.8.2-loop";
+import { api, confirmAction, esc, fmtFullMoney, getOperator, refreshProjectsCache, toast } from "../api.js?v=3.8.2-loop";
 
 let tsStatusFilter = "";
 let tsProjectFilter = "";

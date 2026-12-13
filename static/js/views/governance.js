@@ -1,6 +1,6 @@
 /** 视图 6：制度口径、运行态规则活化工作台与管理字段配置 */
 
-import { state } from "../state.js?v=3.3.0-ontology";
+import { state } from "../state.js?v=3.8.2-loop";
 import {
   api,
   confirmAction,
@@ -9,7 +9,7 @@ import {
   ontologyRulesApi,
   refreshProjectsCache,
   toast,
-} from "../api.js?v=3.3.0-ontology";
+} from "../api.js?v=3.8.2-loop";
 
 const COMPILE_STATUS_META = {
   compiled_active: { label: "运行态已启用", cls: "badge-ok" },

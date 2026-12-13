@@ -1,8 +1,8 @@
 /** 视图：项目台账目录（全量检索 · 互斥同步筛选 · 新建项目主入口 · 统一点击进工作区） */
 
-import { state } from "../state.js?v=3.3.0-ontology";
-import { alertBadge, api, esc, fmtMoney } from "../api.js?v=3.3.0-ontology";
-import { openAnomalyDrawer } from "../anomaly_drawer.js?v=3.3.0-ontology";
+import { state } from "../state.js?v=3.8.2-loop";
+import { alertBadge, api, esc, fmtMoney } from "../api.js?v=3.8.2-loop";
+import { openAnomalyDrawer } from "../anomaly_drawer.js?v=3.8.2-loop";
 
 let projectsPage = 1;
 const PROJECTS_PAGE_SIZE = 15;

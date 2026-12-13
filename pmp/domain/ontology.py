@@ -61,6 +61,44 @@ class Ontology:
         self.proof = defaultdict(list)
         for item in bindings["stepProof"]:
             self.proof[item["activity"]].append(item)
+        self._validate_bindings()
+
+    def _validate_bindings(self):
+        missing = []
+        handoff_ids = {h["id"] for h in self.handoffs}
+        for oid in self.bindings.get("conceptBindings", {}):
+            if oid not in self.objects:
+                missing.append(f"conceptBindings:{oid}")
+        for entry in self.bindings.get("evidenceChecks", ()):
+            oid = entry.get("objectId")
+            if oid and oid not in self.objects:
+                missing.append(f"evidenceChecks:{entry.get('key')}:{oid}")
+        for item in self.bindings.get("stepProof", ()):
+            oid = item.get("objectId")
+            if oid and oid not in self.objects:
+                missing.append(f"stepProof:{item.get('activity')}:{oid}")
+        for metric, oid in self.bindings.get("metricObjects", {}).items():
+            if oid not in self.objects:
+                missing.append(f"metricObjects:{metric}:{oid}")
+        for deadline in self.bindings.get("deadlines", ()):
+            for endpoint in ("start", "finish"):
+                oid = (deadline.get(endpoint) or {}).get("objectId")
+                if oid and oid not in self.objects:
+                    missing.append(f"deadlines:{deadline.get('activity')}.{endpoint}:{oid}")
+        for hid, spec in self.bindings.get("handoffBindings", {}).items():
+            if hid not in handoff_ids:
+                missing.append(f"handoffBindings:{hid}")
+            for req in spec.get("requires", ()):
+                oid = req.get("objectId")
+                if oid and oid not in self.objects:
+                    missing.append(f"handoffBindings:{hid}.requires:{oid}")
+        for rid in self.bindings.get("warningRules", ()):
+            if rid not in self.rules:
+                missing.append(f"warningRules:{rid}")
+        if missing:
+            preview = "、".join(missing[:6])
+            suffix = f" 等 {len(missing)} 处" if len(missing) > 6 else ""
+            raise ValueError(f"autoonto-bindings.json 存在与当前本体规格不匹配的引用：{preview}{suffix}，请执行 sync_ontology.py --rebind 重新对齐。")
 
     def activities(self):
         return [

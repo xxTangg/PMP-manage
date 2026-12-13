@@ -8,6 +8,7 @@ from pmp.ai.workflows import AIWorkflows
 from pmp.application.analytics_query import AnalyticsQuery
 from pmp.application.excel_import import ExcelImportService
 from pmp.application.project_cmd import ProjectCommands
+from pmp.application.risk_case_service import RiskCaseService
 from pmp.infra.database import DEFAULT_DB_PATH, Database
 from pmp.infra.seed import seed_demo_data
 
@@ -18,6 +19,7 @@ class AppContainer:
     queries: AnalyticsQuery
     commands: ProjectCommands
     imports: ExcelImportService
+    cases: RiskCaseService
     ai: AIWorkflows
 
     @classmethod
@@ -28,5 +30,6 @@ class AppContainer:
         queries = AnalyticsQuery(db)
         commands = ProjectCommands(db, queries)
         imports = ExcelImportService(db, queries)
+        cases = RiskCaseService(db, queries)
         ai = AIWorkflows(queries)
-        return cls(db=db, queries=queries, commands=commands, imports=imports, ai=ai)
+        return cls(db=db, queries=queries, commands=commands, imports=imports, cases=cases, ai=ai)

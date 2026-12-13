@@ -1,18 +1,17 @@
-/** 共性风险雷达：聚焦跨项目 6 维系统性漏洞，点击关联项目直达「项目体检工作区 → 卡点归因」 */
+/** 共性风险雷达：由左侧二级小导航直接切换 6 大风险维度，主内容区聚焦左图右钻与 AI 督办总结 */
 
-import { state } from "../state.js?v=3.3.0-ontology";
-import { api, esc, refreshProjectsCache } from "../api.js?v=3.3.0-ontology";
-import { sendPromptToAi } from "./impact/shared.js?v=3.3.0-ontology";
-import { renderPortfolioSection } from "./impact/portfolio.js?v=3.3.0-ontology";
+import { state } from "../state.js?v=3.8.2-loop";
+import { api, esc, refreshProjectsCache } from "../api.js?v=3.8.2-loop";
+import { syncImpactSidebarBadges } from "../sidebar_sync.js?v=3.8.2-loop";
+import { sendPromptToAi } from "./impact/shared.js?v=3.8.2-loop";
+import { renderPortfolioSection } from "./impact/portfolio.js?v=3.8.2-loop";
 
 function skeletonHtml() {
   return `
-    <div class="spot-grid" aria-busy="true">
-      ${[1, 2, 3].map(() => '<div class="kpi-card corr-skeleton-card"><div class="corr-skeleton-line w-40"></div><div class="corr-skeleton-line w-60 lg"></div><div class="corr-skeleton-line w-80"></div></div>').join("")}
-    </div>
-    <div class="card corr-skeleton-card">
+    <div class="card corr-skeleton-card" aria-busy="true">
       <div class="corr-skeleton-line w-40 lg"></div>
       <div class="corr-skeleton-line w-80"></div>
+      <div class="corr-skeleton-line w-60"></div>
     </div>
   `;
 }
@@ -29,8 +28,8 @@ export async function renderImpactGraphView(switchView) {
   el.innerHTML = `
     <div class="page-stack">
       <div class="filter-bar corr-view-bar">
-        <div class="muted">汇总多项目共现的超支科目、逾期客户、滞留存货、工时异常、经理过载与漏做动作 · 点击任意项目直达其卡点归因</div>
-        <button type="button" class="btn btn-secondary btn-sm" id="btn-impact-page-ai">让 AI 总结本周督办重点</button>
+        <div class="muted">通过左侧「跨项目风险分析」二级菜单切换风险维度 · 点击涉及项目进入单项目分析</div>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-impact-page-ai">生成督办摘要</button>
       </div>
       <div id="impact-tab-body" class="page-stack">${skeletonHtml()}</div>
     </div>
@@ -45,6 +44,7 @@ export async function renderImpactGraphView(switchView) {
   try {
     const portfolio = state.impactPortfolioCache || (await api("/api/correlations/portfolio"));
     state.impactPortfolioCache = portfolio;
+    syncImpactSidebarBadges(portfolio);
     if (state.currentView !== "impact") return;
     renderPortfolioSection(body, portfolio, switchView);
   } catch (err) {
