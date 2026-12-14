@@ -43,6 +43,11 @@ def create_case(request: Request, payload: dict = Body(...)):
     return request.app.state.container.cases.create_manual_case(payload)
 
 
+@router.post("/{case_id}/note")
+def add_case_note(request: Request, case_id: int, payload: dict = Body(...)):
+    return request.app.state.container.cases.add_note(case_id, payload)
+
+
 @router.post("/{case_id}/assign")
 def assign_case(request: Request, case_id: int, payload: dict = Body(...)):
     return request.app.state.container.cases.assign_case(case_id, payload)

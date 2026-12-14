@@ -283,7 +283,8 @@ class OpenAICompatibleClient:
                 fn_name = str(fn.get("name") or "")
                 raw_args = fn.get("arguments") or "{}"
                 try:
-                    parsed_args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
+                    loaded_args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+                    parsed_args = loaded_args if isinstance(loaded_args, dict) else {}
                 except Exception:
                     parsed_args = {}
                 try:
@@ -325,6 +326,518 @@ class OpenAICompatibleClient:
             "tool_calls_used": tools_used,
             "model": str(data.get("model") or last_model),
             "latency_ms": int((time.monotonic() - t0) * 1000),
+        }
+
+    @staticmethod
+    def _compact_tool_payload(raw_json: str, max_chars: int = 16000) -> str:
+        """安全裁剪超长工具输出，确保传回模型的始终是合法 JSON，避免截断破坏结构。"""
+        if len(raw_json) <= max_chars:
+            return raw_json
+        try:
+            parsed = json.loads(raw_json)
+            if isinstance(parsed, dict) and isinstance(parsed.get("rows"), list):
+                rows = parsed["rows"]
+                kept = list(rows)
+                while kept and len(json.dumps({**parsed, "rows": kept, "context_trimmed": True}, ensure_ascii=False)) > max_chars:
+                    kept = kept[: max(1, len(kept) // 2)]
+                    if len(kept) == 1:
+                        break
+                trimmed = {
+                    **parsed,
+                    "rows": kept,
+                    "context_trimmed": True,
+                    "original_rows_returned": len(rows),
+                    "shown_rows_in_context": len(kept),
+                }
+                encoded = json.dumps(trimmed, ensure_ascii=False)
+                if len(encoded) <= max_chars:
+                    return encoded
+        except Exception:
+            pass
+        return json.dumps(
+            {
+                "context_trimmed": True,
+                "original_chars": len(raw_json),
+                "preview": raw_json[: max(1000, max_chars - 200)],
+            },
+            ensure_ascii=False,
+        )
+
+    @staticmethod
+    def _sanitize_args(args: Dict[str, Any]) -> Dict[str, Any]:
+        clean: Dict[str, Any] = {}
+        for k, v in (args or {}).items():
+            if k in ("sql", "cypher") and isinstance(v, str):
+                clean[k] = v[:240]
+            elif isinstance(v, str):
+                clean[k] = v[:160]
+            elif isinstance(v, (int, float, bool)) or v is None:
+                clean[k] = v
+            elif isinstance(v, (list, dict)):
+                clean[k] = json.loads(json.dumps(v, ensure_ascii=False)[:400]) if len(str(v)) <= 400 else f"<{type(v).__name__}:{len(v)}>"
+        return clean
+
+    @staticmethod
+    def _extract_evidence_entry(
+        *,
+        ev_id: str,
+        round_no: int,
+        tool_name: str,
+        parsed_args: Dict[str, Any],
+        result: Any,
+        summary: str,
+        data_revision: Optional[int],
+    ) -> Dict[str, Any]:
+        pids: List[int] = []
+        links: List[str] = []
+        nums: List[float] = []
+        has_conflict = False
+
+        def _walk(obj: Any, depth: int = 0) -> None:
+            nonlocal has_conflict
+            if depth > 4:
+                return
+            if isinstance(obj, bool):
+                return
+            if isinstance(obj, (int, float)):
+                if len(nums) < 80:
+                    nums.append(float(obj))
+                return
+            if isinstance(obj, str):
+                if obj.startswith("#/projects/") and obj not in links and len(links) < 15:
+                    links.append(obj)
+                if any(tok in obj for tok in ("冲突", "矛盾", "不一致", "账实不符")):
+                    has_conflict = True
+                return
+            if isinstance(obj, list):
+                for item in obj[:60]:
+                    _walk(item, depth + 1)
+                return
+            if isinstance(obj, dict):
+                for k, v in obj.items():
+                    if k in ("project_id", "id") and isinstance(v, int) and v > 0 and v not in pids and len(pids) < 30:
+                        if k == "project_id" or ("project_code" in obj or "name" in obj):
+                            pids.append(v)
+                    elif k == "link" and isinstance(v, str) and v.startswith("#/") and v not in links:
+                        links.append(v)
+                    elif k == "has_conflict" and bool(v):
+                        has_conflict = True
+                    else:
+                        _walk(v, depth + 1)
+
+        if isinstance(parsed_args.get("project_id"), int):
+            pids.append(int(parsed_args["project_id"]))
+        _walk(result)
+
+        return {
+            "evidence_id": ev_id,
+            "round": round_no,
+            "tool": tool_name,
+            "summary": summary[:160],
+            "project_ids": pids,
+            "key_numbers": nums,
+            "links": links,
+            "data_revision": data_revision,
+            "has_conflict": has_conflict,
+        }
+
+    @staticmethod
+    def _compact_older_tool_messages(
+        convo: List[Dict[str, Any]],
+        keep_recent_tools: int = 6,
+        budget_chars: int = 80000,
+        evidence_by_call_id: Optional[Dict[str, Dict[str, Any]]] = None,
+    ) -> None:
+        """当多轮深度调查累积的工具 JSON 超过上下文预算时，压缩较早轮次的工具正文并保留结构化证据索引，以防丢失关键凭据。"""
+        tool_indices = [idx for idx, m in enumerate(convo) if m.get("role") == "tool"]
+        total_chars = sum(len(str(convo[idx].get("content") or "")) for idx in tool_indices)
+        if total_chars <= budget_chars or len(tool_indices) <= keep_recent_tools:
+            return
+        ev_map = evidence_by_call_id or {}
+        for idx in tool_indices[:-keep_recent_tools]:
+            raw = str(convo[idx].get("content") or "")
+            if len(raw) <= 1200:
+                continue
+            call_id = str(convo[idx].get("tool_call_id") or "")
+            ev_meta = ev_map.get(call_id)
+            summary_stub: Dict[str, Any] = {
+                "compacted_earlier_result": True,
+                "original_chars": len(raw),
+                "excerpt": raw[:700],
+            }
+            if ev_meta:
+                summary_stub["preserved_evidence_index"] = {
+                    "evidence_id": ev_meta.get("evidence_id"),
+                    "tool": ev_meta.get("tool"),
+                    "summary": ev_meta.get("summary"),
+                    "project_ids": ev_meta.get("project_ids"),
+                    "key_numbers": (ev_meta.get("key_numbers") or [])[:20],
+                    "links": ev_meta.get("links"),
+                }
+            convo[idx]["content"] = json.dumps(summary_stub, ensure_ascii=False)
+
+    def chat_with_tools_stream(
+        self,
+        messages: List[Dict[str, Any]],
+        tools: List[Dict[str, Any]],
+        tool_executor: Any,
+        *,
+        temperature: float = 0.2,
+        max_rounds: int = 12,
+        max_tool_calls: int = 24,
+        max_total_timeout_sec: float = 120.0,
+        step_summarizer: Any = None,
+        max_tool_chars: int = 16000,
+        cancel_event: Any = None,
+        source_version_checker: Any = None,
+    ) -> Iterator[Dict[str, Any]]:
+        """流式多轮自主调查循环：实时产出每轮步骤、工具调用与摘要、预算控制、重复查询熔断、数据版本漂移检测与结构化证据索引。"""
+        self._ensure_enabled()
+
+        t0 = time.monotonic()
+        rounds_cap = max(1, min(20, int(max_rounds or 12)))
+        tool_calls_cap = max(1, min(60, int(max_tool_calls or 24)))
+        timeout_cap = max(10.0, float(max_total_timeout_sec or 120.0))
+        convo: List[Dict[str, Any]] = [dict(m) for m in messages]
+        tools_used: List[str] = []
+        last_model = self.config.model
+        total_tool_calls = 0
+        seen_signatures: Dict[str, int] = {}
+        duplicate_streak = 0
+        early_stop_reason = ""
+        initial_source_rev = source_version_checker() if callable(source_version_checker) else None
+        current_source_rev = initial_source_rev
+        data_version_changed = False
+
+        round_logs: List[Dict[str, Any]] = []
+        evidence_index: List[Dict[str, Any]] = []
+        evidence_by_call_id: Dict[str, Dict[str, Any]] = {}
+        charts: List[Dict[str, Any]] = []
+        graph_paths: List[Dict[str, Any]] = []
+
+        def _is_cancelled() -> bool:
+            if cancel_event is None:
+                return False
+            if callable(cancel_event):
+                return bool(cancel_event())
+            return bool(getattr(cancel_event, "is_set", lambda: False)())
+
+        for round_no in range(1, rounds_cap + 1):
+            if _is_cancelled():
+                early_stop_reason = "user_cancelled"
+                yield {
+                    "type": "done",
+                    "model": last_model,
+                    "latency_ms": int((time.monotonic() - t0) * 1000),
+                    "rounds_used": round_no - 1,
+                    "tool_calls_used": list(dict.fromkeys(tools_used)),
+                    "total_tool_calls": total_tool_calls,
+                    "hit_round_limit": False,
+                    "early_stop_reason": early_stop_reason,
+                    "data_version_changed": data_version_changed,
+                    "round_logs": round_logs,
+                    "evidence_index": evidence_index,
+                    "charts": charts,
+                    "graph_paths": graph_paths,
+                }
+                return
+
+            if (time.monotonic() - t0) >= timeout_cap:
+                early_stop_reason = "hit_timeout_limit"
+                break
+
+            if callable(source_version_checker) and initial_source_rev is not None:
+                cur_rev = source_version_checker()
+                current_source_rev = cur_rev
+                if cur_rev != initial_source_rev and not data_version_changed:
+                    data_version_changed = True
+                    yield {
+                        "type": "warning",
+                        "code": "DATA_VERSION_CHANGED",
+                        "message": f"调查期间业务数据已更新（版本 {initial_source_rev} → {cur_rev}），结论将标注数据口径变化。",
+                    }
+
+            yield {"type": "step_start", "round": round_no, "max_rounds": rounds_cap}
+            self._compact_older_tool_messages(convo, evidence_by_call_id=evidence_by_call_id)
+
+            payload: Dict[str, Any] = {
+                "model": self.config.model,
+                "messages": convo,
+                "tools": tools,
+                "tool_choice": "auto",
+                "temperature": temperature,
+            }
+            if self.config.reasoning_effort in {"low", "high", "max"}:
+                payload["reasoning_effort"] = self.config.reasoning_effort
+
+            req = self._build_request(payload)
+            try:
+                with urlopen(req, timeout=self.config.timeout_sec) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+            except HTTPError as exc:
+                raise AIServiceError(_format_http_error(exc)) from exc
+            except (URLError, TimeoutError) as exc:
+                reason = getattr(exc, "reason", str(exc))
+                raise AIServiceError(f"无法连接 DeepSeek 接口（网络或超时错误）：{reason}") from exc
+
+            last_model = str(data.get("model") or self.config.model)
+            choices = data.get("choices") or []
+            if not choices:
+                raise AIServiceError("DeepSeek 返回为空，请稍后重试。")
+            msg = choices[0].get("message") or {}
+            reasoning = str(msg.get("reasoning_content") or "").strip()
+            if reasoning:
+                yield {"type": "reasoning", "round": round_no, "delta": reasoning}
+
+            tool_calls = msg.get("tool_calls") or []
+            if not tool_calls:
+                content = str(msg.get("content") or "").strip()
+                if not content:
+                    raise AIServiceError("DeepSeek 返回正文为空，请稍后重试。")
+                yield {"type": "content", "delta": content}
+                yield {
+                    "type": "done",
+                    "model": last_model,
+                    "latency_ms": int((time.monotonic() - t0) * 1000),
+                    "rounds_used": round_no,
+                    "tool_calls_used": list(dict.fromkeys(tools_used)),
+                    "total_tool_calls": total_tool_calls,
+                    "hit_round_limit": False,
+                    "early_stop_reason": "",
+                    "data_version_changed": data_version_changed,
+                    "round_logs": round_logs,
+                    "evidence_index": evidence_index,
+                    "charts": charts,
+                    "graph_paths": graph_paths,
+                }
+                return
+
+            assistant_msg: Dict[str, Any] = {
+                "role": "assistant",
+                "content": msg.get("content") or "",
+                "tool_calls": tool_calls,
+            }
+            if "reasoning_content" in msg and msg["reasoning_content"] is not None:
+                assistant_msg["reasoning_content"] = msg["reasoning_content"]
+            convo.append(assistant_msg)
+
+            budget_exhausted = False
+            for tc in tool_calls:
+                fn = tc.get("function") or {}
+                fn_name = str(fn.get("name") or "")
+                raw_args = fn.get("arguments") or "{}"
+                try:
+                    loaded_args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+                    parsed_args = loaded_args if isinstance(loaded_args, dict) else {}
+                except Exception:
+                    parsed_args = {}
+
+                if total_tool_calls >= tool_calls_cap:
+                    early_stop_reason = "hit_tool_call_limit"
+                    budget_exhausted = True
+                    convo.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc.get("id") or fn_name,
+                            "content": json.dumps(
+                                {"ok": False, "error": f"已达到单次调查最大工具调用次数上限（{tool_calls_cap} 次），请基于已有证据收敛结论。"},
+                                ensure_ascii=False,
+                            ),
+                        }
+                    )
+                    continue
+
+                sig = f"{fn_name}:{json.dumps(parsed_args, ensure_ascii=False, sort_keys=True)}"
+                seen_signatures[sig] = seen_signatures.get(sig, 0) + 1
+                if seen_signatures[sig] >= 2:
+                    duplicate_streak += 1
+                    convo.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc.get("id") or fn_name,
+                            "content": json.dumps(
+                                {
+                                    "ok": False,
+                                    "duplicate_query_blocked": True,
+                                    "error": "检测到重复提交完全相同的工具查询，已跳过重复执行；请切换其他核查维度或基于已有证据输出结论。",
+                                },
+                                ensure_ascii=False,
+                            ),
+                        }
+                    )
+                    if duplicate_streak >= 2:
+                        early_stop_reason = "duplicate_query_guard"
+                        budget_exhausted = True
+                    continue
+                else:
+                    duplicate_streak = 0
+
+                reason_text = str(parsed_args.get("reason") or "").strip()
+                yield {
+                    "type": "tool_call",
+                    "round": round_no,
+                    "tool": fn_name,
+                    "reason": reason_text,
+                    "arguments": parsed_args,
+                }
+
+                t_tool = time.monotonic()
+                ok = True
+                try:
+                    result = tool_executor(fn_name, parsed_args)
+                    tool_output = json.dumps(result, ensure_ascii=False)
+                except Exception as exc:
+                    ok = False
+                    result = {"ok": False, "error": str(exc)}
+                    tool_output = json.dumps(result, ensure_ascii=False)
+                tool_ms = int((time.monotonic() - t_tool) * 1000)
+                total_tool_calls += 1
+
+                if callable(step_summarizer):
+                    step_meta = step_summarizer(fn_name, parsed_args, result, ok)
+                else:
+                    step_meta = {"summary": f"已执行 {fn_name}", "row_count": None}
+
+                step_ok = ok and (not isinstance(result, dict) or result.get("ok") is not False)
+                step_summary = str(step_meta.get("summary") or f"已执行 {fn_name}")
+                ev_id = f"E{len(evidence_index) + 1}"
+                call_id = str(tc.get("id") or f"{fn_name}-{total_tool_calls}")
+
+                ev_entry = self._extract_evidence_entry(
+                    ev_id=ev_id,
+                    round_no=round_no,
+                    tool_name=fn_name,
+                    parsed_args=parsed_args,
+                    result=result,
+                    summary=step_summary,
+                    data_revision=current_source_rev,
+                )
+                evidence_index.append(ev_entry)
+                evidence_by_call_id[call_id] = ev_entry
+
+                round_logs.append(
+                    {
+                        "round": round_no,
+                        "purpose": reason_text or step_summary,
+                        "tool": fn_name,
+                        "sanitized_args": self._sanitize_args(parsed_args),
+                        "summary": step_summary,
+                        "row_count": step_meta.get("row_count"),
+                        "evidence_ids": [ev_id],
+                        "data_revision": current_source_rev,
+                        "elapsed_ms": tool_ms,
+                        "status": "ok" if step_ok else "warn",
+                    }
+                )
+
+                if fn_name == "render_analysis" and step_ok and isinstance(result, dict) and result.get("echarts_option"):
+                    charts.append(
+                        {
+                            "chart_id": f"chart-{len(charts) + 1}",
+                            "title": result.get("title") or "经营分析图表",
+                            "subtitle": result.get("subtitle") or "",
+                            "chart_type": result.get("chart_type") or "bar",
+                            "echarts_option": result.get("echarts_option"),
+                            "evidence_refs": result.get("evidence_refs") or [],
+                        }
+                    )
+                    for gp in result.get("graph_paths") or []:
+                        if isinstance(gp, dict):
+                            graph_paths.append({"path_id": f"gp-{len(graph_paths) + 1}", "source": "render_analysis", **gp})
+                elif fn_name == "query_cypher_readonly" and step_ok and isinstance(result, dict):
+                    rows = result.get("rows") or []
+                    if rows:
+                        graph_paths.append(
+                            {
+                                "path_id": f"gp-{len(graph_paths) + 1}",
+                                "source": "query_cypher_readonly",
+                                "reason": reason_text or step_summary,
+                                "project_ids": ev_entry["project_ids"],
+                                "sample_rows": rows[:5],
+                            }
+                        )
+
+                tools_used.append(fn_name)
+                yield {
+                    "type": "tool_result",
+                    "round": round_no,
+                    "tool": fn_name,
+                    "ok": step_ok,
+                    "summary": step_summary,
+                    "row_count": step_meta.get("row_count"),
+                    "elapsed_ms": tool_ms,
+                    "evidence_id": ev_id,
+                }
+
+                convo.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call_id,
+                        "content": self._compact_tool_payload(tool_output, max_chars=max_tool_chars),
+                    }
+                )
+
+            if budget_exhausted:
+                break
+
+        if not early_stop_reason:
+            early_stop_reason = "hit_round_limit"
+
+        stop_reason_cn = {
+            "hit_round_limit": "已达到本次自主调查的最大轮次上限",
+            "hit_tool_call_limit": f"已达到单次调查最大工具调用次数上限（{tool_calls_cap} 次）",
+            "hit_timeout_limit": f"已达到单次调查总超时上限（{int(timeout_cap)} 秒）",
+            "duplicate_query_guard": "检测到连续重复查询，已触发早停收敛",
+        }.get(early_stop_reason, "已触发收敛条件")
+
+        convo.append(
+            {
+                "role": "user",
+                "content": (
+                    f"{stop_reason_cn}。请不再调用任何工具，立即基于目前已经查实的工具证据"
+                    "输出完整的经营分析结论，明确区分「已确认事实」「规则推断」「待核实假设」和「尚未补齐的数据缺口」，并说明本次早停原因。"
+                ),
+            }
+        )
+        final_payload: Dict[str, Any] = {
+            "model": self.config.model,
+            "messages": convo,
+            "temperature": temperature,
+        }
+        if self.config.reasoning_effort in {"low", "high", "max"}:
+            final_payload["reasoning_effort"] = self.config.reasoning_effort
+        req = self._build_request(final_payload)
+        try:
+            with urlopen(req, timeout=self.config.timeout_sec) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except HTTPError as exc:
+            raise AIServiceError(_format_http_error(exc)) from exc
+        except (URLError, TimeoutError) as exc:
+            reason = getattr(exc, "reason", str(exc))
+            raise AIServiceError(f"无法连接 DeepSeek 接口（网络或超时错误）：{reason}") from exc
+
+        msg = (data.get("choices") or [{}])[0].get("message") or {}
+        reasoning = str(msg.get("reasoning_content") or "").strip()
+        if reasoning:
+            yield {"type": "reasoning", "round": rounds_cap + 1, "delta": reasoning}
+        content = str(msg.get("content") or "").strip()
+        if not content:
+            raise AIServiceError("DeepSeek 多轮自主调查收敛后返回为空，请稍后重试。")
+        yield {"type": "content", "delta": content}
+        yield {
+            "type": "done",
+            "model": str(data.get("model") or last_model),
+            "latency_ms": int((time.monotonic() - t0) * 1000),
+            "rounds_used": rounds_cap,
+            "tool_calls_used": list(dict.fromkeys(tools_used)),
+            "total_tool_calls": total_tool_calls,
+            "hit_round_limit": early_stop_reason == "hit_round_limit",
+            "early_stop_reason": early_stop_reason,
+            "data_version_changed": data_version_changed,
+            "round_logs": round_logs,
+            "evidence_index": evidence_index,
+            "charts": charts,
+            "graph_paths": graph_paths,
         }
 
     def chat_stream(

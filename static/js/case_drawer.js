@@ -1,4 +1,4 @@
-/** 统一经营问题抽屉（全系统共用同一套问题详情：发生了什么 → 依据是什么 → 可能原因 → 唯一主操作与复核闭环） */
+/** 统一经营问题抽屉（事实驱动的经营管控台：实时事实核验 → 直达业务纠偏 / AI 排查 → 轻量跟进备忘 → 折叠例外处置） */
 
 import { addDaysStr, state } from "./state.js?v=3.9.0-pmap";
 import { alertBadge, api, esc, fmtMoney, getOperator, toast } from "./api.js?v=3.9.0-pmap";
@@ -9,33 +9,43 @@ let drawerHooks = {
 };
 let activeCaseId = null;
 
-function statusBadge(status) {
-  const cls =
-    status === "待复核"
-      ? "badge-橙"
-      : status === "待核实" || status === "风险仍存在"
-        ? "badge-红"
-        : status === "处理中"
-          ? "badge-蓝"
-          : "badge-ok";
-  return `<span class="badge ${cls}">${esc(status)}</span>`;
+function riskFactBadge(c, ver) {
+  if (c.case_status === "已办结") {
+    const label =
+      c.risk_status === "经授权接受风险"
+        ? "已特批接受"
+        : c.risk_status === "经确认属于误判"
+          ? "已标记误判"
+          : "已关闭·事实已消";
+    const cls = c.risk_status === "经营风险已解除" ? "badge-ok" : "badge-status";
+    return `<span class="badge ${cls}">${esc(label)}</span>`;
+  }
+  if (ver && !ver.still_exists) {
+    return `<span class="badge badge-ok">事实已消除·可关闭</span>`;
+  }
+  return `<span class="badge badge-红">经营事实仍存在</span>`;
 }
 
-function riskStatusBadge(status) {
-  const cls =
-    status === "经营风险已解除"
-      ? "badge-ok"
-      : status === "经营风险仍存在" || status === "问题已发现"
-        ? "badge-红"
-        : status === "经授权接受风险" || status === "经确认属于误判"
-          ? "badge-status"
-          : "badge-橙";
-  return `<span class="badge ${cls}">风险：${esc(status || "经营风险仍存在")}</span>`;
+function trackBadge(status) {
+  const map = {
+    "待核实": ["待认领", "badge-黄"],
+    "处理中": ["跟进中", "badge-蓝"],
+    "风险仍存在": ["持续关注", "badge-橙"],
+    "待复核": ["待核销", "badge-橙"],
+    "已办结": ["已关闭", "badge-ok"],
+  };
+  const [label, cls] = map[status] || [status || "跟进中", "badge-status"];
+  return `<span class="badge ${cls}">${esc(label)}</span>`;
 }
 
-function taskBadge(status) {
-  const cls = status === "已完成" ? "badge-ok" : status === "处理中" ? "badge-蓝" : "badge-status";
-  return `<span class="badge ${cls}">任务：${esc(status)}</span>`;
+function buildAiDeepPrompt(c, ver) {
+  const fact = (ver && ver.summary) || c.confirmed_fact || c.title;
+  return `请针对本项目当前经营风险「${c.title}」（${c.case_no}，类别：${c.category}，影响：${c.impact_label || "待核"}）做专项深度排查。\n当前系统核验事实：${fact}\n请结合确定性核算指标、只读 SQL 明细流水及图谱多跳关系，查明真实根因、关联单据/主体，并给出可直接执行的业务纠偏动作。`;
+}
+
+function isProcessRisk(c) {
+  const text = `${c.category || ""} ${c.object_id || ""} ${c.rule_family || ""}`;
+  return /流程|进度|倒挂|schedule|inversion/.test(text);
 }
 
 export function initCaseDrawer(hooks = {}) {
@@ -65,9 +75,9 @@ export async function openCaseDrawer(caseId, opts = {}) {
 
   activeCaseId = Number(caseId);
   drawer.classList.remove("hidden");
-  titleEl.textContent = "加载经营问题详情…";
+  titleEl.textContent = "加载经营风险详情…";
   subEl.textContent = "";
-  bodyEl.innerHTML = `<div class="muted" style="padding:20px 0;">正在读取最新经营事实与复核记录…</div>`;
+  bodyEl.innerHTML = `<div class="muted" style="padding:20px 0;">正在核对最新经营台账与事实依据…</div>`;
 
   try {
     const data = await api(`/api/cases/${activeCaseId}`);
@@ -90,18 +100,21 @@ function renderCaseDrawerContent(data, opts = {}) {
   titleEl.textContent = `${c.case_no} · ${c.title}`;
   subEl.textContent = `[${c.project_code || "待编号"}] ${c.project_name} · ${c.customer_name || "—"}`;
 
-  const actionHtml = buildActionForm(c, ver);
+  const isClosed = c.case_status === "已办结";
+  const factCleared = Boolean(ver && !ver.still_exists);
+  const preferProcess = isProcessRisk(c);
+  const residualAmt = Number(ver?.residual_amount ?? c.residual_impact_amount ?? 0);
+  const showResidual = residualAmt > 0 && !isClosed && Math.abs(residualAmt - Number(c.impact_amount || 0)) > 100;
 
   bodyEl.innerHTML = `
     <div class="erp-case-meta-bar">
-      <div><span class="muted">流程状态：</span>${statusBadge(c.case_status)} ${taskBadge(c.task_status)}</div>
-      <div><span class="muted">经营风险：</span>${riskStatusBadge(c.risk_status)}${c.recurrence_count ? ` <span class="badge badge-红">复发 ${c.recurrence_count} 次</span>` : ""}</div>
+      <div><span class="muted">风险状态：</span>${riskFactBadge(c, ver)} ${trackBadge(c.case_status)}${c.recurrence_count ? ` <span class="badge badge-红">复发 ${c.recurrence_count} 次</span>` : ""}</div>
       <div><span class="muted">预警与类别：</span>${alertBadge(c.alert_level)} <span class="badge badge-status">${esc(c.category)}</span></div>
-      <div><span class="muted">经营影响：</span><strong class="${c.impact_amount > 0 ? "text-red" : ""}">${esc(c.impact_label || "—")}</strong>${Number(c.residual_impact_amount || 0) > 0 ? ` <span class="muted">(剩余 ¥${(Number(c.residual_impact_amount)/10000).toFixed(2)}万)</span>` : ""}</div>
+      <div><span class="muted">经营影响：</span><strong class="${c.impact_amount > 0 ? "text-red" : ""}">${esc(c.impact_label || "—")}</strong>${showResidual ? ` <span class="muted">(当前剩余 ¥${(residualAmt / 10000).toFixed(2)}万)</span>` : ""}</div>
       <div><span class="muted">发生环节：</span>${c.stage_name ? esc(`${c.stage_key} ${c.stage_name}`) : "—"}</div>
-      <div><span class="muted">主责人：</span><strong>${esc(c.owner || "未分派")}</strong>${c.co_owner ? `（协同：${esc(c.co_owner)}）` : ""}</div>
-      <div><span class="muted">办理期限：</span><span class="${c.is_overdue ? "text-red" : ""}">${esc(c.due_date || "未设定")}${c.is_overdue ? "（已逾期）" : ""}</span></div>
-      <div><span class="muted">首次 / 最近：</span>${esc(c.first_seen_date || "—")} / ${esc(c.last_seen_date || "—")}${c.reopen_count ? ` · 重开 ${c.reopen_count} 次` : ""}</div>
+      <div><span class="muted">责任人：</span><strong>${esc(c.owner || "待认领")}</strong>${c.co_owner ? `（协同：${esc(c.co_owner)}）` : ""}</div>
+      <div><span class="muted">目标日期：</span><span class="${c.is_overdue ? "text-red" : ""}">${esc(c.due_date || "未设定")}${c.is_overdue ? "（已超期）" : ""}</span></div>
+      <div><span class="muted">首次 / 最近发现：</span>${esc(c.first_seen_date || "—")} / ${esc(c.last_seen_date || "—")}</div>
     </div>
 
     ${ver ? `
@@ -113,9 +126,13 @@ function renderCaseDrawerContent(data, opts = {}) {
       </div>
     ` : ""}
 
-    <div style="display:flex; gap:8px; flex-wrap:wrap;">
-      <button type="button" class="btn btn-secondary btn-sm" id="btn-case-goto-ledger">查看项目经营账</button>
-      <button type="button" class="btn btn-secondary btn-sm" id="btn-case-goto-process">定位流程与卡点</button>
+    <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:6px 0 10px;">
+      ${!isClosed && factCleared ? `
+        <button type="button" class="btn btn-primary btn-sm" id="btn-case-quick-close">最新事实已消除，确认关闭</button>
+      ` : ""}
+      <button type="button" class="btn ${!factCleared && !preferProcess ? "btn-primary" : "btn-secondary"} btn-sm" id="btn-case-goto-ledger">去经营账核对/修正</button>
+      <button type="button" class="btn ${!factCleared && preferProcess ? "btn-primary" : "btn-secondary"} btn-sm" id="btn-case-goto-process">定位流程与卡点</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="btn-case-goto-ai">AI 深度排查此项 →</button>
     </div>
 
     <div class="erp-case-section">
@@ -129,37 +146,73 @@ function renderCaseDrawerContent(data, opts = {}) {
     </div>
 
     <div class="erp-case-section">
-      <div class="erp-case-section-head">2. 尚缺依据与核查要求</div>
-      <div class="erp-case-section-body">${esc(c.missing_evidence || "待核实相关合同、凭据或财务流水。")}</div>
-    </div>
-
-    <div class="erp-case-section">
-      <div class="erp-case-section-head">3. 可能原因与制度依据</div>
+      <div class="erp-case-section-head">2. 业务纠偏与核查要点</div>
       <div class="erp-case-section-body">
-        <div>${esc(c.possible_causes || "待经办人补充根因核查结果。")}</div>
+        <div>${esc(c.missing_evidence || "请回到对应业务台账或流程节点核对原始单据，数据更新后系统将自动重算核验。")}</div>
+        ${c.possible_causes ? `<div class="erp-compare-kv"><strong>口径/成因说明：</strong>${esc(c.possible_causes)}</div>` : ""}
         ${c.policy_clause ? `<div class="erp-compare-kv"><strong>制度条款：</strong>${esc(c.policy_clause)}</div>` : ""}
-        ${c.action_plan ? `<div class="erp-compare-kv"><strong>当前措施：</strong>${esc(c.action_plan)}</div>` : ""}
-        ${c.deliverable ? `<div class="erp-compare-kv"><strong>要求交付物：</strong>${esc(c.deliverable)}</div>` : ""}
-        ${c.evidence_note ? `<div class="erp-compare-kv"><strong>经办提交凭据：</strong>${esc(c.evidence_note)}</div>` : ""}
+        ${c.action_plan ? `<div class="erp-compare-kv"><strong>已定措施：</strong>${esc(c.action_plan)}</div>` : ""}
       </div>
     </div>
 
-    ${actionHtml}
+    ${isClosed ? `
+      <div class="banner banner-blue detail-flush" style="margin:8px 0;">
+        <span>该风险已关闭（结论：<strong>${esc(c.review_conclusion || "已关闭")}</strong> · ${esc(c.risk_status || "")}${c.accepted_by ? ` · 审批人：${esc(c.accepted_by)}` : ""}）。如后续经营数据再次触发同类异常，系统将自动重新预警并保留历史轨迹。</span>
+      </div>
+    ` : `
+      <div class="erp-case-section">
+        <div class="erp-case-section-head">3. 跟进备忘与责任人</div>
+        <div class="erp-case-section-body">
+          <form id="form-case-note" style="display:flex; flex-direction:column; gap:8px;">
+            <div class="form-grid" style="grid-template-columns:1fr 1fr; gap:8px;">
+              <div class="form-field"><label>责任人</label><input name="owner" value="${esc(c.owner || c.project_manager || "")}" placeholder="实名责任人" /></div>
+              <div class="form-field"><label>目标处理日期</label><input name="due_date" type="date" value="${esc(c.due_date || addDaysStr(7))}" /></div>
+            </div>
+            <div class="form-field">
+              <label>跟进备忘</label>
+              <textarea name="note" rows="2" placeholder="随手记录沟通进展、客户反馈或业务纠偏计划（如：已约客户周五对账，下周补录实际ETC）"></textarea>
+            </div>
+            <div style="display:flex; justify-content:flex-end;">
+              <button type="submit" class="btn btn-secondary btn-sm">保存跟进备忘</button>
+            </div>
+          </form>
+
+          <details style="margin-top:10px; border-top:1px dashed var(--border); padding-top:8px;">
+            <summary class="muted" style="cursor:pointer; font-size:12px;">例外处置：管理层特批接受风险 / 标记规则误判</summary>
+            <form id="form-case-exception" class="form-grid" style="grid-template-columns:1fr 1fr; gap:8px; margin-top:8px;">
+              <div class="form-field">
+                <label>处置方式</label>
+                <select name="result" id="select-case-exc-result" required>
+                  <option value="授权接受">授权接受（管理层特批接受该风险，关闭留痕）</option>
+                  <option value="更正误判">更正误判（基础口径或规则误报，关闭留痕）</option>
+                </select>
+              </div>
+              <div class="form-field"><label>依据/文号（可选）</label><input name="evidence_ref" placeholder="例如：办公会纪要 / 口径说明" /></div>
+              <div class="form-field" id="wrap-exc-accepted-by"><label>授权审批人</label><input name="accepted_by" placeholder="例如：分管领导 / 总经理办公会" /></div>
+              <div class="form-field" id="wrap-exc-accepted-basis"><label>特批依据 *</label><input name="accepted_basis" placeholder="简述特批接受理由或会议纪要" /></div>
+              <div class="form-field" style="grid-column:1 / -1;"><label>处置说明 *</label><textarea name="comment" rows="2" required placeholder="说明为何特批接受或判定为误判"></textarea></div>
+              <div style="grid-column:1 / -1; display:flex; justify-content:flex-end;">
+                <button type="submit" class="btn btn-danger btn-sm">确认例外关闭</button>
+              </div>
+            </form>
+          </details>
+        </div>
+      </div>
+    `}
 
     <div class="erp-case-section">
-      <div class="erp-case-section-head">4. 办理与复核记录（${reviews.length}）</div>
+      <div class="erp-case-section-head">4. 变更与跟进轨迹（${reviews.length}）</div>
       <div class="erp-case-section-body">
         ${reviews.length ? `
           <ul class="erp-case-timeline">
             ${reviews.map((r) => `
               <li>
                 <div><strong>${esc(r.action)}</strong> · ${esc(r.reviewer)} · <span class="muted">${esc(r.created_at)}</span></div>
-                ${r.before_status || r.after_status ? `<div class="muted">状态流转：${esc(r.before_status || "新建")} → ${esc(r.after_status)}</div>` : ""}
                 <div>${esc(r.comment)}</div>
               </li>
             `).join("")}
           </ul>
-        ` : `<div class="muted">尚无分派或复核记录，请先分派核查。</div>`}
+        ` : `<div class="muted">暂无跟进记录。可先通过上方按钮核对业务账/流程卡点，或记录一条跟进备忘。</div>`}
       </div>
     </div>
   `;
@@ -172,79 +225,20 @@ function renderCaseDrawerContent(data, opts = {}) {
     closeCaseDrawer();
     drawerHooks.navigateToDetail(c.project_id, "process", c.stage_key || null);
   });
+  bodyEl.querySelector("#btn-case-goto-ai")?.addEventListener("click", () => {
+    state.pendingAiAnalysisPrompt = {
+      projectId: c.project_id,
+      prompt: buildAiDeepPrompt(c, ver),
+      autoSend: true,
+    };
+    closeCaseDrawer();
+    drawerHooks.navigateToDetail(c.project_id, "ai_analysis");
+  });
 
-  bindCaseActionForms(bodyEl, c, opts);
+  bindCaseActionForms(bodyEl, c, ver, opts);
 }
 
-function buildActionForm(c, ver) {
-  if (c.case_status === "待核实") {
-    return `
-      <div class="erp-case-action-box">
-        <h4>下一步：分派核查与整改责任</h4>
-        <form id="form-case-assign" class="form-grid" style="grid-template-columns:1fr 1fr; gap:8px;">
-          <div class="form-field"><label>主责人 *</label><input name="owner" required value="${esc(c.owner || c.project_manager || "")}" placeholder="实名主责人" /></div>
-          <div class="form-field"><label>办理期限 *</label><input name="due_date" type="date" required value="${esc(c.due_date || addDaysStr(7))}" /></div>
-          <div class="form-field"><label>协同人 / 部门</label><input name="co_owner" value="${esc(c.co_owner || "")}" placeholder="例如：财务部 / 销售负责人" /></div>
-          <div class="form-field"><label>要求交付物 *</label><input name="deliverable" required value="${esc(c.deliverable || "合同条款核对单 / 签认凭据 / 核销流水")}" /></div>
-          <div class="form-field" style="grid-column:1 / -1;"><label>核查与整改措施</label><textarea name="action_plan" rows="2" placeholder="明确需核实的事实、纠偏动作及预期结果">${esc(c.action_plan || "")}</textarea></div>
-          <div style="grid-column:1 / -1; display:flex; justify-content:flex-end;">
-            <button type="submit" class="btn btn-primary btn-sm">确认分派（进入处理中）</button>
-          </div>
-        </form>
-      </div>
-    `;
-  }
-  if (c.case_status === "处理中" || c.case_status === "风险仍存在") {
-    const isPersist = c.case_status === "风险仍存在";
-    return `
-      <div class="erp-case-action-box">
-        <h4>${isPersist ? "下一步：继续跟进并提交最新实证复核" : "下一步：经办人提交凭据与复核申请"}</h4>
-        <p class="muted" style="margin:0 0 8px; font-size:12px;">${isPersist ? "当前整改任务虽曾标记完成，但最新业务事实显示经营风险仍存在；补充最新到账/成本/凭据后可再次提交独立复核。" : "注意：提交任务完成仅将问题推进至「待复核」，需由复核人核对最新经营数据后方可认定风险解除。"}</p>
-        <form id="form-case-submit" style="display:flex; flex-direction:column; gap:8px;">
-          <div class="form-field"><label>整改结果与原始凭据说明 *</label><textarea name="evidence_note" rows="3" required placeholder="例如：已补充上线签认单并核对银行流水，客户已到账 80 万，余额 130 万待开票核销">${esc(c.evidence_note || "")}</textarea></div>
-          <div style="display:flex; justify-content:flex-end;">
-            <button type="submit" class="btn btn-primary btn-sm">任务完成并提交独立复核</button>
-          </div>
-        </form>
-      </div>
-    `;
-  }
-  if (c.case_status === "待复核") {
-    const blockedClear = Boolean(ver && ver.still_exists);
-    return `
-      <div class="erp-case-action-box">
-        <h4>下一步：独立复核裁定</h4>
-        <p class="muted" style="margin:0 0 8px; font-size:12px;">${blockedClear ? "⚠️ 系统已核验最新业务数据：原经营风险依然存在，禁止直接认定「解除风险」。若跟进动作已完成，请选择「任务完成但风险仍存在」继续追踪，或退回/申请授权接受。" : "请核对最新经营事实与凭据后再裁定；若风险仍存在，请选择「任务完成但风险仍存在」或「退回重办」。"}</p>
-        <form id="form-case-review" class="form-grid" style="grid-template-columns:1fr 1fr; gap:8px;">
-          <div class="form-field">
-            <label>复核裁定 *</label>
-            <select name="result" id="select-case-review-result" required>
-              <option value="解除风险" ${blockedClear ? "disabled" : ""}>${blockedClear ? "解除风险（已拦截：最新数据仍支持原风险）" : "解除风险（经营事实已消除，办结）"}</option>
-              <option value="任务完成但风险仍存在" ${blockedClear ? "selected" : ""}>任务完成但风险仍存在（记录动作完成，持续跟踪剩余风险）</option>
-              <option value="退回重办">退回重办（证据不足，退回处理中）</option>
-              <option value="授权接受">授权接受（损失/风险经授权批准接受，办结留痕）</option>
-              <option value="更正误判">更正误判（原口径/数据有误，办结）</option>
-            </select>
-          </div>
-          <div class="form-field"><label>核验凭据编号 / 审批单号</label><input name="evidence_ref" placeholder="例如：OA审批单号 / 银行回单号" /></div>
-          <div class="form-field" id="wrap-accepted-by" style="display:none;"><label>授权审批人</label><input name="accepted_by" placeholder="例如：分管领导 / 总经理办公会" /></div>
-          <div class="form-field" id="wrap-accepted-basis" style="display:none;"><label>授权接受依据</label><input name="accepted_basis" placeholder="审批会议纪要或特批文号" /></div>
-          <div class="form-field" style="grid-column:1 / -1;"><label>复核意见与事实依据 *</label><textarea name="comment" rows="2" required placeholder="写明复核前后数据对比及裁定依据"></textarea></div>
-          <div style="grid-column:1 / -1; display:flex; justify-content:flex-end;">
-            <button type="submit" class="btn btn-primary btn-sm">提交复核裁定</button>
-          </div>
-        </form>
-      </div>
-    `;
-  }
-  return `
-    <div class="banner banner-blue detail-flush">
-      <span>该问题已办结（裁定结论：<strong>${esc(c.review_conclusion || "已办结")}</strong> · ${riskStatusBadge(c.risk_status)}${c.accepted_by ? ` · 审批人：${esc(c.accepted_by)}` : ""}）。如后续经营数据再次触发同类异常，系统将自动识别风险复发并保留历次复核记录。</span>
-    </div>
-  `;
-}
-
-function bindCaseActionForms(bodyEl, c, opts) {
+function bindCaseActionForms(bodyEl, c, ver, opts) {
   const reloadAfter = async () => {
     state.casesCache = null;
     await openCaseDrawer(c.id, opts);
@@ -252,58 +246,58 @@ function bindCaseActionForms(bodyEl, c, opts) {
     if (typeof drawerHooks.afterMutate === "function") drawerHooks.afterMutate();
   };
 
-  bodyEl.querySelector("#form-case-assign")?.addEventListener("submit", async (e) => {
+  bodyEl.querySelector("#btn-case-quick-close")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      await api(`/api/cases/${c.id}/review`, {
+        method: "POST",
+        body: JSON.stringify({
+          result: "解除风险",
+          comment: `最新经营事实核验已消除：${(ver && ver.summary) || "业务数据已恢复受控"}`,
+          operator: getOperator(),
+        }),
+      });
+      toast("风险已确认关闭");
+      await reloadAfter();
+    } catch (err) {
+      toast(err.message, "err");
+      btn.disabled = false;
+    }
+  });
+
+  bodyEl.querySelector("#form-case-note")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
     try {
-      await api(`/api/cases/${c.id}/assign`, {
+      await api(`/api/cases/${c.id}/note`, {
         method: "POST",
         body: JSON.stringify({
           owner: fd.get("owner"),
-          co_owner: fd.get("co_owner"),
           due_date: fd.get("due_date"),
-          deliverable: fd.get("deliverable"),
-          action_plan: fd.get("action_plan"),
+          note: fd.get("note"),
           operator: getOperator(),
         }),
       });
-      toast(`已分派给 ${fd.get("owner")}，问题进入「处理中」`);
+      toast("跟进备忘已保存");
       await reloadAfter();
     } catch (err) {
       toast(err.message, "err");
     }
   });
 
-  bodyEl.querySelector("#form-case-submit")?.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const fd = new FormData(e.target);
-    try {
-      await api(`/api/cases/${c.id}/submit-review`, {
-        method: "POST",
-        body: JSON.stringify({
-          evidence_note: fd.get("evidence_note"),
-          operator: getOperator(),
-        }),
-      });
-      toast("任务已标记完成，问题已进入「待复核」队列");
-      await reloadAfter();
-    } catch (err) {
-      toast(err.message, "err");
-    }
-  });
-
-  const reviewResultSel = bodyEl.querySelector("#select-case-review-result");
-  const toggleAcceptFields = () => {
-    const show = reviewResultSel && reviewResultSel.value === "授权接受";
-    const w1 = bodyEl.querySelector("#wrap-accepted-by");
-    const w2 = bodyEl.querySelector("#wrap-accepted-basis");
+  const excSel = bodyEl.querySelector("#select-case-exc-result");
+  const toggleExcFields = () => {
+    const show = !excSel || excSel.value === "授权接受";
+    const w1 = bodyEl.querySelector("#wrap-exc-accepted-by");
+    const w2 = bodyEl.querySelector("#wrap-exc-accepted-basis");
     if (w1) w1.style.display = show ? "" : "none";
     if (w2) w2.style.display = show ? "" : "none";
   };
-  reviewResultSel?.addEventListener("change", toggleAcceptFields);
-  toggleAcceptFields();
+  excSel?.addEventListener("change", toggleExcFields);
+  toggleExcFields();
 
-  bodyEl.querySelector("#form-case-review")?.addEventListener("submit", async (e) => {
+  bodyEl.querySelector("#form-case-exception")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
     try {
@@ -318,7 +312,7 @@ function bindCaseActionForms(bodyEl, c, opts) {
           operator: getOperator(),
         }),
       });
-      toast(`复核完成：${fd.get("result")} → 当前流程「${res.case.case_status}」· 风险「${res.case.risk_status}」`);
+      toast(`已完成例外处置：${fd.get("result")}（${res.case.risk_status}）`);
       await reloadAfter();
     } catch (err) {
       toast(err.message, "err");

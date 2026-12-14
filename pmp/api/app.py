@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pmp.ai.client import AIServiceError
 from pmp.api.deps import AppContainer
 from pmp.api.routes import ai, cases, dashboard, fields, graph_kg, imports, ontology_rules, projects, timesheets
+from pmp.application.access_control import AccessDeniedError
 from pmp.domain.config import RULE_ENGINE_VERSION
 from pmp.domain.rules import RuleViolationError
 from pmp.infra.database import DEFAULT_DB_PATH
@@ -24,13 +25,17 @@ STATIC_DIR = os.path.join(
 )
 
 
-def create_app(db_path: str = DEFAULT_DB_PATH, seed: bool = True) -> FastAPI:
+def create_app(
+    db_path: str = DEFAULT_DB_PATH,
+    seed: bool = True,
+    container: AppContainer | None = None,
+) -> FastAPI:
     app = FastAPI(
         title="销售项目管理办法 MVP",
-        description="AI 项目经营体检工作台：Excel 接入 + 确定性规则引擎 + 五问可解释异常 + 历史快照复核",
+        description="AI 自主经营分析系统：SQLite 事实核算 + Neo4j 业务图谱 + 证据闭环",
         version=RULE_ENGINE_VERSION,
     )
-    app.state.container = AppContainer.build(db_path=db_path, seed=seed)
+    app.state.container = container if container is not None else AppContainer.build(db_path=db_path, seed=seed)
 
     @app.middleware("http")
     async def no_cache_frontend_assets(request: Request, call_next):
@@ -47,11 +52,9 @@ def create_app(db_path: str = DEFAULT_DB_PATH, seed: bool = True) -> FastAPI:
 
     @app.middleware("http")
     async def auto_sync_graph_on_mutation(request: Request, call_next):
-        response = await call_next(request)
         path = request.url.path
-        if (
+        is_business_mutation = (
             request.method in ("POST", "PUT", "PATCH", "DELETE")
-            and response.status_code < 400
             and path.startswith("/api/")
             and not path.startswith("/api/ai/")
             and not path.startswith("/api/graph/")
@@ -59,11 +62,32 @@ def create_app(db_path: str = DEFAULT_DB_PATH, seed: bool = True) -> FastAPI:
             and path != "/api/imports/preview"
             and not path.endswith("/compile-draft")
             and not path.endswith("/dry-run")
-        ):
+        )
+        rev_before = None
+        if is_business_mutation:
+            try:
+                rev_before = app.state.container.db.get_source_version().get("data_revision")
+            except Exception:
+                rev_before = None
+        response = await call_next(request)
+        if is_business_mutation and response.status_code < 400:
             m = _project_sub_re.match(path)
             pid = int(m.group(1)) if m else None
+            try:
+                rev_after = app.state.container.db.get_source_version().get("data_revision")
+                if rev_before is not None and rev_after == rev_before:
+                    app.state.container.db.bump_data_revision(
+                        reason=f"{request.method} {path}",
+                        project_id=pid,
+                    )
+            except Exception:
+                pass
             app.state.container.graph_kg.schedule_sync(project_id=pid)
         return response
+
+    @app.exception_handler(AccessDeniedError)
+    async def access_denied_handler(_: Request, exc: AccessDeniedError) -> JSONResponse:
+        return JSONResponse(status_code=403, content={"error": str(exc), "error_code": "ACCESS_DENIED"})
 
     @app.exception_handler(RuleViolationError)
     async def rule_violation_handler(_: Request, exc: RuleViolationError) -> JSONResponse:

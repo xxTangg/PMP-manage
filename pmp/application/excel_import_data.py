@@ -93,13 +93,15 @@ class ProjectImport:
 
 def _ledger(role: str, kind: str, category: str, amount: float, day: str, cutoff: str,
             source: str, scope: str, node: str = "", description: str = "", date_is_actual: bool = False,
-            service_period: str = "", reconciliation_status: str = "") -> dict:
+            service_period: str = "", reconciliation_status: str = "",
+            counterparty: str = "", voucher_no: str = "") -> dict:
     return {
         "role": role, "entry_type": kind, "category": category, "amount": amount,
         "occurred_date": day, "batch_as_of": cutoff if scope == "cumulative" else "",
         "amount_scope": scope, "source_ref": source, "payment_milestone": node,
         "description": description, "date_is_actual": date_is_actual,
         "service_period": service_period, "reconciliation_status": reconciliation_status,
+        "counterparty": counterparty, "voucher_no": voucher_no,
     }
 
 
@@ -340,7 +342,8 @@ def _collect_detail(project: ProjectImport, role: str, fields: dict, source: str
             marker = UNDATED_RECEIPT if not occurred_date else DATED_CUMULATIVE_RECEIPT if entry_scope == "cumulative" else ""
             description = " ".join(part for part in (marker, description) if part)
         add_ledger(role, kind, category, money("amount"), occurred_date or cutoff,
-                   cutoff, source, entry_scope, text("payment_milestone"), description, bool(occurred_date))
+                   cutoff, source, entry_scope, text("payment_milestone"), description, bool(occurred_date),
+                   counterparty=text("counterparty"), voucher_no=text("voucher_no"))
         return
 
     if role == "milestones":

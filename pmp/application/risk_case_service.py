@@ -387,13 +387,34 @@ class RiskCaseService:
                     f"项目预计毛利率（{m.get('estimated_margin_rate')}%）仍低于控制线（{m.get('target_margin_rate')}%）{baseline_note}。"
                     if still_exists else f"项目毛利率已恢复至控制线以上{baseline_note}。"
                 )
-            else:
-                still_exists = m.get("actual_cost_alert_level") in ("黄", "橙", "红") or (matching_finding is not None)
-                residual_amt = round(max(0.0, float(m.get("cost_variance") or 0.0)), 2)
+            elif obj_id == "cost:etc_understatement":
+                still_exists = matching_finding is not None
+                residual_amt = round(float((matching_finding or {}).get("impact_amount") or 0.0), 2)
                 summary = (
-                    f"累计实际成本仍超当前目标成本 ¥{residual_amt/10000:.2f}万{baseline_note}。"
-                    if still_exists else f"累计实际成本未超当前批准目标成本{baseline_note}。"
+                    str(matching_finding.get("fact") or f"申报剩余成本(ETC)仍疑似低估 ¥{residual_amt/10000:.2f}万，需核实剩余人工、外协与验收整改成本并修正 ETC。")
+                    if still_exists else "申报剩余成本(ETC)已与当前进度及趋势完工成本对齐，ETC 低估风险事实已消除。"
                 )
+            else:
+                cost_var = round(max(0.0, float(m.get("cost_variance") or 0.0)), 2)
+                if matching_finding is not None and cost_var <= 0.01:
+                    still_exists = True
+                    residual_amt = round(float(matching_finding.get("impact_amount") or 0.0), 2)
+                    summary = str(matching_finding.get("fact") or f"对应成本风险（{matching_finding.get('title')}）在最新台账中仍存在。")
+                else:
+                    still_exists = m.get("actual_cost_alert_level") in ("黄", "橙", "红") or (matching_finding is not None)
+                    residual_amt = cost_var
+                    summary = (
+                        f"累计实际成本仍超当前目标成本 ¥{residual_amt/10000:.2f}万{baseline_note}。"
+                        if still_exists else f"累计实际成本未超当前批准目标成本{baseline_note}。"
+                    )
+            checked_items = [
+                f"原始目标成本：¥{float(m.get('original_target_cost') or 0)/10000:.2f}万",
+                f"当前批准目标成本：¥{float(m.get('target_cost') or 0)/10000:.2f}万",
+                f"累计实际成本：¥{float(m.get('actual_cost') or 0)/10000:.2f}万",
+                f"预计完工成本(EAC)：{('¥' + str(round(float(m.get('eac_cost') or 0)/10000, 2)) + '万') if m.get('eac_reliable') else '待补充ETC'}",
+            ]
+            if obj_id == "cost:etc_understatement":
+                checked_items.append(f"当前申报剩余成本(ETC)：¥{float(m.get('etc_cost') or 0)/10000:.2f}万")
             return {
                 "risk_domain": "成本风险",
                 "still_exists": still_exists,
@@ -401,12 +422,7 @@ class RiskCaseService:
                 "residual_amount": residual_amt if still_exists else 0.0,
                 "residual_days": 0,
                 "summary": summary,
-                "checked_items": [
-                    f"原始目标成本：¥{float(m.get('original_target_cost') or 0)/10000:.2f}万",
-                    f"当前批准目标成本：¥{float(m.get('target_cost') or 0)/10000:.2f}万",
-                    f"累计实际成本：¥{float(m.get('actual_cost') or 0)/10000:.2f}万",
-                    f"预计完工成本(EAC)：{('¥' + str(round(float(m.get('eac_cost') or 0)/10000, 2)) + '万') if m.get('eac_reliable') else '待补充ETC'}",
-                ],
+                "checked_items": checked_items,
             }
 
         if obj_id.startswith("schedule:") or category == "进度风险":
@@ -462,9 +478,43 @@ class RiskCaseService:
                 "checked_items": [f"核查流程活动：{obj_id or case_row.get('stage_key') or '流程前置'}"],
             }
 
+        if obj_id.startswith("inventory:") or category == "存货与垫资风险":
+            still_exists = matching_finding is not None
+            actual_cost = float(m.get("actual_cost") or 0.0)
+            recognized_rev = float(m.get("recognized_revenue") or 0.0)
+            received_amt = float(m.get("received_amount") or 0.0)
+            unconfirmed_cost = max(0.0, actual_cost - recognized_rev)
+            residual_amt = round(float((matching_finding or {}).get("impact_amount") or unconfirmed_cost), 2)
+            summary = (
+                str(matching_finding.get("fact") or f"当前未确权存货仍达 ¥{residual_amt/10000:.2f}万，需推进阶段验收与收入确认。")
+                if still_exists else "未确权存货已回落至受控范围，存货滞留风险事实已消除。"
+            )
+            return {
+                "risk_domain": "存货与垫资风险",
+                "still_exists": still_exists,
+                "can_clear_risk": not still_exists,
+                "residual_amount": residual_amt if still_exists else 0.0,
+                "residual_days": 0,
+                "summary": summary,
+                "checked_items": [
+                    f"累计实际成本：¥{actual_cost/10000:.2f}万",
+                    f"累计确认收入：¥{recognized_rev/10000:.2f}万",
+                    f"未确权存货：¥{unconfirmed_cost/10000:.2f}万",
+                    f"累计实收：¥{received_amt/10000:.2f}万",
+                ],
+            }
+
         if bkey.startswith("finding:") and obj_id:
             still_exists = matching_finding is not None
             residual_amt = float(matching_finding.get("impact_amount") or 0.0) if matching_finding else 0.0
+            checked_items = []
+            if matching_finding:
+                if matching_finding.get("stage_name"):
+                    checked_items.append(f"关联环节：{matching_finding.get('stage_key') or ''} {matching_finding.get('stage_name')}".strip())
+                if matching_finding.get("policy_clause"):
+                    checked_items.append(f"制度依据：{matching_finding.get('policy_clause')}")
+            if not checked_items and case_row.get("policy_clause"):
+                checked_items.append(f"制度依据：{case_row.get('policy_clause')}")
             return {
                 "risk_domain": category or "专项风险",
                 "still_exists": still_exists,
@@ -472,10 +522,10 @@ class RiskCaseService:
                 "residual_amount": round(residual_amt, 2),
                 "residual_days": 0,
                 "summary": (
-                    f"对应风险事项（{matching_finding.get('title')}）在最新数据中依然存在。"
+                    str(matching_finding.get("fact") or f"对应风险事项（{matching_finding.get('title')}）在最新数据中依然存在。")
                     if still_exists else "对应风险事项在最新业务数据中已低于触发条件。"
                 ),
-                "checked_items": [f"核对规则标识：{obj_id}"],
+                "checked_items": checked_items,
             }
 
         return {
@@ -762,6 +812,71 @@ class RiskCaseService:
                 f"分派给 {owner}",
                 {"case_status": before_status, "owner": row["owner"]},
                 {"case_status": "处理中", "owner": owner, "due_date": due_date},
+            )
+        return self.get_case(case_id)
+
+    def add_note(self, case_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """轻量记录跟进备忘并可选更新责任人/目标日期，不强迫走 OA 审批流。"""
+        note = str(payload.get("note") or "").strip()
+        owner = str(payload.get("owner") or "").strip()
+        co_owner = str(payload.get("co_owner") or "").strip()
+        due_date = str(payload.get("due_date") or "").strip()
+        action_plan = str(payload.get("action_plan") or "").strip()
+        operator = str(payload.get("operator") or "系统用户").strip()
+        if not note and not owner and not due_date and not action_plan:
+            raise ValueError("请填写跟进备忘或更新责任人/目标日期")
+        ts = now_iso()
+
+        with self.db.transaction() as conn:
+            row = conn.execute("SELECT * FROM risk_cases WHERE id = ?", (int(case_id),)).fetchone()
+            if not row:
+                raise KeyError(f"经营问题 ID {case_id} 不存在")
+            before_status = row["case_status"]
+            next_owner = owner or (row["owner"] or "")
+            next_co_owner = co_owner if "co_owner" in payload else (row["co_owner"] or "")
+            next_due = due_date if "due_date" in payload else (row["due_date"] or "")
+            next_plan = action_plan if action_plan else (row["action_plan"] or "")
+            next_evidence = note if note else (row["evidence_note"] or "")
+            if before_status == "待核实" and (next_owner or note):
+                after_status = "处理中"
+                next_task_status = "处理中"
+            else:
+                after_status = before_status
+                next_task_status = row["task_status"] or "处理中"
+            conn.execute(
+                """
+                UPDATE risk_cases
+                SET owner = ?, co_owner = ?, due_date = ?, action_plan = ?, evidence_note = ?,
+                    case_status = ?, task_status = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (next_owner, next_co_owner, next_due, next_plan, next_evidence, after_status, next_task_status, ts, int(case_id)),
+            )
+            parts = []
+            if note:
+                parts.append(note)
+            if owner and owner != (row["owner"] or ""):
+                parts.append(f"责任人更新为 {owner}")
+            if due_date and due_date != (row["due_date"] or ""):
+                parts.append(f"目标日期更新为 {due_date}")
+            comment_text = "；".join(parts) or "更新跟进信息"
+            conn.execute(
+                """
+                INSERT INTO case_reviews (case_id, action, reviewer, before_status, after_status, metric_snapshot_json, evidence_ref, comment, created_at)
+                VALUES (?, '跟进备忘', ?, ?, ?, '{}', '', ?, ?)
+                """,
+                (int(case_id), operator, before_status, after_status, comment_text, ts),
+            )
+            AuditRepo.write(
+                conn,
+                int(row["project_id"]),
+                "RiskCase",
+                int(case_id),
+                "ADD_CASE_NOTE",
+                operator,
+                comment_text,
+                {"case_status": before_status, "owner": row["owner"], "due_date": row["due_date"]},
+                {"case_status": after_status, "owner": next_owner, "due_date": next_due},
             )
         return self.get_case(case_id)
 

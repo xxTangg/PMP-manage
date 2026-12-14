@@ -7,19 +7,22 @@ import { initCaseDrawer } from "./case_drawer.js?v=3.9.0-pmap";
 import { initAIAssistant, refreshAIAssistantContext } from "./assistant.js?v=3.9.0-pmap";
 import { setupAIBriefingModal, setupNewProjectModal } from "./modals.js?v=3.9.0-pmap";
 import { renderDashboard } from "./views/dashboard.js?v=3.9.0-pmap";
+import { renderAIWorkbench } from "./views/ai_workbench.js?v=4.0.0";
 import { renderProjectsList } from "./views/projects.js?v=3.9.9-rf";
+import { renderEntityGraphSection } from "./views/entity_graph.js?v=3.9.0-pmap";
 import { renderCasesView, syncCasesSidebarBadge } from "./views/cases.js?v=3.9.0-pmap";
 import { renderAnalyticsCenter } from "./views/analytics_center.js?v=3.9.0-pmap";
 import { renderProjectDetail } from "./views/detail.js?v=3.9.9-rf";
 import { renderImportsView } from "./views/imports.js?v=3.9.0-pmap";
-import { renderProcessMapView } from "./views/ontology_explorer.js?v=3.9.9-rf";
 import { renderGovernanceView } from "./views/governance.js?v=3.9.0-pmap";
 
-const GLOBAL_VIEWS = new Set(["dashboard", "projects", "cases", "analytics", "imports", "process_map", "governance"]);
-const VALID_DETAIL_TABS = new Set(["overview", "ledger", "process", "issues", "settlement"]);
+const GLOBAL_VIEWS = new Set(["dashboard", "ai_workbench", "projects", "graph", "cases", "analytics", "imports", "governance"]);
+const VALID_DETAIL_TABS = new Set(["overview", "ledger", "process", "issues", "settlement", "ai_analysis"]);
 const VALID_PROJECT_PRESETS = new Set(["all", "high_risk", "margin_alert", "overdue", "data_gap"]);
-const VALID_ANALYTICS_TABS = new Set(["profit", "cash", "delivery", "trend"]);
-const VALID_IMPORT_TABS = new Set(["overview", "grid", "upload", "timesheet"]);
+const VALID_ANALYTICS_TABS = new Set(["profit", "cash", "delivery", "trend", "entities"]);
+const VALID_IMPORT_TABS = new Set(["overview", "grid", "upload", "timesheet", "knowledge", "proactive_config"]);
+const VALID_GOVERNANCE_TABS = new Set(["rules", "process_map"]);
+const VALID_AI_WB_TABS = new Set(["investigate", "reports", "proactive"]);
 
 const LEGACY_DETAIL_TAB_MAP = {
   analytics: "ledger",
@@ -29,39 +32,53 @@ const LEGACY_DETAIL_TAB_MAP = {
 };
 
 const SUB_TITLE_MAP = {
-  dashboard: { focus: "工作台 / 重点项目", todo: "工作台 / 我的待办" },
-  projects: {
-    all: "项目管理 / 全部项目",
-    high_risk: "项目管理 / 红橙高风险",
-    margin_alert: "项目管理 / 毛利异常",
-    overdue: "项目管理 / 有逾期回款",
-    data_gap: "项目管理 / 数据待补",
+  dashboard: { focus: "经营驾驶舱 / 重点项目", todo: "经营驾驶舱 / 关注清单" },
+  ai_workbench: {
+    investigate: "AI 经营分析 / 自由提问与深度调查",
+    reports: "AI 经营分析 / 已保存调查报告",
+    proactive: "AI 经营分析 / AI 主动经营发现",
   },
+  projects: {
+    all: "项目全景 / 全部项目",
+    high_risk: "项目全景 / 红橙高风险",
+    margin_alert: "项目全景 / 毛利异常",
+    overdue: "项目全景 / 有逾期回款",
+    data_gap: "项目全景 / 数据待补",
+  },
+  graph: { default: "知识图谱 / 跨项目实体与证据链" },
   cases: {
-    "待核实": "风险与督办 / 待核实",
-    "处理中": "风险与督办 / 处理中",
-    "待复核": "风险与督办 / 待复核",
-    "风险仍存在": "风险与督办 / 风险仍存在",
-    "已办结": "风险与督办 / 已办结",
+    "待核实": "风险台账 / 待核实",
+    "处理中": "风险台账 / 跟进中",
+    "待复核": "风险台账 / 待复核",
+    "风险仍存在": "风险台账 / 持续关注",
+    "已办结": "风险台账 / 已关闭",
   },
   analytics: {
-    profit: "经营分析 / 盈利与成本",
-    cash: "经营分析 / 回款与资金",
-    delivery: "经营分析 / 交付与资源",
-    trend: "经营分析 / 趋势与对标",
+    profit: "专题分析 / 盈利与成本",
+    cash: "专题分析 / 回款与资金",
+    delivery: "专题分析 / 交付与资源",
+    trend: "专题分析 / 趋势与对标",
+    entities: "知识图谱 / 实体关联网络",
   },
   detail: {
-    overview: "项目管理 / 项目概况",
-    ledger: "项目管理 / 经营账",
-    process: "项目管理 / 流程与进度",
-    issues: "项目管理 / 问题与整改",
-    settlement: "项目管理 / 验收与决算",
+    overview: "项目全景 / 项目概况",
+    ledger: "项目全景 / 经营账",
+    process: "项目全景 / 流程与进度",
+    issues: "项目全景 / 问题记录",
+    settlement: "项目全景 / 验收与决算",
+    ai_analysis: "项目全景 / AI 深度分析",
   },
   imports: {
     overview: "数据中心 / 数据资产全景",
     grid: "数据中心 / 在线填报与改表",
     upload: "数据中心 / 批量文件导入",
     timesheet: "数据中心 / 工时补录与归集",
+    knowledge: "数据中心 / 业务知识与口径",
+    proactive_config: "数据中心 / 主动任务与同步配置",
+  },
+  governance: {
+    rules: "数据中心 / 业务知识与口径",
+    process_map: "数据中心 / 业务流程全景",
   },
 };
 
@@ -93,6 +110,20 @@ export function updateSidebarBadges() {
   setBadge("nav-badge-proj-gap", dataGap);
 }
 
+function setProjectsGroupOpen(open, persist = false) {
+  const group = document.getElementById("nav-projects-group");
+  const toggleBtn = document.getElementById("btn-toggle-projects-group");
+  if (group) group.classList.toggle("is-open", Boolean(open));
+  if (toggleBtn) toggleBtn.setAttribute("aria-expanded", String(Boolean(open)));
+  if (persist) {
+    try {
+      localStorage.setItem("pmp_nav_projects_open", open ? "1" : "0");
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+}
+
 function syncSidebarActiveState() {
   const view = state.currentView;
   const preset = state.projectsPreset || "all";
@@ -107,6 +138,9 @@ function syncSidebarActiveState() {
   document.querySelectorAll(".nav-sub-item[data-proj-nav-preset]").forEach((btn) => {
     btn.classList.toggle("active", view === "projects" && preset === btn.dataset.projNavPreset);
   });
+  if (view === "projects" && preset !== "all") {
+    setProjectsGroupOpen(true, false);
+  }
 }
 
 function buildHashForState() {
@@ -120,14 +154,20 @@ function buildHashForState() {
   if (state.currentView === "dashboard") {
     return state.workbenchTab === "todo" ? "#/dashboard/todo" : "#/dashboard/focus";
   }
+  if (state.currentView === "ai_workbench") {
+    return `#/ai_workbench/${state.aiWorkbenchTab || "investigate"}`;
+  }
+  if (state.currentView === "graph") {
+    return "#/graph";
+  }
   if (state.currentView === "analytics") {
     return `#/analytics/${state.analyticsTab || "profit"}`;
   }
   if (state.currentView === "imports") {
     return `#/imports/${state.importsSubTab || "overview"}`;
   }
-  if (state.currentView === "process_map") {
-    return "#/process-map";
+  if (state.currentView === "governance") {
+    return state.governanceTab === "process_map" ? "#/governance/process-map" : "#/governance";
   }
   return `#/${state.currentView || "dashboard"}`;
 }
@@ -166,7 +206,15 @@ function parseHashRoute(rawHash) {
     const tab = dim === "customer" ? "cash" : ["labor", "manager", "gaps"].includes(dim) ? "delivery" : "profit";
     return { view: "analytics", analyticsTab: tab, impactDim: dim };
   }
+  if (parts[0] === "ai" || parts[0] === "ai_workbench" || parts[0] === "ai-workbench") {
+    const tab = VALID_AI_WB_TABS.has(parts[1]) ? parts[1] : "investigate";
+    return { view: "ai_workbench", aiWorkbenchTab: tab };
+  }
+  if (parts[0] === "graph") {
+    return { view: "graph" };
+  }
   if (parts[0] === "analytics") {
+    if (parts[1] === "entities") return { view: "graph" };
     const tab = VALID_ANALYTICS_TABS.has(parts[1]) ? parts[1] : "profit";
     return { view: "analytics", analyticsTab: tab };
   }
@@ -175,7 +223,11 @@ function parseHashRoute(rawHash) {
     return { view: "imports", importsSubTab: sub };
   }
   if (parts[0] === "process-map" || parts[0] === "process_map") {
-    return { view: "process_map" };
+    return { view: "imports", importsSubTab: "knowledge", governanceTab: "process_map" };
+  }
+  if (parts[0] === "governance") {
+    const sub = parts[1] === "process-map" || parts[1] === "process_map" ? "process_map" : "rules";
+    return { view: "imports", importsSubTab: "knowledge", governanceTab: sub };
   }
   if (GLOBAL_VIEWS.has(parts[0])) {
     return { view: parts[0] };
@@ -200,11 +252,14 @@ function updateTopbarHeading() {
   const view = state.currentView;
   let title = (VIEW_META[view] && VIEW_META[view][0]) || "工作台";
   if (view === "dashboard") title = SUB_TITLE_MAP.dashboard[state.workbenchTab] || title;
+  else if (view === "ai_workbench") title = SUB_TITLE_MAP.ai_workbench[state.aiWorkbenchTab || "investigate"] || title;
   else if (view === "projects") title = SUB_TITLE_MAP.projects[state.projectsPreset || "all"] || title;
+  else if (view === "graph") title = SUB_TITLE_MAP.graph.default || title;
   else if (view === "cases") title = SUB_TITLE_MAP.cases[state.casesStatusTab] || title;
   else if (view === "analytics") title = SUB_TITLE_MAP.analytics[state.analyticsTab] || title;
   else if (view === "detail") title = SUB_TITLE_MAP.detail[state.detailTab] || title;
   else if (view === "imports") title = SUB_TITLE_MAP.imports[state.importsSubTab] || title;
+  else if (view === "governance") title = SUB_TITLE_MAP.governance[state.governanceTab || "rules"] || title;
   document.getElementById("page-title").textContent = title;
   const subtitle = document.getElementById("page-subtitle");
   if (subtitle) subtitle.hidden = true;
@@ -229,6 +284,9 @@ export function switchView(viewName, projectId, opts = {}) {
     nextOpts.importsSubTab = "timesheet";
   } else if (targetView === "impact") {
     targetView = "analytics";
+  } else if (targetView === "process_map" || targetView === "process-map") {
+    targetView = "governance";
+    nextOpts.governanceTab = "process_map";
   }
 
   if (nextOpts.detailTab && LEGACY_DETAIL_TAB_MAP[nextOpts.detailTab]) {
@@ -258,6 +316,7 @@ export function switchView(viewName, projectId, opts = {}) {
   state.currentView = targetView;
 
   if (nextOpts.workbenchTab) state.workbenchTab = nextOpts.workbenchTab;
+  if (nextOpts.aiWorkbenchTab && VALID_AI_WB_TABS.has(nextOpts.aiWorkbenchTab)) state.aiWorkbenchTab = nextOpts.aiWorkbenchTab;
   if (nextOpts.projectsPreset && VALID_PROJECT_PRESETS.has(nextOpts.projectsPreset)) {
     state.projectsPreset = nextOpts.projectsPreset;
     if (state.projectsPreset === "high_risk" && state.filters?.alert_level) {
@@ -265,6 +324,9 @@ export function switchView(viewName, projectId, opts = {}) {
     }
   }
   if (nextOpts.analyticsTab && VALID_ANALYTICS_TABS.has(nextOpts.analyticsTab)) state.analyticsTab = nextOpts.analyticsTab;
+  if (nextOpts.governanceTab && VALID_GOVERNANCE_TABS.has(nextOpts.governanceTab)) {
+    state.governanceTab = nextOpts.governanceTab;
+  }
   if (nextOpts.impactDim) {
     state.impactPortfolioDim = nextOpts.impactDim;
     state.impactPortfolioDimPinned = true;
@@ -296,12 +358,13 @@ export function switchView(viewName, projectId, opts = {}) {
 export async function renderCurrentView() {
   try {
     if (state.currentView === "dashboard") await renderDashboard(switchView);
+    else if (state.currentView === "ai_workbench") await renderAIWorkbench(switchView);
     else if (state.currentView === "projects") await renderProjectsList(switchView);
+    else if (state.currentView === "graph") await renderEntityGraphSection(document.getElementById("view-graph"), switchView);
     else if (state.currentView === "cases") await renderCasesView(switchView);
     else if (state.currentView === "analytics") await renderAnalyticsCenter(switchView);
     else if (state.currentView === "detail") await renderProjectDetail(switchView);
     else if (state.currentView === "imports") await renderImportsView(switchView);
-    else if (state.currentView === "process_map") await renderProcessMapView();
     else if (state.currentView === "governance") await renderGovernanceView(switchView);
     updateSidebarBadges();
     syncSidebarActiveState();
@@ -442,6 +505,46 @@ function setupGlobalSearchAndShortcuts() {
 }
 
 function setupSidebarNavigation() {
+  const shell = document.getElementById("app-shell");
+  const sidebarToggleBtn = document.getElementById("btn-sidebar-toggle");
+  const applySidebarCollapsed = (collapsed, persist = false) => {
+    if (!shell) return;
+    shell.classList.toggle("is-sidebar-collapsed", Boolean(collapsed));
+    if (sidebarToggleBtn) {
+      sidebarToggleBtn.setAttribute("aria-expanded", String(!collapsed));
+      sidebarToggleBtn.title = collapsed ? "展开侧栏" : "收起侧栏";
+    }
+    if (persist) {
+      try {
+        localStorage.setItem("pmp_sidebar_collapsed", collapsed ? "1" : "0");
+      } catch {
+        // ignore storage quota errors
+      }
+      setTimeout(() => window.dispatchEvent(new Event("resize")), 220);
+    }
+  };
+
+  try {
+    const savedCollapsed = localStorage.getItem("pmp_sidebar_collapsed") === "1";
+    applySidebarCollapsed(savedCollapsed, false);
+    const savedProjectsOpen = localStorage.getItem("pmp_nav_projects_open");
+    setProjectsGroupOpen(savedProjectsOpen === "1", false);
+  } catch {
+    setProjectsGroupOpen(false, false);
+  }
+
+  sidebarToggleBtn?.addEventListener("click", () => {
+    const next = !shell?.classList.contains("is-sidebar-collapsed");
+    applySidebarCollapsed(next, true);
+  });
+
+  document.getElementById("btn-toggle-projects-group")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const group = document.getElementById("nav-projects-group");
+    const next = !group?.classList.contains("is-open");
+    setProjectsGroupOpen(next, true);
+  });
+
   document.querySelectorAll(".nav-item[data-view]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const target = btn.dataset.view;
@@ -538,8 +641,10 @@ async function boot() {
     const route = parseHashRoute(window.location.hash);
     switchView(route.view, route.projectId, {
       workbenchTab: route.workbenchTab,
+      aiWorkbenchTab: route.aiWorkbenchTab,
       projectsPreset: route.projectsPreset,
       analyticsTab: route.analyticsTab,
+      governanceTab: route.governanceTab,
       impactDim: route.impactDim,
       detailTab: route.detailTab,
       importsSubTab: route.importsSubTab,
@@ -551,17 +656,28 @@ async function boot() {
   await refreshProjectsCache();
   updateSidebarBadges();
 
-  // 预加载经营问题角标
+  // 预加载经营问题与主动发现角标
   api("/api/cases").then((res) => {
     state.casesCache = res;
     syncCasesSidebarBadge(res.counts);
+  }).catch(() => {});
+  api("/api/ai/proactive/findings?include_retracted=false&limit=20").then((res) => {
+    const items = res.items || res.findings || [];
+    const activeCount = items.filter((f) => f.status !== "dismissed" && f.status !== "retracted").length;
+    const badge = document.getElementById("nav-badge-proactive");
+    if (badge) {
+      badge.textContent = String(activeCount);
+      badge.style.display = activeCount > 0 ? "inline-block" : "none";
+    }
   }).catch(() => {});
 
   const initialRoute = parseHashRoute(window.location.hash);
   switchView(initialRoute.view, initialRoute.projectId, {
     workbenchTab: initialRoute.workbenchTab,
+    aiWorkbenchTab: initialRoute.aiWorkbenchTab,
     projectsPreset: initialRoute.projectsPreset,
     analyticsTab: initialRoute.analyticsTab,
+    governanceTab: initialRoute.governanceTab,
     impactDim: initialRoute.impactDim,
     detailTab: initialRoute.detailTab,
     importsSubTab: initialRoute.importsSubTab,

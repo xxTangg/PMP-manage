@@ -47,14 +47,16 @@ export const ROLE_PRESETS = {
 };
 
 export const VIEW_META = {
-  dashboard: ["工作台", "今日应关注的核心经营问题与待办清单"],
-  projects: ["项目管理", "项目台账与单项目综合管控"],
-  cases: ["风险与督办", "跨项目经营问题池：待核实 → 处理中 → 待复核 → 已办结"],
-  analytics: ["经营分析", "盈利与成本、回款与资金、交付与资源、趋势与对标"],
-  imports: ["数据中心", "项目数据全景盘点、全表在线编表、批量导入与工时补录"],
-  detail: ["项目管理", "项目概况 · 经营账 · 流程与进度 · 问题与整改 · 验收与决算"],
-  process_map: ["业务流程", "项目管理 10 条业务流程全景、角色泳道与领域对象图谱"],
-  governance: ["制度与设置", "制度依据、规则口径与系统配置"],
+  dashboard: ["经营驾驶舱", "核心经营指标、趋势变化与 AI 主动经营发现"],
+  ai_workbench: ["AI 经营分析", "开放式自由提问、自主深度调查、报告管理与主动异常巡检"],
+  projects: ["项目全景", "项目台账、合同经营账、进度交付与单项目深度调查"],
+  graph: ["知识图谱", "跨项目共享实体网络、调查路径高亮与证据链下钻"],
+  cases: ["风险台账", "跨项目经营风险事实记录"],
+  analytics: ["专题分析", "盈利与成本、回款与资金、交付与资源、趋势与对标"],
+  imports: ["数据中心", "数据导入清洗、完整度盘点、业务知识口径与主动任务配置"],
+  detail: ["项目全景", "项目概况 · 经营账 · 流程与进度 · 问题记录 · 验收与决算 · AI 深度分析"],
+  process_map: ["数据中心", "业务流程全景与领域知识图谱"],
+  governance: ["数据中心", "业务知识口径与系统配置"],
 };
 
 export const state = {
@@ -75,9 +77,16 @@ export const state = {
   casesQuickFilter: "all", // all | unassigned | overdue | mine
   casesCategoryFilter: "",
   casesCache: null,
-  // 经营分析 4 二级页签：profit | cash | delivery | trend
+  // AI 经营分析子页签：investigate | reports | proactive
+  aiWorkbenchTab: "investigate",
+  pendingWorkbenchQuestion: null,
+  highlightedGraphPath: null,
+  graphReturnHash: null,
+  // 经营分析 5 二级页签：profit | cash | delivery | trend | entities
   analyticsTab: "profit",
-  // 数据中心子页签：overview | grid | upload | timesheet
+  // 制度与设置 2 二级页签：rules | process_map
+  governanceTab: "rules",
+  // 数据中心子页签：overview | grid | upload | timesheet | knowledge | proactive_config
   importsSubTab: "overview",
   importInitialSheet: null,
   workflowSelection: { projectId: null, issueId: null, activity: null, processId: null, scope: {}, view: null, checkKey: null },
@@ -99,6 +108,7 @@ export const state = {
   detailFocusForecast: false,
   detailTriggerTriage: false,
   detailEvidenceTargetId: null,
+  pendingAiAnalysisPrompt: null,
   projectsPreset: "all",
   aiForecastCache: {},
   projectsCache: [],

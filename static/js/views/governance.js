@@ -1,4 +1,4 @@
-/** 视图 6：制度口径、运行态规则活化工作台与管理字段配置 */
+/** 视图 6：制度口径、运行态规则活化工作台、管理字段配置与业务流程全景 */
 
 import { state } from "../state.js?v=3.9.0-pmap";
 import {
@@ -10,6 +10,7 @@ import {
   refreshProjectsCache,
   toast,
 } from "../api.js?v=3.9.0-pmap";
+import { renderProcessMapView } from "./ontology_explorer.js?v=3.9.9-rf";
 
 const COMPILE_STATUS_META = {
   compiled_active: { label: "运行态已启用", cls: "badge-ok" },
@@ -347,6 +348,49 @@ async function openRuleCompilerModal(ruleItem, onActivated) {
 export async function renderGovernanceView(switchView) {
   if (typeof switchView === "function") cachedSwitchView = switchView;
   const el = document.getElementById("view-governance");
+  const activeTab = state.governanceTab === "process_map" ? "process_map" : "rules";
+
+  const tabBarHtml = `
+    <div class="filter-bar filter-bar-spread">
+      <div class="seg-tabs" role="tablist" aria-label="制度与设置分区">
+        <button type="button" class="seg-tab ${activeTab === "rules" ? "active" : ""}" data-gov-tab="rules" aria-pressed="${activeTab === "rules"}">规则与配置</button>
+        <button type="button" class="seg-tab ${activeTab === "process_map" ? "active" : ""}" data-gov-tab="process_map" aria-pressed="${activeTab === "process_map"}">业务流程全景</button>
+      </div>
+      <span class="muted" style="font-size:12.5px;">${
+        activeTab === "process_map"
+          ? "项目管理 10 条业务流程全景、角色泳道与领域对象图谱"
+          : "制度规则运行态活化、硬规则口径与可配置管理字段"
+      }</span>
+    </div>
+  `;
+
+  const bindGovTabs = () => {
+    el.querySelectorAll("[data-gov-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const next = btn.dataset.govTab || "rules";
+        if (next === state.governanceTab) return;
+        if (typeof cachedSwitchView === "function") {
+          cachedSwitchView("governance", null, { governanceTab: next });
+        } else {
+          state.governanceTab = next;
+          renderGovernanceView();
+        }
+      });
+    });
+  };
+
+  if (activeTab === "process_map") {
+    el.innerHTML = `
+      <div class="page-stack governance-page">
+        ${tabBarHtml}
+        <div id="gov-process-map-slot" class="gov-process-map-slot"></div>
+      </div>
+    `;
+    bindGovTabs();
+    const slot = el.querySelector("#gov-process-map-slot");
+    await renderProcessMapView(slot);
+    return;
+  }
 
   const [metaRes, ruleStatuses] = await Promise.all([
     api("/api/meta"),
@@ -370,10 +414,7 @@ export async function renderGovernanceView(switchView) {
 
   el.innerHTML = `
     <div class="page-stack governance-page">
-      <div class="filter-bar filter-bar-spread">
-        <span class="muted" style="font-size:12.5px;">制度规则运行态活化、硬规则口径与可配置管理字段</span>
-        <button type="button" class="btn btn-secondary btn-sm" id="btn-gov-open-process-map">查看业务流程全景 →</button>
-      </div>
+      ${tabBarHtml}
       ${
         ruleStatuses
           ? `<section class="data-panel" aria-label="制度规则运行态活化工作台">
@@ -566,9 +607,7 @@ export async function renderGovernanceView(switchView) {
     </div>
   `;
 
-  el.querySelector("#btn-gov-open-process-map")?.addEventListener("click", () => {
-    if (typeof cachedSwitchView === "function") cachedSwitchView("process_map");
-  });
+  bindGovTabs();
 
   el.querySelectorAll("[data-rule-filter]").forEach((btn) => {
     btn.addEventListener("click", () => {

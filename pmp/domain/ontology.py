@@ -115,7 +115,10 @@ class Ontology:
         }
 
 
-@lru_cache(maxsize=1)
+from pmp.domain.knowledge import BUSINESS_KNOWLEDGE_PATH, DATA_BINDINGS_PATH
+
+
+@lru_cache(maxsize=4)
 def _load(bundle_path, bindings_path, bundle_timestamp, bindings_timestamp):
     return Ontology(
         json.loads(bundle_path.read_text(encoding="utf-8")),
@@ -124,9 +127,24 @@ def _load(bundle_path, bindings_path, bundle_timestamp, bindings_timestamp):
 
 
 def load_ontology(root=ROOT):
-    bundle = root / "ontology_bundle.json"
-    bindings = root / "autoonto-bindings.json"
-    return _load(bundle, bindings, bundle.stat().st_mtime_ns, bindings.stat().st_mtime_ns)
+    """优先加载内置独立业务知识库（pmp/domain/knowledge），解除对根目录 AutoOnto 文件的运行依赖。"""
+    root_path = Path(root)
+    if root_path != ROOT:
+        custom_bundle = root_path / "ontology_bundle.json"
+        custom_bindings = root_path / "autoonto-bindings.json"
+        if custom_bundle.exists() and custom_bindings.exists():
+            return _load(
+                custom_bundle,
+                custom_bindings,
+                custom_bundle.stat().st_mtime_ns,
+                custom_bindings.stat().st_mtime_ns,
+            )
+    return _load(
+        BUSINESS_KNOWLEDGE_PATH,
+        DATA_BINDINGS_PATH,
+        BUSINESS_KNOWLEDGE_PATH.stat().st_mtime_ns,
+        DATA_BINDINGS_PATH.stat().st_mtime_ns,
+    )
 
 
 def evidence_definition(activity, key):

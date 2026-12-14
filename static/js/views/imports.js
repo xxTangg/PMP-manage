@@ -4,6 +4,7 @@ import { alertBadge, api, esc, getOperator, refreshProjectsCache, toast } from "
 import { state } from "../state.js?v=3.9.0-pmap";
 import { mountSheetEditor } from "../sheet_editor.js?v=3.9.0-pmap";
 import { renderTimesheetView } from "./timesheet.js?v=3.9.0-pmap";
+import { renderGovernanceView } from "./governance.js?v=3.9.0-pmap";
 
 const ROLE_LABELS = {
   project_summary: "项目经营总表",
@@ -469,11 +470,12 @@ export async function renderImportsView(switchView) {
     overviewProjectId = state.importTargetProject.id;
   }
 
-  const [batchesRes, overviewDetail] = await Promise.all([
+  const [batchesRes, overviewDetail, graphConsistency] = await Promise.all([
     activeMode === "timesheet" || activeMode === "overview" ? Promise.resolve({ items: [] }) : api("/api/imports/batches"),
     activeMode === "overview" && overviewProjectId
       ? api(`/api/projects/${overviewProjectId}`).catch(() => null)
       : Promise.resolve(null),
+    api("/api/graph/consistency").catch(() => null),
   ]);
   if (activeMode === "grid") {
     await ensureOnlineGridInitialized();
@@ -481,6 +483,15 @@ export async function renderImportsView(switchView) {
 
   const batches = batchesRes.items || [];
   const el = document.getElementById("view-imports");
+  const syncState = graphConsistency?.sync_state || "unknown";
+  const syncBadgeCls = syncState === "synced" ? "badge-ok" : (syncState === "sync_failed" ? "badge-红" : "badge-黄");
+  const syncLabelMap = { synced: "已一致", pending_sync: "待同步", syncing: "同步中", sync_failed: "同步失败", offline: "图谱未连通" };
+  const syncLabel = syncLabelMap[syncState] || syncState;
+  const srcRev = graphConsistency?.source_version?.data_revision ?? "—";
+  const graphRev = graphConsistency?.graph_version?.data_revision ?? "—";
+  const lastSyncAt = graphConsistency?.last_success_sync_at || "—";
+  const syncDiffs = graphConsistency?.diffs || [];
+  const syncErr = graphConsistency?.last_sync_error || "";
 
   el.innerHTML = `
     <div class="page-stack">
@@ -490,11 +501,26 @@ export async function renderImportsView(switchView) {
           <button type="button" class="seg-tab ${activeMode === "grid" ? "active" : ""}" role="tab" aria-selected="${activeMode === "grid"}" data-import-mode="grid">在线粘贴 / 改表</button>
           <button type="button" class="seg-tab ${activeMode === "upload" ? "active" : ""}" role="tab" aria-selected="${activeMode === "upload"}" data-import-mode="upload">批量上传 .xlsx / .csv</button>
           <button type="button" class="seg-tab ${activeMode === "timesheet" ? "active" : ""}" role="tab" aria-selected="${activeMode === "timesheet"}" data-import-mode="timesheet">工时补录与归集</button>
+          <button type="button" class="seg-tab ${activeMode === "knowledge" ? "active" : ""}" role="tab" aria-selected="${activeMode === "knowledge"}" data-import-mode="knowledge">业务知识与口径</button>
+          <button type="button" class="seg-tab ${activeMode === "proactive_config" ? "active" : ""}" role="tab" aria-selected="${activeMode === "proactive_config"}" data-import-mode="proactive_config">主动任务配置</button>
         </div>
-        ${activeMode !== "timesheet" ? `<a class="btn btn-secondary btn-sm" href="/api/imports/template?scope=full" download>下载全套模板 (9表)</a>` : ""}
+        ${!["timesheet", "knowledge", "proactive_config"].includes(activeMode) ? `<a class="btn btn-secondary btn-sm" href="/api/imports/template?scope=full" download>下载全套模板 (9表)</a>` : ""}
       </div>
 
-      ${activeMode === "timesheet" ? `<div id="imports-timesheet-host"></div>` : `
+      ${graphConsistency ? `
+      <div class="meta-strip" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+        <span>
+          <strong>知识图谱同步状态：</strong>
+          <span class="badge ${syncBadgeCls}">${esc(syncLabel)}</span>
+          <span class="muted" style="margin-left:8px;">源库版本 v${esc(srcRev)} · 图谱版本 v${esc(graphRev)} · 最近成功同步：${esc(lastSyncAt)}</span>
+          ${syncDiffs.length ? `<span class="text-orange" style="margin-left:8px;">差异：${esc(syncDiffs.slice(0, 2).join("；"))}</span>` : ""}
+          ${syncErr ? `<span class="text-orange" style="margin-left:8px;">异常：${esc(syncErr)}</span>` : ""}
+        </span>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-dc-resync-graph">重新同步图谱</button>
+      </div>
+      ` : ""}
+
+      ${activeMode === "timesheet" ? `<div id="imports-timesheet-host"></div>` : activeMode === "knowledge" ? `<div id="imports-knowledge-host"></div>` : activeMode === "proactive_config" ? `<div id="imports-proactive-cfg-host"></div>` : `
       <div class="meta-strip">
         <span>权责分工：<strong>数据中心</strong>负责全部经营台账的批量导入、模板下载、在线改表与完整度盘点；<strong>审批流转、凭据核验、风险整改与决算评审</strong>请进入对应项目工作区操作。</span>
         <span>安全提示：请仅录入脱敏经营数据，严禁上传盖章扫描件。</span>
@@ -603,6 +629,24 @@ export async function renderImportsView(switchView) {
     </div>
   `;
 
+  // 图谱受控重同步
+  const btnResyncGraph = el.querySelector("#btn-dc-resync-graph");
+  if (btnResyncGraph) {
+    btnResyncGraph.addEventListener("click", async () => {
+      btnResyncGraph.disabled = true;
+      btnResyncGraph.textContent = "同步中...";
+      try {
+        await api("/api/graph/sync", { method: "POST", body: JSON.stringify({}) });
+        toast("已触发知识图谱同步并刷新一致性状态");
+        await renderImportsView(switchView);
+      } catch (err) {
+        toast("图谱同步失败：" + err.message, "err");
+        btnResyncGraph.disabled = false;
+        btnResyncGraph.textContent = "重新同步图谱";
+      }
+    });
+  }
+
   // 模式切换
   el.querySelectorAll("[data-import-mode]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -617,6 +661,90 @@ export async function renderImportsView(switchView) {
   if (activeMode === "timesheet") {
     onlineEditorHandle = null;
     await renderTimesheetView(document.getElementById("imports-timesheet-host"), switchView);
+    return;
+  }
+
+  if (activeMode === "knowledge") {
+    onlineEditorHandle = null;
+    const host = document.getElementById("imports-knowledge-host");
+    const origGov = document.getElementById("view-governance");
+    if (host && origGov) {
+      await renderGovernanceView(switchView);
+      host.innerHTML = origGov.innerHTML;
+    }
+    return;
+  }
+
+  if (activeMode === "proactive_config") {
+    onlineEditorHandle = null;
+    const host = document.getElementById("imports-proactive-cfg-host");
+    if (host) {
+      host.innerHTML = `<div class="muted" style="padding:14px;">正在加载主动任务配置…</div>`;
+      try {
+        const cfg = await api("/api/ai/proactive/config");
+        host.innerHTML = `
+          <section class="data-panel">
+            <div class="data-panel-header">
+              <div>
+                <div class="data-panel-title">AI 主动经营巡检任务配置</div>
+                <div class="data-panel-caption">配置定时扫描间隔、导入后自动触发策略与手动巡检</div>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-dc-run-proactive">立即执行一次巡检</button>
+            </div>
+            <form id="form-dc-proactive-cfg" class="panel-body">
+              <div class="form-grid">
+                <div class="form-field">
+                  <label><input type="checkbox" name="enabled" ${cfg.enabled !== false ? "checked" : ""} /> 启用主动巡检</label>
+                </div>
+                <div class="form-field">
+                  <label>定时巡检间隔（分钟）</label>
+                  <input type="number" name="interval_minutes" min="5" max="1440" value="${esc(cfg.interval_minutes ?? 60)}" />
+                </div>
+                <div class="form-field">
+                  <label><input type="checkbox" name="trigger_on_import" ${cfg.trigger_on_import !== false ? "checked" : ""} /> 数据导入完成后自动巡检</label>
+                </div>
+              </div>
+              <div style="margin-top:12px;">
+                <button type="submit" class="btn btn-primary btn-sm">保存配置</button>
+              </div>
+            </form>
+          </section>
+        `;
+        host.querySelector("#form-dc-proactive-cfg")?.addEventListener("submit", async (ev) => {
+          ev.preventDefault();
+          const fd = new FormData(ev.currentTarget);
+          try {
+            await api("/api/ai/proactive/config", {
+              method: "PUT",
+              body: JSON.stringify({
+                enabled: fd.has("enabled"),
+                interval_minutes: Number(fd.get("interval_minutes") || 60),
+                trigger_on_import: fd.has("trigger_on_import"),
+              }),
+            });
+            toast("主动任务配置已保存");
+          } catch (err) {
+            toast("保存失败：" + err.message, "err");
+          }
+        });
+        host.querySelector("#btn-dc-run-proactive")?.addEventListener("click", async (ev) => {
+          const b = ev.currentTarget;
+          b.disabled = true;
+          b.textContent = "巡检中…";
+          try {
+            await api("/api/ai/proactive/run", { method: "POST", body: JSON.stringify({}) });
+            toast("主动经营巡检已完成");
+          } catch (err) {
+            toast("巡检失败：" + err.message, "err");
+          } finally {
+            b.disabled = false;
+            b.textContent = "立即执行一次巡检";
+          }
+        });
+      } catch (err) {
+        host.innerHTML = `<div class="banner banner-red">加载主动任务配置失败：${esc(err.message)}</div>`;
+      }
+    }
     return;
   }
 
@@ -962,6 +1090,7 @@ export async function renderImportsView(switchView) {
           currentDraft.formValues = Object.fromEntries(fd);
           currentDraft.lifecycle_previews = result.lifecycle_previews;
           currentDraft.missing_warnings = result.warnings;
+          currentDraft.row_conflicts = result.row_conflicts || [];
           for (const sheet of currentDraft.sheets) sheet.attachment_hint = result.attachment_hints[sheet.sheet_name];
           await renderImportsView(switchView);
           document.getElementById("lifecycle-import-preview")?.scrollIntoView({block: "start"});
@@ -1000,6 +1129,14 @@ function renderDraftConfirmCard(draft) {
         <span class="badge ${draft.reused_mapping_profile ? "badge-ok" : "badge-status"}">${draft.reused_mapping_profile ? "已自动复用上次映射" : "首次自动识别"}</span>
       </div>
       <div class="panel-body">
+
+      ${(draft.row_conflicts || []).length ? `
+        <div class="banner banner-yellow" aria-label="行级冲突与异常预检">
+          <div><strong>发现 ${(draft.row_conflicts || []).length} 项行级冲突或对账异常（可在下方预览表中原地双击修改后重算预览）：</strong>
+            ${(draft.row_conflicts || []).map((c) => `<div>• <span class="badge ${c.severity === "error" ? "badge-红" : "badge-黄"}">${esc(c.sheet_name || "跨表")}${c.row_index ? ` 第 ${c.row_index} 行` : ""}</span> ${esc(c.message)} <span class="muted">建议：${esc(c.suggested_fix || "")}</span></div>`).join("")}
+          </div>
+        </div>
+      ` : ""}
 
       ${draft.missing_warnings.length ? `
         <div class="banner banner-yellow">

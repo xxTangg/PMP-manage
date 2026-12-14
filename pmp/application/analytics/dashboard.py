@@ -104,6 +104,176 @@ from pmp.infra.repos.settlement_repo import ProcessSettlementRepo
 
 
 
+def compute_portfolio_kpi(
+    summaries: list[dict],
+    as_of: Optional[date] = None,
+) -> Dict[str, Any]:
+    """按传入的项目摘要列表确定性聚合组合 KPI（严格限于传入集合，空集返回 0 与 None 口径）。"""
+    ref_global = as_of or date.today()
+    alert_counts = {"蓝": 0, "黄": 0, "橙": 0, "红": 0, "未评估": 0}
+    totals = {
+        k: 0.0
+        for k in (
+            "contract",
+            "target_cost",
+            "actual_cost",
+            "eac_cost",
+            "received",
+            "cash_outflow",
+            "overdue",
+            "due_unpaid",
+            "overdue_under_1m",
+            "priority_collection",
+            "loan",
+            "projected_loss",
+            "target_gross_profit",
+            "covered_contract",
+            "covered_eac_cost",
+        )
+    }
+    eac_unreliable_count = 0
+    margin_coverage_count = 0
+    data_gap_project_count = 0
+    insufficient_data_count = 0
+    projected_loss_count = 0
+    major_delivery_risk_count = 0
+    executive_decision_count = 0
+    worsening_count = 0
+    long_stagnant_count = 0
+    change_stats = {"worsened": 0, "improved": 0, "baseline_only": 0, "tracked_projects": 0}
+
+    for summary in summaries:
+        m = summary["metrics"]
+        lvl = m["overall_alert_level"]
+        alert_counts[lvl] = alert_counts.get(lvl, 0) + 1
+
+        if summary.get("data_gaps"):
+            data_gap_project_count += 1
+        eac_reliable = bool(m.get("eac_reliable"))
+        if not eac_reliable:
+            eac_unreliable_count += 1
+        dc = summary.get("data_completeness") or {}
+        if dc.get("credibility_grade") == "低可信" or lvl == "未评估" or not m.get("has_budget") or not eac_reliable:
+            insufficient_data_count += 1
+
+        if m.get("has_contract") and eac_reliable and m.get("eac_cost") is not None:
+            margin_coverage_count += 1
+            totals["covered_contract"] += float(m.get("contract_amount") or 0.0)
+            totals["covered_eac_cost"] += float(m.get("eac_cost") or 0.0)
+
+        if m.get("estimated_gross_profit_reliable") and float(m.get("estimated_gross_profit") or 0.0) < 0:
+            projected_loss_count += 1
+            totals["projected_loss"] += abs(float(m.get("estimated_gross_profit") or 0.0))
+
+        sch = m.get("schedule") or {}
+        if sch.get("alert_level") in ("红", "橙") or sch.get("has_unverified_completions"):
+            major_delivery_risk_count += 1
+
+        rec = m.get("receivable") or {}
+        overdue_months = int(rec.get("max_overdue_calendar_months") or 0)
+        if overdue_months >= 3:
+            totals["priority_collection"] += float(rec.get("total_overdue_amount") or 0.0)
+        stagnant = (summary.get("attribution") or {}).get("stagnant_items") or []
+        if stagnant:
+            long_stagnant_count += 1
+
+        needs_exec_decision = bool(
+            lvl == "红"
+            or overdue_months >= 9
+            or bool(summary.get("process_lifecycle", {}).get("inversions"))
+            or (m.get("estimated_gross_profit_reliable") and float(m.get("estimated_gross_profit") or 0.0) < 0)
+        )
+        if needs_exec_decision:
+            executive_decision_count += 1
+
+        lc = summary.get("latest_change")
+        if lc:
+            change_stats["tracked_projects"] += 1
+            tr = lc.get("overall_trend", "")
+            if "恶化" in tr or "新增" in tr:
+                change_stats["worsened"] += 1
+                worsening_count += 1
+            elif "仅基线调整" in tr:
+                change_stats["baseline_only"] += 1
+            elif "改善" in tr:
+                change_stats["improved"] += 1
+
+        totals["contract"] += float(m.get("contract_amount") or 0.0)
+        totals["target_cost"] += float(m.get("target_cost") or 0.0)
+        totals["target_gross_profit"] += float(m.get("target_gross_profit") or 0.0)
+        totals["actual_cost"] += float(m.get("actual_cost") or 0.0)
+        if eac_reliable and m.get("eac_cost") is not None:
+            totals["eac_cost"] += float(m.get("eac_cost") or 0.0)
+        totals["received"] += float(m.get("received_amount") or 0.0)
+        totals["cash_outflow"] += float(m.get("cash_outflow_amount") or 0.0)
+        totals["overdue"] += float(rec.get("total_overdue_amount") or 0.0)
+        totals["due_unpaid"] += float(rec.get("due_unpaid_amount", rec.get("total_overdue_amount", 0.0)) or 0.0)
+        totals["overdue_under_1m"] += float(rec.get("overdue_under_1m_amount", 0.0) or 0.0)
+        totals["loan"] += float((m.get("subcontract_loan") or {}).get("outstanding_loan_amount") or 0.0)
+
+    evaluated_total = sum(v for k, v in alert_counts.items() if k != "未评估")
+    health_rate = (
+        round(((alert_counts["蓝"] + alert_counts["黄"]) / evaluated_total) * 100.0, 1)
+        if evaluated_total
+        else None
+    )
+    weighted_est_margin = (
+        round((totals["covered_contract"] - totals["covered_eac_cost"]) / totals["covered_contract"] * 100.0, 2)
+        if totals["covered_contract"] > 0
+        else None
+    )
+    weighted_target_margin = (
+        round((totals["target_gross_profit"] / totals["contract"]) * 100.0, 2)
+        if totals["contract"] > 0
+        else None
+    )
+    overall_collection_rate = (
+        round((totals["received"] / totals["contract"]) * 100.0, 1)
+        if totals["contract"] > 0
+        else None
+    )
+
+    return {
+        "as_of_date": ref_global.isoformat(),
+        "rule_version": RULE_ENGINE_VERSION,
+        "total_projects": len(summaries),
+        "evaluated_projects": evaluated_total,
+        "unassessed_count": alert_counts["未评估"],
+        "health_rate_pct": health_rate,
+        "red_count": alert_counts["红"],
+        "orange_count": alert_counts["橙"],
+        "yellow_count": alert_counts["黄"],
+        "blue_count": alert_counts["蓝"],
+        "total_contract_amount": round(totals["contract"], 2),
+        "total_target_cost": round(totals["target_cost"], 2),
+        "total_actual_cost": round(totals["actual_cost"], 2),
+        "total_eac_cost": round(totals["eac_cost"], 2),
+        "eac_unreliable_count": eac_unreliable_count,
+        "eac_missing_count": eac_unreliable_count,
+        "margin_coverage_count": margin_coverage_count,
+        "weighted_estimated_margin_rate_pct": weighted_est_margin,
+        "weighted_target_margin_rate_pct": weighted_target_margin,
+        "data_gap_project_count": data_gap_project_count,
+        "total_received_amount": round(totals["received"], 2),
+        "total_cash_outflow": round(totals["cash_outflow"], 2),
+        "total_net_cash_flow": round(totals["received"] - totals["cash_outflow"], 2),
+        "total_overdue_amount": round(totals["overdue"], 2),
+        "total_due_unpaid_amount": round(totals["due_unpaid"], 2),
+        "total_overdue_under_1m_amount": round(totals["overdue_under_1m"], 2),
+        "total_priority_collection_amount": round(totals["priority_collection"], 2),
+        "projected_loss_count": projected_loss_count,
+        "projected_loss_amount": round(totals["projected_loss"], 2),
+        "major_delivery_risk_count": major_delivery_risk_count,
+        "executive_decision_count": executive_decision_count,
+        "worsening_count": worsening_count,
+        "long_stagnant_count": long_stagnant_count,
+        "insufficient_data_count": insufficient_data_count,
+        "total_outstanding_loan": round(totals["loan"], 2),
+        "overall_collection_rate_pct": overall_collection_rate,
+        "change_stats": change_stats,
+    }
+
+
 def _branch_performance(branch: str, projects: list[dict]) -> dict:
     metrics = [row["metrics"] for row in projects]
     covered = [row for row in metrics if row["has_contract"] and row["eac_reliable"]]
@@ -137,12 +307,34 @@ def _branch_performance(branch: str, projects: list[dict]) -> dict:
 
 
 class DashboardQueryMixin:
-    def get_dashboard(self, as_of: Optional[date] = None) -> Dict[str, Any]:
+    def get_dashboard(
+        self,
+        as_of: Optional[date] = None,
+        *,
+        business_type: str = "",
+        branch: str = "",
+        allowed_project_ids: Optional[set[int]] = None,
+    ) -> Dict[str, Any]:
         ref_global = as_of or date.today()
         with self.db.read_session() as conn:
             summary_by_pid, ledgers_by_proj, changes_map, settlements_map, snaps_map = self._portfolio(conn, as_of)
             monthly_snapshots = SnapshotRepo.group_month_end(conn, ref_global.isoformat())
             latest_triage_map = AITriageRepo.map_latest_by_project(conn)
+
+        # P0.1 / P0.3: 严格按权限范围与筛选条件过滤后再做任何聚合
+        if allowed_project_ids is not None or business_type or branch:
+            filtered_pids = [
+                pid for pid, s in summary_by_pid.items()
+                if (allowed_project_ids is None or int(pid) in allowed_project_ids)
+                and (not business_type or s["project"].get("business_type") == business_type)
+                and (not branch or s["project"].get("branch") == branch)
+            ]
+            allowed_set = set(filtered_pids)
+            summary_by_pid = {pid: summary_by_pid[pid] for pid in filtered_pids}
+            ledgers_by_proj = {pid: ledgers_by_proj.get(pid, []) for pid in filtered_pids}
+            changes_map = {pid: changes_map.get(pid, []) for pid in filtered_pids}
+            settlements_map = {pid: s for pid, s in settlements_map.items() if pid in allowed_set}
+            snaps_map = {pid: snaps_map.get(pid, []) for pid in filtered_pids}
 
         monthly_buckets = defaultdict(lambda: dict.fromkeys(
             ("actual_cost", "recognized_revenue", "received_amount", "cash_outflow"), 0.0,
@@ -550,9 +742,6 @@ class DashboardQueryMixin:
             for ym in sorted(monthly_buckets.keys())[-8:]
         ]
 
-        evaluated_total = sum(v for k, v in alert_counts.items() if k != "未评估")
-        health_rate = round(((alert_counts["蓝"] + alert_counts["黄"]) / evaluated_total) * 100.0, 1) if evaluated_total else 0.0
-
         for stage in distribution.values():
             process = process_distribution[stage["process_id"]]
             for key in ("missing_count", "inversion_count", "blocked_count", "rule_alert_count"):
@@ -560,42 +749,10 @@ class DashboardQueryMixin:
             if any(stage[key] for key in activity_counts):
                 process["hotspot_stages"].append(stage)
 
+        unified_kpi = compute_portfolio_kpi(all_summaries_for_forecast, as_of=ref_global)
+
         return {
-            "kpi": {
-                "as_of_date": ref_global.isoformat(),
-                "rule_version": RULE_ENGINE_VERSION,
-                "total_projects": len(summary_by_pid),
-                "evaluated_projects": evaluated_total,
-                "unassessed_count": alert_counts["未评估"],
-                "health_rate_pct": health_rate,
-                "red_count": alert_counts["红"],
-                "orange_count": alert_counts["橙"],
-                "yellow_count": alert_counts["黄"],
-                "blue_count": alert_counts["蓝"],
-                "total_contract_amount": round(totals["contract"], 2),
-                "total_target_cost": round(totals["target_cost"], 2),
-                "total_actual_cost": round(totals["actual_cost"], 2),
-                "total_eac_cost": round(totals["eac_cost"], 2),
-                "eac_unreliable_count": eac_unreliable_count,
-                "data_gap_project_count": data_gap_project_count,
-                "total_received_amount": round(totals["received"], 2),
-                "total_cash_outflow": round(totals["cash_outflow"], 2),
-                "total_net_cash_flow": round(totals["received"] - totals["cash_outflow"], 2),
-                "total_overdue_amount": round(totals["overdue"], 2),
-                "total_due_unpaid_amount": round(totals["due_unpaid"], 2),
-                "total_overdue_under_1m_amount": round(totals["overdue_under_1m"], 2),
-                "total_priority_collection_amount": round(totals["priority_collection"], 2),
-                "projected_loss_count": projected_loss_count,
-                "projected_loss_amount": round(totals["projected_loss"], 2),
-                "major_delivery_risk_count": major_delivery_risk_count,
-                "executive_decision_count": executive_decision_count,
-                "worsening_count": worsening_count,
-                "long_stagnant_count": long_stagnant_count,
-                "insufficient_data_count": insufficient_data_count,
-                "total_outstanding_loan": round(totals["loan"], 2),
-                "overall_collection_rate_pct": round((totals["received"] / totals["contract"]) * 100.0, 1) if totals["contract"] > 0 else 0.0,
-                "change_stats": change_stats,
-            },
+            "kpi": unified_kpi,
             "rule_governance": get_rule_governance_spec(),
             "portfolio_forecast": portfolio_forecast,
             "supervision_summary": supervision_summary,

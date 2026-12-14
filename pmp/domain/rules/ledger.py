@@ -5,8 +5,30 @@ from __future__ import annotations
 from calendar import monthrange
 from collections import defaultdict, deque
 from datetime import date, datetime
+from decimal import Decimal, ROUND_HALF_UP
 import re
 from typing import Any, Dict, List, Optional, Tuple, Union
+
+
+def to_cents(amount: Any) -> int:
+    """将金额精确换算为分（整数），消除二进制浮点累计误差。"""
+    if amount is None or amount == "":
+        return 0
+    try:
+        dec = Decimal(str(amount).strip().replace(",", ""))
+    except Exception:
+        return 0
+    return int((dec * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def from_cents(cents: int) -> float:
+    """将分（整数）精确换算为元（两位小数）。"""
+    return float((Decimal(int(cents)) / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
+def sum_money(values: Any) -> float:
+    """按分精确汇总金额列表并返回元（两位小数）。"""
+    return from_cents(sum(to_cents(v) for v in values))
 
 from pmp.domain.config import (
     ALERT_SEVERITY,

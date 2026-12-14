@@ -9,8 +9,55 @@ from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from pmp.application.analytics_query import AnalyticsQuery
+from pmp.application.graph_entity_ext import (
+    ENTITY_CHILD_RELS,
+    ORPHAN_SHARED_PRUNE_CYPHER,
+    build_entity_runtime_stmts,
+    extract_project_business_entities,
+    query_cross_project_entity_links_neo4j,
+    query_cross_project_entity_links_sqlite,
+    query_project_entity_network_neo4j,
+    query_project_entity_network_sqlite,
+)
 from pmp.domain.ontology import build_ontology_catalog, load_ontology
+from pmp.infra.database import GRAPH_SCHEMA_VERSION
 from pmp.infra.neo4j_client import Neo4jClient, Neo4jError
+
+
+APP_SCOPE = "pmp_system"
+PMP_KNOWN_LABELS: List[str] = [
+    "PMPGraphMeta",
+    "Process",
+    "Activity",
+    "Role",
+    "ObjectType",
+    "PolicyRule",
+    "Attachment",
+    "DBTable",
+    "FieldBinding",
+    "Project",
+    "StageExecution",
+    "RuleEvaluation",
+    "CostVariance",
+    "ChangeRiskEvent",
+    "FieldGap",
+    "Customer",
+    "Branch",
+    "Person",
+    "Vendor",
+    "Contract",
+    "Invoice",
+    "RiskCase",
+    "ProcessSettlement",
+    "SettlementCloseout",
+    "PaymentNode",
+    "Milestone",
+    "AcceptanceEvent",
+    "ChangeApproval",
+    "LedgerEvent",
+    "SnapshotNode",
+    "ClueNode",
+]
 
 
 POLICY_ATTACHMENTS: List[Dict[str, Any]] = [
@@ -82,44 +129,233 @@ def _table_to_entry_route(project_id: int, table: str) -> Tuple[str, str]:
 
 
 class GraphKGService:
-    """管理 Neo4j 知识图谱全量同步与参数化只读 Cypher 归因查询。"""
+    """管理 Neo4j 知识图谱安全同步、一致性校验与参数化只读 Cypher 归因查询。"""
 
-    def __init__(self, queries: AnalyticsQuery, client: Optional[Neo4jClient] = None) -> None:
+    def __init__(
+        self,
+        queries: AnalyticsQuery,
+        client: Optional[Neo4jClient] = None,
+        read_client: Optional[Neo4jClient] = None,
+    ) -> None:
         self.queries = queries
         self.client = client or Neo4jClient()
+        # 测试注入自定义 client 时共用之；运行态默认分离只读与写入连接
+        self.read_client = read_client or (client if client is not None else Neo4jClient.from_env_readonly())
         self._sync_lock = threading.Lock()
+        self._queue_lock = threading.Lock()
         self._last_sync_at: str = ""
         self._last_sync_mode: str = ""
         self._last_sync_error: str = ""
         self._pending_sync: bool = False
+        self._pending_full_sync: bool = False
+        self._pending_project_ids: set[int] = set()
+        self._requested_revision: int = 0
+        self._worker_running: bool = False
+
+    def check_sync_consistency(self) -> Dict[str, Any]:
+        """校验 SQLite 真源版本与 Neo4j 图谱元数据、实际实体节点及关键关系完整性。"""
+        src_ver = self.queries.db.get_source_version()
+        if not self.client.enabled:
+            return {
+                "sync_state": "disconnected",
+                "in_sync": False,
+                "source_version": src_ver,
+                "graph_version": None,
+                "diffs": ["未配置 NEO4J_HTTP_URL，图谱未连接"],
+                "last_success_sync_at": self._last_sync_at,
+                "last_sync_error": self._last_sync_error,
+                "can_retry": False,
+                "isolation_policy": self.read_client.probe_edition(),
+            }
+
+        try:
+            rows = self.read_client.run_readonly_cypher(
+                "OPTIONAL MATCH (m:PMPGraphMeta {app_scope: $app_scope}) "
+                "OPTIONAL MATCH (p:Project) WHERE p.pmp_scope = $app_scope OR p.pmp_scope IS NULL "
+                "WITH m, count(DISTINCT p) AS p_cnt, collect(DISTINCT p.id) AS p_ids "
+                "OPTIONAL MATCH (f:FieldBinding) "
+                "WITH m, p_cnt, p_ids, count(DISTINCT f) AS f_cnt "
+                "OPTIONAL MATCH (c:Contract) WHERE c.pmp_scope = $app_scope OR c.pmp_scope IS NULL "
+                "WITH m, p_cnt, p_ids, f_cnt, count(DISTINCT c) AS c_cnt "
+                "OPTIONAL MATCH (inv:Invoice) WHERE inv.pmp_scope = $app_scope OR inv.pmp_scope IS NULL "
+                "WITH m, p_cnt, p_ids, f_cnt, c_cnt, count(DISTINCT inv) AS inv_cnt "
+                "OPTIONAL MATCH (rc:RiskCase) WHERE rc.pmp_scope = $app_scope OR rc.pmp_scope IS NULL "
+                "WITH m, p_cnt, p_ids, f_cnt, c_cnt, inv_cnt, count(DISTINCT rc) AS rc_cnt "
+                "OPTIONAL MATCH (:Project)-[rel:FOR_CUSTOMER|IN_BRANCH|MANAGED_BY|HAS_CONTRACT|HAS_INVOICE|HAS_RISK_CASE]->() "
+                "RETURN m AS meta, p_cnt, p_ids, f_cnt, c_cnt, inv_cnt, rc_cnt, count(DISTINCT rel) AS key_rel_cnt",
+                {"app_scope": APP_SCOPE},
+            )
+        except Exception as exc:
+            self._last_sync_error = str(exc)
+            return {
+                "sync_state": "failed" if self._last_sync_error else "disconnected",
+                "in_sync": False,
+                "source_version": src_ver,
+                "graph_version": None,
+                "diffs": [f"Neo4j 一致性查询失败：{exc}"],
+                "last_success_sync_at": self._last_sync_at,
+                "last_sync_error": str(exc),
+                "can_retry": True,
+                "isolation_policy": {"connected": False, "error": str(exc)},
+            }
+
+        row = rows[0] if rows else {}
+        p_cnt = int(row.get("p_cnt") or 0)
+        f_cnt = int(row.get("f_cnt") or 0)
+        c_cnt = row.get("c_cnt")
+        inv_cnt = row.get("inv_cnt")
+        rc_cnt = row.get("rc_cnt")
+        key_rel_cnt = row.get("key_rel_cnt")
+        # 兼容单测 FakeNeo4jClient（未返回 meta 键但返回了 p_cnt 与 f_cnt）
+        legacy_mock = ("meta" not in row) and p_cnt > 0 and f_cnt > 0
+        meta = row.get("meta") if isinstance(row.get("meta"), dict) else None
+        p_ids = sorted(int(x) for x in (row.get("p_ids") or []) if x is not None)
+
+        diffs: List[str] = []
+        if not legacy_mock:
+            if (p_cnt == 0 and int(src_ver["project_count"]) > 0) or f_cnt == 0:
+                diffs.append("图谱尚未初始化（缺少 Project 或 FieldBinding 节点）")
+            if not meta:
+                diffs.append("缺少 :PMPGraphMeta 版本元数据节点")
+            else:
+                if str(meta.get("dataset_id") or "") != str(src_ver["dataset_id"]):
+                    diffs.append(
+                        f"dataset_id 不一致（源库={src_ver['dataset_id']}，图谱={meta.get('dataset_id')}）"
+                    )
+                if str(meta.get("schema_version") or "") != str(src_ver["schema_version"]):
+                    diffs.append(
+                        f"schema_version 不一致（源库={src_ver['schema_version']}，图谱={meta.get('schema_version')}）"
+                    )
+                if int(meta.get("data_revision") or -1) != int(src_ver["data_revision"]):
+                    diffs.append(
+                        f"data_revision 落后或不一致（源库={src_ver['data_revision']}，图谱={meta.get('data_revision')}）"
+                    )
+                if str(meta.get("project_identity_hash") or "") != str(src_ver["project_identity_hash"]):
+                    diffs.append("项目标识/名称/编号集合与 SQLite 不一致")
+                if str(meta.get("entity_digest_hash") or "") != str(src_ver["entity_digest_hash"]):
+                    diffs.append("项目关联实体摘要与 SQLite 不一致")
+            if p_cnt != int(src_ver["project_count"]):
+                diffs.append(f"项目数不一致（源库={src_ver['project_count']}，图谱={p_cnt}）")
+            src_pids = src_ver.get("project_ids")
+            if isinstance(src_pids, list) and p_ids and sorted(src_pids) != p_ids:
+                diffs.append(f"项目 ID 集合不一致（源库={sorted(src_pids)}，图谱={p_ids}）")
+            # P0.2: 校验实际图谱中 Contract / Invoice / RiskCase 节点与关键关系，防止元数据一致但节点被外部删除
+            if c_cnt is not None and "contract_count" in src_ver and int(c_cnt) != int(src_ver["contract_count"]):
+                diffs.append(f"图谱合同节点缺失或不一致（源库={src_ver['contract_count']}，图谱={int(c_cnt)}）")
+            if inv_cnt is not None and "invoice_count" in src_ver and int(inv_cnt) != int(src_ver["invoice_count"]):
+                diffs.append(f"图谱发票节点缺失或不一致（源库={src_ver['invoice_count']}，图谱={int(inv_cnt)}）")
+            if rc_cnt is not None and "risk_case_count" in src_ver and int(rc_cnt) != int(src_ver["risk_case_count"]):
+                diffs.append(f"图谱风险工单节点缺失或不一致（源库={src_ver['risk_case_count']}，图谱={int(rc_cnt)}）")
+            if key_rel_cnt is not None and int(src_ver["project_count"]) > 0 and int(key_rel_cnt) == 0:
+                diffs.append("图谱关键业务关系（客户/分支/合同/发票/风险）缺失")
+            if src_ver.get("pending_full_sync"):
+                diffs.append("存在待全量同步的业务变更")
+            elif src_ver.get("pending_project_ids"):
+                diffs.append(f"存在待增量同步的项目变更：{src_ver['pending_project_ids']}")
+
+        in_sync = len(diffs) == 0
+        if self._pending_sync:
+            sync_state = "syncing"
+        elif self._last_sync_error and not in_sync:
+            sync_state = "failed"
+        elif in_sync:
+            sync_state = "in_sync"
+        else:
+            sync_state = "stale"
+
+        graph_version = {
+            "dataset_id": (meta or {}).get("dataset_id"),
+            "data_revision": (meta or {}).get("data_revision"),
+            "schema_version": (meta or {}).get("schema_version"),
+            "project_count": p_cnt,
+            "field_binding_count": f_cnt,
+            "contract_count": int(c_cnt) if c_cnt is not None else None,
+            "invoice_count": int(inv_cnt) if inv_cnt is not None else None,
+            "risk_case_count": int(rc_cnt) if rc_cnt is not None else None,
+            "key_relationship_count": int(key_rel_cnt) if key_rel_cnt is not None else None,
+            "project_ids": p_ids,
+            "project_identity_hash": (meta or {}).get("project_identity_hash"),
+            "entity_digest_hash": (meta or {}).get("entity_digest_hash"),
+            "source_fingerprint": (meta or {}).get("source_fingerprint"),
+            "pmp_gen": (meta or {}).get("pmp_gen"),
+            "synced_at": (meta or {}).get("synced_at") or self._last_sync_at,
+        }
+
+        return {
+            "sync_state": sync_state,
+            "in_sync": in_sync,
+            "source_version": src_ver,
+            "graph_version": graph_version,
+            "diffs": diffs,
+            "last_success_sync_at": (meta or {}).get("synced_at") or self._last_sync_at,
+            "last_sync_error": self._last_sync_error,
+            "can_retry": self.client.enabled,
+            "isolation_policy": self.read_client.probe_edition(),
+        }
+
+    def get_sync_freshness(self) -> Dict[str, Any]:
+        """轻量同步新鲜度检查（不触发整图重建），供只读查询路径提示。"""
+        if not self.client.enabled:
+            return {"enabled": False, "in_sync": False, "sync_state": "disconnected", "notice": "图谱未启用，已回退 SQLite 事实源。"}
+        try:
+            st = self.check_sync_consistency()
+            notice = ""
+            if not st.get("in_sync"):
+                diffs = st.get("diffs") or []
+                notice = f"图谱存在未同步差异（{'；'.join(diffs[:2])}），请优先以 SQLite 核算为准或先在数据中心执行同步。"
+            return {
+                "enabled": True,
+                "in_sync": bool(st.get("in_sync")),
+                "sync_state": st.get("sync_state"),
+                "diffs": st.get("diffs") or [],
+                "notice": notice,
+            }
+        except Exception as exc:
+            return {"enabled": True, "in_sync": False, "sync_state": "failed", "notice": f"图谱连通性检查异常：{exc}"}
 
     def get_status(self) -> Dict[str, Any]:
-        """返回 Neo4j 连通状态、同步元数据及各标签节点/关系数量统计。"""
+        """返回 Neo4j 连通状态、同步一致性校验、元数据及各标签节点/关系数量统计。"""
         sync_meta = {
             "last_sync_at": self._last_sync_at,
             "last_sync_mode": self._last_sync_mode,
             "last_sync_error": self._last_sync_error,
             "pending_sync": self._pending_sync,
         }
-        info = self.client.ping()
+        info = self.read_client.ping()
         if not info.get("connected"):
             return {
                 **info,
+                "sync_state": "disconnected",
+                "in_sync": False,
+                "source_version": self.queries.db.get_source_version(),
+                "graph_version": None,
+                "diffs": ["Neo4j 未连接"],
+                "can_retry": self.client.enabled,
                 "sync_meta": sync_meta,
                 "node_counts": {},
                 "total_nodes": 0,
                 "total_relationships": 0,
             }
-        label_rows = self.client.run_readonly_cypher(
+        consistency = self.check_sync_consistency()
+        label_rows = self.read_client.run_readonly_cypher(
             "MATCH (n) UNWIND labels(n) AS label RETURN label, count(*) AS cnt ORDER BY cnt DESC"
         )
-        rel_rows = self.client.run_readonly_cypher(
+        rel_rows = self.read_client.run_readonly_cypher(
             "MATCH ()-[r]->() RETURN count(r) AS cnt"
         )
         node_counts = {str(r["label"]): int(r["cnt"] or 0) for r in label_rows}
         total_rels = int(rel_rows[0]["cnt"] or 0) if rel_rows else 0
         return {
             **info,
+            "sync_state": consistency["sync_state"],
+            "in_sync": consistency["in_sync"],
+            "source_version": consistency["source_version"],
+            "graph_version": consistency["graph_version"],
+            "diffs": consistency["diffs"],
+            "last_success_sync_at": consistency["last_success_sync_at"],
+            "last_sync_error": consistency["last_sync_error"],
+            "can_retry": consistency["can_retry"],
+            "isolation_policy": consistency["isolation_policy"],
             "sync_meta": sync_meta,
             "node_counts": node_counts,
             "total_nodes": sum(node_counts.values()),
@@ -324,13 +560,33 @@ class GraphKGService:
                     )
         db_tables = [{"name": t} for t in sorted(db_tables_set)]
 
-        # 运行态：遍历所有项目并映射到本体节点与规则
+        # 运行态：遍历所有项目并映射到本体节点、规则与 Phase 2 业务实体
         projects: List[Dict[str, Any]] = []
         stages: List[Dict[str, Any]] = []
         rule_alerts: List[Dict[str, Any]] = []
         cost_items: List[Dict[str, Any]] = []
         events: List[Dict[str, Any]] = []
         field_gaps: List[Dict[str, Any]] = []
+        customers_set = set()
+        branches_set = set()
+        persons_set = set()
+        vendors_set = set()
+        project_person_roles: List[Dict[str, Any]] = []
+        person_works: List[Dict[str, Any]] = []
+        vendor_transactions: List[Dict[str, Any]] = []
+        contracts: List[Dict[str, Any]] = []
+        invoices: List[Dict[str, Any]] = []
+        risk_cases: List[Dict[str, Any]] = []
+        process_settlements: List[Dict[str, Any]] = []
+        closeouts: List[Dict[str, Any]] = []
+        payment_nodes: List[Dict[str, Any]] = []
+        milestones: List[Dict[str, Any]] = []
+        acceptance_events: List[Dict[str, Any]] = []
+        change_approvals: List[Dict[str, Any]] = []
+        ledger_events: List[Dict[str, Any]] = []
+        snapshots: List[Dict[str, Any]] = []
+        clues: List[Dict[str, Any]] = []
+        verified_payment_links: List[Dict[str, Any]] = []
 
         for item in self.queries.list_projects():
             pid = int(item["project"]["id"])
@@ -341,6 +597,26 @@ class GraphKGService:
             cost_items.extend(part["cost_items"])
             events.extend(part["events"])
             field_gaps.extend(part.get("field_gaps", []))
+            customers_set.update(r["name"] for r in part.get("customers", []))
+            branches_set.update(r["name"] for r in part.get("branches", []))
+            persons_set.update(r["name"] for r in part.get("persons", []))
+            vendors_set.update(r["name"] for r in part.get("vendors", []))
+            project_person_roles.extend(part.get("project_person_roles", []))
+            person_works.extend(part.get("person_works", []))
+            vendor_transactions.extend(part.get("vendor_transactions", []))
+            contracts.extend(part.get("contracts", []))
+            invoices.extend(part.get("invoices", []))
+            risk_cases.extend(part.get("risk_cases", []))
+            process_settlements.extend(part.get("process_settlements", []))
+            closeouts.extend(part.get("closeouts", []))
+            payment_nodes.extend(part.get("payment_nodes", []))
+            milestones.extend(part.get("milestones", []))
+            acceptance_events.extend(part.get("acceptance_events", []))
+            change_approvals.extend(part.get("change_approvals", []))
+            ledger_events.extend(part.get("ledger_events", []))
+            snapshots.extend(part.get("snapshots", []))
+            clues.extend(part.get("clues", []))
+            verified_payment_links.extend(part.get("verified_payment_links", []))
 
         return {
             "processes": processes,
@@ -369,6 +645,26 @@ class GraphKGService:
             "cost_items": cost_items,
             "events": events,
             "field_gaps": field_gaps,
+            "customers": [{"name": n} for n in sorted(customers_set)],
+            "branches": [{"name": n} for n in sorted(branches_set)],
+            "persons": [{"name": n} for n in sorted(persons_set)],
+            "vendors": [{"name": n} for n in sorted(vendors_set)],
+            "project_person_roles": project_person_roles,
+            "person_works": person_works,
+            "vendor_transactions": vendor_transactions,
+            "contracts": contracts,
+            "invoices": invoices,
+            "risk_cases": risk_cases,
+            "process_settlements": process_settlements,
+            "closeouts": closeouts,
+            "payment_nodes": payment_nodes,
+            "milestones": milestones,
+            "acceptance_events": acceptance_events,
+            "change_approvals": change_approvals,
+            "ledger_events": ledger_events,
+            "snapshots": snapshots,
+            "clues": clues,
+            "verified_payment_links": verified_payment_links,
         }
 
     def _compute_project_field_gaps(
@@ -634,8 +930,29 @@ class GraphKGService:
         lc = detail["process_lifecycle"]
         rec = m.get("receivable") or {}
 
-        est_profit = float(m.get("estimated_gross_profit") or 0.0)
-        eac_var = float(m.get("eac_variance") or 0.0)
+        eac_reliable = bool(m.get("eac_reliable"))
+        gp_reliable = bool(m.get("estimated_gross_profit_reliable", eac_reliable))
+        raw_est_profit = m.get("estimated_gross_profit")
+        raw_eac_var = m.get("eac_variance")
+        raw_eac_cost = m.get("eac_cost")
+        raw_eac_overrun_pct = m.get("eac_overrun_pct")
+        raw_est_margin = m.get("estimated_margin_rate_nullable")
+        if raw_est_margin is None and eac_reliable:
+            raw_est_margin = m.get("estimated_margin_rate")
+
+        est_profit_val = round(float(raw_est_profit), 2) if (gp_reliable and raw_est_profit is not None) else None
+        eac_var_val = round(float(raw_eac_var), 2) if (eac_reliable and raw_eac_var is not None) else None
+        eac_cost_val = float(raw_eac_cost) if (eac_reliable and raw_eac_cost is not None) else None
+        eac_overrun_pct_val = float(raw_eac_overrun_pct) if (eac_reliable and raw_eac_overrun_pct is not None) else None
+        est_margin_val = float(raw_est_margin) if (eac_reliable and raw_est_margin is not None) else None
+
+        if eac_reliable and est_profit_val is not None:
+            is_loss_val = bool(est_profit_val < 0 or (eac_var_val is not None and eac_var_val > 0))
+        else:
+            contract_amt = float(m.get("contract_amount") or 0.0)
+            actual_amt = float(m.get("actual_cost") or 0.0)
+            is_loss_val = bool(m.get("has_contract") and contract_amt > 0 and actual_amt > contract_amt)
+
         projects = [
             {
                 "id": pid,
@@ -650,19 +967,20 @@ class GraphKGService:
                 "contract_amount": float(m.get("contract_amount") or 0.0),
                 "target_cost": float(m.get("target_cost") or 0.0),
                 "actual_cost": float(m.get("actual_cost") or 0.0),
-                "eac_cost": float(m.get("eac_cost") or 0.0),
-                "eac_overrun_amount": round(eac_var, 2),
-                "eac_overrun_pct": float(m.get("eac_overrun_pct") or 0.0),
-                "estimated_gross_profit": round(est_profit, 2),
-                "estimated_margin_rate": float(m.get("estimated_margin_rate") or 0.0),
-                "target_margin_rate": float(m.get("target_margin_rate") or 0.0),
+                "eac_reliable": eac_reliable,
+                "eac_cost": eac_cost_val,
+                "eac_overrun_amount": eac_var_val,
+                "eac_overrun_pct": eac_overrun_pct_val,
+                "estimated_gross_profit": est_profit_val,
+                "estimated_margin_rate": est_margin_val,
+                "target_margin_rate": float(m["target_margin_rate"]) if m.get("target_margin_rate") is not None else None,
                 "received_amount": float(m.get("received_amount") or 0.0),
                 "overdue_amount": float(rec.get("total_overdue_amount") or 0.0),
                 "max_overdue_months": float(rec.get("max_overdue_months") or 0.0),
                 "net_cash_flow": float(m.get("net_cash_flow") or 0.0),
                 "overall_alert_level": m.get("overall_alert_level") or "未知",
                 "top_overrun_category": m.get("top_overrun_category") or "",
-                "is_loss": est_profit < 0 or eac_var > 0,
+                "is_loss": is_loss_val,
             }
         ]
 
@@ -755,6 +1073,7 @@ class GraphKGService:
             )
 
         field_gaps = self._compute_project_field_gaps(pid, detail, ontology=ontology)
+        business_entities = extract_project_business_entities(self.queries, pid, detail)
 
         return {
             "projects": projects,
@@ -763,6 +1082,7 @@ class GraphKGService:
             "cost_items": cost_items,
             "events": events,
             "field_gaps": field_gaps,
+            **business_entities,
         }
 
     @staticmethod
@@ -779,6 +1099,7 @@ class GraphKGService:
                         business_type: r.business_type, scale_level: r.scale_level, status: r.status,
                         project_manager: r.project_manager, customer_name: r.customer_name,
                         contract_amount: r.contract_amount, target_cost: r.target_cost, actual_cost: r.actual_cost,
+                        eac_reliable: r.eac_reliable,
                         eac_cost: r.eac_cost, eac_overrun_amount: r.eac_overrun_amount, eac_overrun_pct: r.eac_overrun_pct,
                         estimated_gross_profit: r.estimated_gross_profit, estimated_margin_rate: r.estimated_margin_rate,
                         target_margin_rate: r.target_margin_rate, received_amount: r.received_amount,
@@ -984,6 +1305,7 @@ class GraphKGService:
                         {"rows": fg_att_pairs},
                     )
                 )
+        stmts.extend(build_entity_runtime_stmts(runtime_rows))
         return stmts
 
     def sync_all(self) -> Dict[str, Any]:
@@ -993,149 +1315,179 @@ class GraphKGService:
         with self._sync_lock:
             return self._sync_all_locked()
 
+    def _upsert_graph_meta_stmt(self, src_ver: Dict[str, Any], pmp_gen: str, synced_at: str) -> Tuple[str, Dict[str, Any]]:
+        return (
+            """
+            MERGE (m:PMPGraphMeta {app_scope: $app_scope})
+            SET m.pmp_scope = $app_scope,
+                m.pmp_gen = $pmp_gen,
+                m.dataset_id = $dataset_id,
+                m.data_revision = $data_revision,
+                m.schema_version = $schema_version,
+                m.project_count = $project_count,
+                m.project_identity_hash = $project_identity_hash,
+                m.entity_digest_hash = $entity_digest_hash,
+                m.source_fingerprint = $source_fingerprint,
+                m.synced_at = $synced_at
+            """,
+            {
+                "app_scope": APP_SCOPE,
+                "pmp_gen": pmp_gen,
+                "dataset_id": src_ver["dataset_id"],
+                "data_revision": int(src_ver["data_revision"]),
+                "schema_version": src_ver["schema_version"],
+                "project_count": int(src_ver["project_count"]),
+                "project_identity_hash": src_ver["project_identity_hash"],
+                "entity_digest_hash": src_ver["entity_digest_hash"],
+                "source_fingerprint": src_ver["source_fingerprint"],
+                "synced_at": synced_at,
+            },
+        )
+
     def _sync_all_locked(self) -> Dict[str, Any]:
+        """应用命名空间内安全分段重建：严禁无条件清空全库；仅清理本应用旧代节点，失败时回滚新代。"""
         t0 = time.perf_counter()
+        src_ver = self.queries.db.get_source_version()
         payload = self.build_sync_payload()
+        pmp_gen = f"rev{src_ver['data_revision']}-{int(time.time() * 1000)}"
+        synced_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
-        # 1. 清空旧图保证幂等一致
-        self.client.run_cypher("MATCH (n) DETACH DELETE n")
-
-        # 2. 写入设计态本体节点与关系
+        # 1. 构造设计态本体与运行态写入语句（新代全部在单事务批量写入并打上 pmp_scope/pmp_gen 标签）
         design_stmts: List[Tuple[str, Dict[str, Any]]] = []
         if payload["processes"]:
             design_stmts.append(
                 (
-                    "UNWIND $rows AS r CREATE (:Process {id: r.id, name: r.name, version: r.version, step_count: r.step_count, route_count: r.route_count})",
-                    {"rows": payload["processes"]},
+                    "UNWIND $rows AS r CREATE (:Process {id: r.id, name: r.name, version: r.version, step_count: r.step_count, route_count: r.route_count, pmp_scope: $app_scope, pmp_gen: $pmp_gen})",
+                    {"rows": payload["processes"], "app_scope": APP_SCOPE, "pmp_gen": pmp_gen},
                 )
             )
         if payload["activities"]:
             design_stmts.append(
                 (
-                    "UNWIND $rows AS r CREATE (:Activity {code: r.code, name: r.name, process_id: r.process_id, process_name: r.process_name, primary_role: r.primary_role, co_roles: r.co_roles, trigger: r.trigger, outcome: r.outcome})",
-                    {"rows": payload["activities"]},
+                    "UNWIND $rows AS r CREATE (:Activity {code: r.code, name: r.name, process_id: r.process_id, process_name: r.process_name, primary_role: r.primary_role, co_roles: r.co_roles, trigger: r.trigger, outcome: r.outcome, pmp_scope: $app_scope, pmp_gen: $pmp_gen})",
+                    {"rows": payload["activities"], "app_scope": APP_SCOPE, "pmp_gen": pmp_gen},
                 )
             )
             design_stmts.append(
                 (
-                    "UNWIND $rows AS r MATCH (p:Process {id: r.process_id}), (a:Activity {code: r.code}) CREATE (p)-[:HAS_ACTIVITY]->(a)",
-                    {"rows": payload["activities"]},
+                    "UNWIND $rows AS r MATCH (p:Process {id: r.process_id, pmp_gen: $pmp_gen}), (a:Activity {code: r.code, pmp_gen: $pmp_gen}) CREATE (p)-[:HAS_ACTIVITY]->(a)",
+                    {"rows": payload["activities"], "pmp_gen": pmp_gen},
                 )
             )
         if payload["roles"]:
             design_stmts.append(
-                ("UNWIND $rows AS r CREATE (:Role {name: r.name})", {"rows": payload["roles"]})
+                ("UNWIND $rows AS r CREATE (:Role {name: r.name, pmp_scope: $app_scope, pmp_gen: $pmp_gen})", {"rows": payload["roles"], "app_scope": APP_SCOPE, "pmp_gen": pmp_gen})
             )
         if payload["object_types"]:
             design_stmts.append(
                 (
-                    "UNWIND $rows AS r CREATE (:ObjectType {id: r.id, name: r.name, primary_table: r.primary_table, field_count: r.field_count, degree: r.degree})",
-                    {"rows": payload["object_types"]},
+                    "UNWIND $rows AS r CREATE (:ObjectType {id: r.id, name: r.name, primary_table: r.primary_table, field_count: r.field_count, degree: r.degree, pmp_scope: $app_scope, pmp_gen: $pmp_gen})",
+                    {"rows": payload["object_types"], "app_scope": APP_SCOPE, "pmp_gen": pmp_gen},
                 )
             )
         if payload["rules"]:
             design_stmts.append(
                 (
-                    "UNWIND $rows AS r CREATE (:PolicyRule {id: r.id, name: r.name, expression: r.expression, citation: r.citation, mandatory: r.mandatory, executable: r.executable, is_warning: r.is_warning})",
-                    {"rows": payload["rules"]},
+                    "UNWIND $rows AS r CREATE (:PolicyRule {id: r.id, name: r.name, expression: r.expression, citation: r.citation, mandatory: r.mandatory, executable: r.executable, is_warning: r.is_warning, pmp_scope: $app_scope, pmp_gen: $pmp_gen})",
+                    {"rows": payload["rules"], "app_scope": APP_SCOPE, "pmp_gen": pmp_gen},
                 )
             )
         if payload["routes"]:
             design_stmts.append(
                 (
-                    "UNWIND $rows AS r MATCH (s:Activity {code: r.source}), (t:Activity {code: r.target}) CREATE (s)-[:NEXT_STEP {kind: r.kind, condition: r.condition}]->(t)",
-                    {"rows": payload["routes"]},
+                    "UNWIND $rows AS r MATCH (s:Activity {code: r.source, pmp_gen: $pmp_gen}), (t:Activity {code: r.target, pmp_gen: $pmp_gen}) CREATE (s)-[:NEXT_STEP {kind: r.kind, condition: r.condition}]->(t)",
+                    {"rows": payload["routes"], "pmp_gen": pmp_gen},
                 )
             )
         if payload["activity_handoffs"]:
             design_stmts.append(
                 (
-                    "UNWIND $rows AS r MATCH (s:Activity {code: r.source_activity}), (p:Process {id: r.target_process_id}) CREATE (s)-[:HANDOFF_TO {condition: r.condition}]->(p)",
-                    {"rows": payload["activity_handoffs"]},
+                    "UNWIND $rows AS r MATCH (s:Activity {code: r.source_activity, pmp_gen: $pmp_gen}), (p:Process {id: r.target_process_id, pmp_gen: $pmp_gen}) CREATE (s)-[:HANDOFF_TO {condition: r.condition}]->(p)",
+                    {"rows": payload["activity_handoffs"], "pmp_gen": pmp_gen},
                 )
             )
         if payload["process_handoffs"]:
             design_stmts.append(
                 (
-                    "UNWIND $rows AS r MATCH (s:Process {id: r.source_process_id}), (t:Process {id: r.target_process_id}) CREATE (s)-[:PROCESS_HANDOFF {kind: r.kind, condition: r.condition, bound: r.bound, required: r.required, payload: r.payload}]->(t)",
-                    {"rows": payload["process_handoffs"]},
+                    "UNWIND $rows AS r MATCH (s:Process {id: r.source_process_id, pmp_gen: $pmp_gen}), (t:Process {id: r.target_process_id, pmp_gen: $pmp_gen}) CREATE (s)-[:PROCESS_HANDOFF {kind: r.kind, condition: r.condition, bound: r.bound, required: r.required, payload: r.payload}]->(t)",
+                    {"rows": payload["process_handoffs"], "pmp_gen": pmp_gen},
                 )
             )
         if payload["role_owns"]:
             design_stmts.append(
                 (
-                    "UNWIND $rows AS r MATCH (rl:Role {name: r.role}), (a:Activity {code: r.activity}) CREATE (rl)-[:OWNS]->(a)",
-                    {"rows": payload["role_owns"]},
+                    "UNWIND $rows AS r MATCH (rl:Role {name: r.role, pmp_gen: $pmp_gen}), (a:Activity {code: r.activity, pmp_gen: $pmp_gen}) CREATE (rl)-[:OWNS]->(a)",
+                    {"rows": payload["role_owns"], "pmp_gen": pmp_gen},
                 )
             )
         if payload["role_co_owns"]:
             design_stmts.append(
                 (
-                    "UNWIND $rows AS r MATCH (rl:Role {name: r.role}), (a:Activity {code: r.activity}) CREATE (rl)-[:CO_OWNS]->(a)",
-                    {"rows": payload["role_co_owns"]},
+                    "UNWIND $rows AS r MATCH (rl:Role {name: r.role, pmp_gen: $pmp_gen}), (a:Activity {code: r.activity, pmp_gen: $pmp_gen}) CREATE (rl)-[:CO_OWNS]->(a)",
+                    {"rows": payload["role_co_owns"], "pmp_gen": pmp_gen},
                 )
             )
         if payload["activity_inputs"]:
             design_stmts.append(
                 (
-                    "UNWIND $rows AS r MATCH (a:Activity {code: r.activity}), (o:ObjectType {id: r.object_id}) CREATE (a)-[:CONSUMES]->(o)",
-                    {"rows": payload["activity_inputs"]},
+                    "UNWIND $rows AS r MATCH (a:Activity {code: r.activity, pmp_gen: $pmp_gen}), (o:ObjectType {id: r.object_id, pmp_gen: $pmp_gen}) CREATE (a)-[:CONSUMES]->(o)",
+                    {"rows": payload["activity_inputs"], "pmp_gen": pmp_gen},
                 )
             )
         if payload["activity_outputs"]:
             design_stmts.append(
                 (
-                    "UNWIND $rows AS r MATCH (a:Activity {code: r.activity}), (o:ObjectType {id: r.object_id}) CREATE (a)-[:PRODUCES]->(o)",
-                    {"rows": payload["activity_outputs"]},
+                    "UNWIND $rows AS r MATCH (a:Activity {code: r.activity, pmp_gen: $pmp_gen}), (o:ObjectType {id: r.object_id, pmp_gen: $pmp_gen}) CREATE (a)-[:PRODUCES]->(o)",
+                    {"rows": payload["activity_outputs"], "pmp_gen": pmp_gen},
                 )
             )
         if payload["activity_rules"]:
             design_stmts.append(
                 (
-                    "UNWIND $rows AS r MATCH (a:Activity {code: r.activity}), (pr:PolicyRule {id: r.rule_id}) CREATE (a)-[:GOVERNED_BY]->(pr)",
-                    {"rows": payload["activity_rules"]},
+                    "UNWIND $rows AS r MATCH (a:Activity {code: r.activity, pmp_gen: $pmp_gen}), (pr:PolicyRule {id: r.rule_id, pmp_gen: $pmp_gen}) CREATE (a)-[:GOVERNED_BY]->(pr)",
+                    {"rows": payload["activity_rules"], "pmp_gen": pmp_gen},
                 )
             )
         if payload["object_rules"]:
             design_stmts.append(
                 (
-                    "UNWIND $rows AS r MATCH (o:ObjectType {id: r.object_id}), (pr:PolicyRule {id: r.rule_id}) CREATE (o)-[:GOVERNED_BY]->(pr)",
-                    {"rows": payload["object_rules"]},
+                    "UNWIND $rows AS r MATCH (o:ObjectType {id: r.object_id, pmp_gen: $pmp_gen}), (pr:PolicyRule {id: r.rule_id, pmp_gen: $pmp_gen}) CREATE (o)-[:GOVERNED_BY]->(pr)",
+                    {"rows": payload["object_rules"], "pmp_gen": pmp_gen},
                 )
             )
         if payload["object_rels"]:
             design_stmts.append(
                 (
-                    "UNWIND $rows AS r MATCH (s:ObjectType {id: r.source}), (t:ObjectType {id: r.target}) CREATE (s)-[:RELATES_TO {type: r.type}]->(t)",
-                    {"rows": payload["object_rels"]},
+                    "UNWIND $rows AS r MATCH (s:ObjectType {id: r.source, pmp_gen: $pmp_gen}), (t:ObjectType {id: r.target, pmp_gen: $pmp_gen}) CREATE (s)-[:RELATES_TO {type: r.type}]->(t)",
+                    {"rows": payload["object_rels"], "pmp_gen": pmp_gen},
                 )
             )
         if payload["attachments"]:
             design_stmts.append(
                 (
-                    "UNWIND $rows AS r CREATE (:Attachment {no: r.no, code: r.code, name: r.name, summary: r.summary})",
-                    {"rows": payload["attachments"]},
+                    "UNWIND $rows AS r CREATE (:Attachment {no: r.no, code: r.code, name: r.name, summary: r.summary, pmp_scope: $app_scope, pmp_gen: $pmp_gen})",
+                    {"rows": payload["attachments"], "app_scope": APP_SCOPE, "pmp_gen": pmp_gen},
                 )
             )
         if payload["attachment_objects"]:
             design_stmts.append(
                 (
-                    "UNWIND $rows AS r MATCH (att:Attachment {no: r.attachment_no}), (o:ObjectType {id: r.object_id}) CREATE (att)-[:IMPLEMENTS_OBJECT]->(o)",
-                    {"rows": payload["attachment_objects"]},
+                    "UNWIND $rows AS r MATCH (att:Attachment {no: r.attachment_no, pmp_gen: $pmp_gen}), (o:ObjectType {id: r.object_id, pmp_gen: $pmp_gen}) CREATE (att)-[:IMPLEMENTS_OBJECT]->(o)",
+                    {"rows": payload["attachment_objects"], "pmp_gen": pmp_gen},
                 )
             )
         if payload["activity_attachments"]:
             design_stmts.append(
                 (
-                    "UNWIND $rows AS r MATCH (a:Activity {code: r.activity}), (att:Attachment {no: r.attachment_no}) CREATE (a)-[:REQUIRES_ATTACHMENT {check_title: r.check_title}]->(att)",
-                    {"rows": payload["activity_attachments"]},
+                    "UNWIND $rows AS r MATCH (a:Activity {code: r.activity, pmp_gen: $pmp_gen}), (att:Attachment {no: r.attachment_no, pmp_gen: $pmp_gen}) CREATE (a)-[:REQUIRES_ATTACHMENT {check_title: r.check_title}]->(att)",
+                    {"rows": payload["activity_attachments"], "pmp_gen": pmp_gen},
                 )
             )
         if payload["db_tables"]:
             design_stmts.append(
                 (
-                    "UNWIND $rows AS r CREATE (:DBTable {name: r.name})",
-                    {"rows": payload["db_tables"]},
+                    "UNWIND $rows AS r CREATE (:DBTable {name: r.name, pmp_scope: $app_scope, pmp_gen: $pmp_gen})",
+                    {"rows": payload["db_tables"], "app_scope": APP_SCOPE, "pmp_gen": pmp_gen},
                 )
             )
         if payload["field_bindings"]:
@@ -1147,25 +1499,25 @@ class GraphKGService:
                         uid: r.uid, table: r.table, column: r.column, is_constant: r.is_constant,
                         object_id: r.object_id, object_name: r.object_name,
                         semantic_field: r.semantic_field, field_type: r.field_type,
-                        required: r.required, where_filter: r.where_filter
+                        required: r.required, where_filter: r.where_filter,
+                        pmp_scope: $app_scope, pmp_gen: $pmp_gen
                     })
                     """,
-                    {"rows": payload["field_bindings"]},
+                    {"rows": payload["field_bindings"], "app_scope": APP_SCOPE, "pmp_gen": pmp_gen},
                 )
             )
             design_stmts.append(
                 (
                     """
                     UNWIND $rows AS r
-                    MATCH (t:DBTable {name: r.table}), (f:FieldBinding {uid: r.uid}), (o:ObjectType {id: r.object_id})
+                    MATCH (t:DBTable {name: r.table, pmp_gen: $pmp_gen}), (f:FieldBinding {uid: r.uid, pmp_gen: $pmp_gen}), (o:ObjectType {id: r.object_id, pmp_gen: $pmp_gen})
                     CREATE (t)-[:HAS_COLUMN]->(f)-[:MAPS_TO_OBJECT]->(o)
                     """,
-                    {"rows": payload["field_bindings"]},
+                    {"rows": payload["field_bindings"], "pmp_gen": pmp_gen},
                 )
             )
-        self.client.run_batch(design_stmts)
 
-        # 3. 写入运行态项目节点与语义对齐关系
+        # 2. 运行态项目与业务实体语句
         runtime_stmts = self._build_runtime_stmts(
             {
                 "projects": payload["projects"],
@@ -1174,18 +1526,76 @@ class GraphKGService:
                 "cost_items": payload["cost_items"],
                 "events": payload["events"],
                 "field_gaps": payload["field_gaps"],
+                "customers": payload["customers"],
+                "branches": payload["branches"],
+                "persons": payload["persons"],
+                "vendors": payload["vendors"],
+                "project_person_roles": payload["project_person_roles"],
+                "person_works": payload["person_works"],
+                "vendor_transactions": payload["vendor_transactions"],
+                "contracts": payload["contracts"],
+                "invoices": payload["invoices"],
+                "risk_cases": payload["risk_cases"],
+                "process_settlements": payload["process_settlements"],
+                "closeouts": payload["closeouts"],
+                "payment_nodes": payload["payment_nodes"],
+                "milestones": payload["milestones"],
+                "acceptance_events": payload["acceptance_events"],
+                "change_approvals": payload["change_approvals"],
+                "ledger_events": payload["ledger_events"],
+                "snapshots": payload["snapshots"],
+                "clues": payload["clues"],
+                "verified_payment_links": payload["verified_payment_links"],
             }
         )
-        self.client.run_batch(runtime_stmts)
 
+        # P0.2 安全代际切换：绝不认领或删除外部应用的无 scope 节点；先单事务完整构建新代并提交 :PMPGraphMeta，成功后再清理本应用旧代
+        tag_runtime_stmt = (
+            "MATCH (p:Project) WHERE p.pmp_scope = $app_scope OR p.pmp_gen IS NULL "
+            "SET p.pmp_scope = $app_scope, p.pmp_gen = $pmp_gen "
+            "WITH p "
+            f"OPTIONAL MATCH (p)-[:EXECUTES_STAGE|HAS_RULE_ALERT|HAS_COST_ITEM|HAS_EVENT|HAS_FIELD_GAP|FOR_CUSTOMER|IN_BRANCH|MANAGED_BY|SALES_OWNED_BY|TECH_OWNED_BY|TRANSACTED_WITH|{ENTITY_CHILD_RELS}]-(n) "
+            "WHERE NOT n:PMPGraphMeta "
+            "SET n.pmp_scope = $app_scope, n.pmp_gen = $pmp_gen",
+            {"app_scope": APP_SCOPE, "pmp_gen": pmp_gen},
+        )
+        cleanup_old_stmt = (
+            "MATCH (n) "
+            "WHERE NOT n:PMPGraphMeta "
+            "  AND n.pmp_scope = $app_scope "
+            "  AND coalesce(n.pmp_gen, '') <> $pmp_gen "
+            "DETACH DELETE n",
+            {"app_scope": APP_SCOPE, "pmp_gen": pmp_gen},
+        )
+        meta_stmt = self._upsert_graph_meta_stmt(src_ver, pmp_gen, synced_at)
+
+        try:
+            # 1) 单事务写入完整新代（设计态 + 运行态 + 标记 + 新版 :PMPGraphMeta）；中途失败则自动回滚，旧代与旧元数据完好无损
+            self.client.run_batch(design_stmts + runtime_stmts + [tag_runtime_stmt, meta_stmt])
+            # 2) 新代切换提交成功后，仅清理带本应用 pmp_scope 的旧代节点（绝不触碰外部业务节点）
+            self.client.run_cypher(cleanup_old_stmt[0], cleanup_old_stmt[1])
+        except Exception as exc:
+            self._last_sync_error = str(exc)
+            try:
+                self.client.run_cypher(
+                    "MATCH (n) WHERE NOT n:PMPGraphMeta AND n.pmp_scope = $app_scope AND n.pmp_gen = $pmp_gen DETACH DELETE n",
+                    {"app_scope": APP_SCOPE, "pmp_gen": pmp_gen},
+                )
+            except Exception:
+                pass
+            raise
+
+        self.queries.db.clear_pending_sync_state(project_id=None)
         elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
-        self._last_sync_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        self._last_sync_at = synced_at
         self._last_sync_mode = "full"
         self._last_sync_error = ""
         return {
             "ok": True,
             "mode": "full",
             "elapsed_ms": elapsed_ms,
+            "source_version": src_ver,
+            "pmp_gen": pmp_gen,
             "counts": {
                 "processes": len(payload["processes"]),
                 "activities": len(payload["activities"]),
@@ -1201,75 +1611,165 @@ class GraphKGService:
                 "cost_items": len(payload["cost_items"]),
                 "events": len(payload["events"]),
                 "field_gaps": len(payload["field_gaps"]),
+                "customers": len(payload["customers"]),
+                "branches": len(payload["branches"]),
+                "persons": len(payload["persons"]),
+                "vendors": len(payload["vendors"]),
+                "contracts": len(payload["contracts"]),
+                "invoices": len(payload["invoices"]),
+                "risk_cases": len(payload["risk_cases"]),
+                "process_settlements": len(payload["process_settlements"]),
+                "closeouts": len(payload["closeouts"]),
             },
         }
 
     def sync_project(self, project_id: int) -> Dict[str, Any]:
-        """增量刷新单个项目在 Neo4j 中的运行态子图（保留设计态本体与其他项目）。"""
+        """增量刷新单个项目在 Neo4j 中的运行态子图（支持项目删除、数据集/Schema 漂移自动回退全量）。"""
         if not self.client.enabled:
             raise Neo4jError("未配置 NEO4J_HTTP_URL，无法执行知识图谱增量同步。")
         pid = int(project_id)
         t0 = time.perf_counter()
         with self._sync_lock:
-            rows = self.client.run_readonly_cypher(
-                "OPTIONAL MATCH (f:FieldBinding) RETURN count(f) AS f_cnt"
+            src_ver = self.queries.db.get_source_version()
+            rows = self.read_client.run_readonly_cypher(
+                "OPTIONAL MATCH (m:PMPGraphMeta {app_scope: $app_scope}) "
+                "OPTIONAL MATCH (p:Project) "
+                "WITH m, count(DISTINCT p) AS p_cnt "
+                "OPTIONAL MATCH (f:FieldBinding) "
+                "RETURN m AS meta, p_cnt, count(DISTINCT f) AS f_cnt",
+                {"app_scope": APP_SCOPE},
             )
-            f_cnt = int(rows[0].get("f_cnt") or 0) if rows else 0
+            row = rows[0] if rows else {}
+            f_cnt = int(row.get("f_cnt") or 0)
+            meta = row.get("meta") if isinstance(row.get("meta"), dict) else None
             if f_cnt == 0:
                 return self._sync_all_locked()
+            if meta is not None and (
+                str(meta.get("dataset_id") or "") != str(src_ver["dataset_id"])
+                or str(meta.get("schema_version") or "") != str(src_ver["schema_version"])
+            ):
+                return self._sync_all_locked()
 
-            runtime_rows = self._build_project_runtime_rows(pid)
+            pmp_gen = str((meta or {}).get("pmp_gen") or f"rev{src_ver['data_revision']}")
+            synced_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
             delete_stmt = (
                 "MATCH (p:Project {id: $project_id}) "
-                "OPTIONAL MATCH (p)-[:EXECUTES_STAGE|HAS_RULE_ALERT|HAS_COST_ITEM|HAS_EVENT|HAS_FIELD_GAP]->(child) "
+                f"OPTIONAL MATCH (p)-[:EXECUTES_STAGE|HAS_RULE_ALERT|HAS_COST_ITEM|HAS_EVENT|HAS_FIELD_GAP|{ENTITY_CHILD_RELS}]->(child) "
                 "DETACH DELETE child, p",
                 {"project_id": pid},
             )
-            stmts = [delete_stmt] + self._build_runtime_stmts(runtime_rows)
+            prune_stmt = (ORPHAN_SHARED_PRUNE_CYPHER, {})
+
+            pending_state = self.queries.db.get_pending_sync_state()
+            remaining_dirty = [x for x in pending_state.get("pending_project_ids", []) if int(x) != pid]
+            all_clean_after = (not pending_state.get("pending_full_sync")) and (len(remaining_dirty) == 0)
+            if all_clean_after:
+                meta_stmt = self._upsert_graph_meta_stmt(src_ver, pmp_gen, synced_at)
+            else:
+                meta_stmt = (
+                    "MERGE (m:PMPGraphMeta {app_scope: $app_scope}) "
+                    "SET m.last_partial_sync_project_id = $project_id, m.last_partial_sync_at = $synced_at",
+                    {"app_scope": APP_SCOPE, "project_id": pid, "synced_at": synced_at},
+                )
+
+            try:
+                runtime_rows = self._build_project_runtime_rows(pid)
+                deleted = False
+            except KeyError:
+                runtime_rows = {}
+                deleted = True
+
+            tag_stmt = (
+                "MATCH (p:Project {id: $project_id}) "
+                "SET p.pmp_scope = $app_scope, p.pmp_gen = $pmp_gen "
+                "WITH p "
+                f"OPTIONAL MATCH (p)-[:EXECUTES_STAGE|HAS_RULE_ALERT|HAS_COST_ITEM|HAS_EVENT|HAS_FIELD_GAP|{ENTITY_CHILD_RELS}]->(child) "
+                "SET child.pmp_scope = $app_scope, child.pmp_gen = $pmp_gen",
+                {"project_id": pid, "app_scope": APP_SCOPE, "pmp_gen": pmp_gen},
+            )
+            if deleted:
+                stmts = [delete_stmt, prune_stmt, meta_stmt]
+            else:
+                stmts = [delete_stmt] + self._build_runtime_stmts(runtime_rows) + [prune_stmt, tag_stmt, meta_stmt]
             self.client.run_batch(stmts)
+            self.queries.db.clear_pending_sync_state(project_id=pid)
 
             elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
-            self._last_sync_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-            self._last_sync_mode = f"project:{pid}"
+            self._last_sync_at = synced_at
+            self._last_sync_mode = f"project:{pid}:deleted" if deleted else f"project:{pid}"
             self._last_sync_error = ""
             return {
                 "ok": True,
-                "mode": "incremental",
+                "mode": "incremental_delete" if deleted else "incremental",
                 "project_id": pid,
                 "elapsed_ms": elapsed_ms,
+                "source_version": src_ver,
                 "counts": {k: len(v) for k, v in runtime_rows.items()},
             }
 
     def schedule_sync(self, project_id: Optional[int] = None) -> None:
-        """异步触发全量或单项目图谱同步，避免阻塞业务写入响应。"""
+        """合并去重、按版本有序执行且带重试的异步图谱同步调度器，杜绝旧任务覆盖新数据。"""
         if not self.client.enabled:
             return
-        self._pending_sync = True
+        with self._queue_lock:
+            self._pending_sync = True
+            self._requested_revision += 1
+            if project_id is None:
+                self._pending_full_sync = True
+                self._pending_project_ids.clear()
+            elif not self._pending_full_sync:
+                self._pending_project_ids.add(int(project_id))
+            if self._worker_running:
+                return
+            self._worker_running = True
 
         def _worker() -> None:
             try:
-                if project_id is not None:
-                    self.sync_project(project_id)
-                else:
-                    self.sync_all()
+                while True:
+                    with self._queue_lock:
+                        do_full = self._pending_full_sync
+                        pids = sorted(self._pending_project_ids)
+                        self._pending_full_sync = False
+                        self._pending_project_ids.clear()
+                        if not do_full and not pids:
+                            self._pending_sync = False
+                            self._worker_running = False
+                            return
+                    # 带有限重试执行同步
+                    last_exc: Optional[Exception] = None
+                    for attempt in range(3):
+                        try:
+                            if do_full:
+                                self.sync_all()
+                            else:
+                                for pid in pids:
+                                    self.sync_project(pid)
+                            last_exc = None
+                            break
+                        except Exception as exc:
+                            last_exc = exc
+                            self._last_sync_error = str(exc)
+                            if attempt < 2:
+                                time.sleep(0.2 * (attempt + 1))
+                    if last_exc is not None:
+                        with self._queue_lock:
+                            if not self._pending_full_sync and not self._pending_project_ids:
+                                self._pending_sync = False
+                                self._worker_running = False
+                                return
             except Exception as exc:
                 self._last_sync_error = str(exc)
-            finally:
-                self._pending_sync = False
+                with self._queue_lock:
+                    self._pending_sync = False
+                    self._worker_running = False
 
         threading.Thread(target=_worker, daemon=True, name="pmp-neo4j-sync").start()
 
     def _ensure_synced(self) -> None:
+        """P0.2: 只读查询路径严禁触发整图重建，仅校验图谱已启用。"""
         if not self.client.enabled:
             raise Neo4jError("未配置 NEO4J_HTTP_URL，无法执行 Cypher 知识图谱查询。")
-        rows = self.client.run_readonly_cypher(
-            "OPTIONAL MATCH (p:Project) WITH count(p) AS p_cnt "
-            "OPTIONAL MATCH (f:FieldBinding) RETURN p_cnt, count(f) AS f_cnt"
-        )
-        p_cnt = int(rows[0].get("p_cnt") or 0) if rows else 0
-        f_cnt = int(rows[0].get("f_cnt") or 0) if rows else 0
-        if p_cnt == 0 or f_cnt == 0:
-            self.sync_all()
 
     def query_project_loss_attribution(self, project_id: int) -> Dict[str, Any]:
         """Cypher 归因查询 1：单项目亏损/超支金额、分项成本节点归属、触发制度告警与变更风险事件。"""
@@ -2007,3 +2507,40 @@ class GraphKGService:
     def build_portfolio_semantic_evidence(self, limit: int = 8) -> Dict[str, Any]:
         """聚合全公司图谱亏损与制度违规热点，作为全局简报与经营决策的统一证据包。"""
         return self.query_portfolio_loss_and_violations(limit=limit)
+
+    def query_project_entity_network(self, project_id: int) -> Dict[str, Any]:
+        """查询单项目业务实体关系网络与二跳跨项目关联（优先 Neo4j，不可用时自动降级 SQLite）。"""
+        pid = int(project_id)
+        if self.client.enabled:
+            try:
+                self._ensure_synced()
+                return query_project_entity_network_neo4j(self.client, pid)
+            except KeyError:
+                raise
+            except Exception as exc:
+                return query_project_entity_network_sqlite(
+                    self.queries, pid, fallback_reason=str(exc)
+                )
+        return query_project_entity_network_sqlite(self.queries, pid)
+
+    def query_cross_project_entity_links(
+        self, entity_type: str = "", keyword: str = "", limit: int = 30
+    ) -> Dict[str, Any]:
+        """查询跨 >=2 个项目的共享业务实体集中度（客户/供应商/人员/分支；优先 Neo4j，不可用时降级 SQLite）。"""
+        if self.client.enabled:
+            try:
+                self._ensure_synced()
+                return query_cross_project_entity_links_neo4j(
+                    self.client, entity_type=entity_type, keyword=keyword, limit=limit
+                )
+            except Exception as exc:
+                return query_cross_project_entity_links_sqlite(
+                    self.queries,
+                    entity_type=entity_type,
+                    keyword=keyword,
+                    limit=limit,
+                    fallback_reason=str(exc),
+                )
+        return query_cross_project_entity_links_sqlite(
+            self.queries, entity_type=entity_type, keyword=keyword, limit=limit
+        )

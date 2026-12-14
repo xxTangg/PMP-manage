@@ -148,7 +148,22 @@ RECONCILIATION_STATUSES = ("", "财务已核销", "业务已到账待核销")
 AI_ATTENTION_LEVELS = ("立即干预", "重点观察", "业务常态降噪", "数据不足")
 STAGNANT_SNAPSHOT_THRESHOLD = 2
 CHURN_ALERT_PCT = 30.0
-ENTITY_LINK_KINDS = ("hard_dependency", "observed_association")
+ENTITY_LINK_KINDS = ("hard_dependency", "observed_association", "rejected_association")
+LINK_TRUST_STATES = ("已明确关联", "规则匹配", "疑似关联", "尚未关联", "存在冲突", "已明确驳回")
+RELATION_SEMANTICS = ("verified_dependency", "temporal_sequence", "co_occurrence")
+LINK_KIND_TO_TRUST_STATE = {
+    "hard_dependency": "已明确关联",
+    "observed_association": "疑似关联",
+    "rejected_association": "已明确驳回",
+}
+TRUST_STATE_TO_LINK_KIND = {
+    "已明确关联": "hard_dependency",
+    "规则匹配": "observed_association",
+    "疑似关联": "observed_association",
+    "尚未关联": "observed_association",
+    "存在冲突": "observed_association",
+    "已明确驳回": "rejected_association",
+}
 TIMESHEET_MONTHLY_DEADLINE_DAY = 3
 ACCEPTANCE_ARCHIVE_WORKDAYS = 10
 TERMINAL_MILESTONE_MONTH_TIERS = ((6, "红"), (3, "橙"), (2, "黄"), (1, "蓝"))

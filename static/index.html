@@ -8,32 +8,46 @@
   <link rel="stylesheet" href="/styles.css?v=3.9.0-pmap" />
 </head>
 <body>
-  <div class="app-shell">
-    <aside class="sidebar" aria-label="主导航">
+  <div class="app-shell" id="app-shell">
+    <aside class="sidebar" id="app-sidebar" aria-label="主导航">
       <div class="brand">
-        <div class="brand-logo">PM</div>
-        <div>
+        <div class="brand-logo" title="销售项目管理系统">PM</div>
+        <div class="brand-text">
           <div class="brand-title">销售项目管理系统</div>
           <div class="brand-sub">经营问题闭环管控平台</div>
         </div>
+        <button type="button" class="sidebar-toggle-btn" id="btn-sidebar-toggle" title="收起侧栏" aria-label="收起或展开侧栏" aria-expanded="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+        </button>
       </div>
 
-      <!-- 稳定 5 个一级业务导航（左栏不随项目展开，页面内采用页签与抽屉） -->
+      <!-- 收敛为 5 个一级入口：经营驾驶舱 / AI 经营分析 / 项目全景 / 知识图谱 / 数据中心 -->
       <nav class="nav-list" id="main-nav">
-        <div class="nav-section-label">核心业务</div>
+        <div class="nav-section-label">经营分析</div>
 
-        <button type="button" class="nav-item active" data-view="dashboard">
+        <button type="button" class="nav-item active" data-view="dashboard" title="经营驾驶舱">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
-          <span>工作台</span>
+          <span class="nav-label">经营驾驶舱</span>
           <span id="nav-badge-risk" class="nav-pill nav-pill-red" style="display:none;"></span>
         </button>
 
-        <div class="nav-group is-open" id="nav-projects-group">
-          <button type="button" class="nav-item" data-view="projects">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M3 12h18"/><path d="M3 18h18"/></svg>
-            <span>项目管理</span>
-            <span id="nav-badge-total" class="nav-pill nav-pill-muted" style="display:none;"></span>
-          </button>
+        <button type="button" class="nav-item" data-view="ai_workbench" title="AI 经营分析">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9 9h.01"/><path d="M15 9h.01"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/></svg>
+          <span class="nav-label">AI 经营分析</span>
+          <span id="nav-badge-proactive" class="nav-pill nav-pill-orange" style="display:none;"></span>
+        </button>
+
+        <div class="nav-group" id="nav-projects-group">
+          <div class="nav-parent-row">
+            <button type="button" class="nav-item" data-view="projects" title="项目全景">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M3 12h18"/><path d="M3 18h18"/></svg>
+              <span class="nav-label">项目全景</span>
+              <span id="nav-badge-total" class="nav-pill nav-pill-muted" style="display:none;"></span>
+            </button>
+            <button type="button" class="nav-chevron-btn" id="btn-toggle-projects-group" title="展开或收起快捷分类" aria-label="展开或收起项目快捷分类" aria-expanded="false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+          </div>
           <div class="nav-sub-list" id="nav-projects-sub" aria-label="项目快捷分类">
             <button type="button" class="nav-sub-item" data-proj-nav-preset="high_risk">
               <span>红橙高风险</span>
@@ -54,34 +68,16 @@
           </div>
         </div>
 
-        <button type="button" class="nav-item" data-view="cases">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-          <span>风险与督办</span>
-          <span id="nav-badge-cases" class="nav-pill nav-pill-orange" style="display:none;"></span>
+        <button type="button" class="nav-item" data-view="graph" title="知识图谱">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><line x1="8.5" y1="7.5" x2="10.5" y2="15.5"/><line x1="15.5" y1="7.5" x2="13.5" y2="15.5"/><line x1="9" y1="6" x2="15" y2="6"/></svg>
+          <span class="nav-label">知识图谱</span>
         </button>
 
-        <button type="button" class="nav-item" data-view="analytics">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
-          <span>经营分析</span>
-        </button>
-
-        <button type="button" class="nav-item" data-view="imports">
+        <button type="button" class="nav-item" data-view="imports" title="数据中心">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-          <span>数据中心</span>
+          <span class="nav-label">数据中心</span>
         </button>
       </nav>
-
-      <!-- 底部固定入口：业务流程全景 + 制度与设置 -->
-      <div class="sidebar-bottom-nav">
-        <button type="button" class="nav-item" data-view="process_map">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="6" r="3"/><circle cx="19" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><path d="M8 6h8"/><path d="M6.5 8.5 10.5 15.5"/><path d="M17.5 8.5 13.5 15.5"/></svg>
-          <span>业务流程</span>
-        </button>
-        <button type="button" class="nav-item" data-view="governance">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-          <span>制度与设置</span>
-        </button>
-      </div>
 
       <div class="sidebar-footer">
         <div class="operator-box">
@@ -126,6 +122,7 @@
             <span class="global-search-kbd">⌘K</span>
             <div id="global-search-dropdown" class="global-search-dropdown hidden" role="listbox"></div>
           </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-open-ai-assistant" title="打开经营问数与深度调查（Alt+A）">经营问数</button>
           <button class="btn btn-secondary btn-sm" id="btn-open-ai-briefing">生成经营简报</button>
           <button class="btn btn-ghost btn-icon-only" id="btn-refresh" title="刷新当前视图" aria-label="刷新当前视图">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
@@ -136,7 +133,9 @@
       <div id="toast-container" class="toast-container"></div>
 
       <section id="view-dashboard" class="view-section active"></section>
+      <section id="view-ai_workbench" class="view-section"></section>
       <section id="view-projects" class="view-section"></section>
+      <section id="view-graph" class="view-section"></section>
       <section id="view-cases" class="view-section"></section>
       <section id="view-analytics" class="view-section"></section>
       <section id="view-detail" class="view-section"></section>
@@ -304,9 +303,15 @@
         <div class="muted" id="ai-assistant-scope-hint">全局只读查询 · 所有数字可溯源</div>
       </div>
       <div class="ai-assistant-header-actions">
+        <button type="button" class="btn btn-secondary btn-sm hidden" id="btn-ai-open-project-tab" title="在单项目宽屏「深度分析」页签中打开">宽屏分析</button>
+        <button type="button" class="btn btn-danger btn-sm hidden" id="btn-stop-ai-assistant">停止</button>
         <button type="button" class="btn btn-secondary btn-sm" id="btn-clear-ai-assistant">清空</button>
         <button type="button" class="icon-btn" id="btn-close-ai-assistant" aria-label="关闭经营问数助手">✕</button>
       </div>
+    </div>
+    <div class="ai-mode-bar" role="tablist" aria-label="分析模式切换">
+      <button type="button" class="ai-mode-btn is-active" data-ai-mode="standard" role="tab" aria-selected="true">标准问数</button>
+      <button type="button" class="ai-mode-btn" data-ai-mode="investigate" role="tab" aria-selected="false">深度调查（自主SQL/图谱）</button>
     </div>
     <div id="ai-assistant-quick" class="ai-quick-bar"></div>
     <div id="ai-assistant-messages" class="ai-messages"></div>

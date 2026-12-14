@@ -549,10 +549,12 @@ class ExcelImportService:
                                          for _, row in records[:self.MAX_EDITABLE_GRID_ROWS]]] if headers else [],
                 "grid_truncated": len(records) > self.MAX_EDITABLE_GRID_ROWS,
             })
+        row_conflicts = self._detect_import_conflicts(tables, projects, unit, scope, cutoff)
         return {
             "draft_token": token, "filename": filename, "file_hash": file_hash, "data_as_of": cutoff,
             "amount_unit": unit, "amount_scope": scope, "reused_mapping_profile": bool(saved),
             "sheets": sheets, "matched_projects": matched, "missing_warnings": warnings,
+            "row_conflicts": row_conflicts,
             "baseline_drift_warnings": drift_warnings,
             "progress_task_previews": progress_previews,
             "lifecycle_previews": lifecycle_previews,
@@ -562,6 +564,230 @@ class ExcelImportService:
             "data_source_trust_options": DATA_SOURCE_TRUST_LEVELS,
             "security_notice": "请上传脱敏的业务台账。文件在本地解析，原始数据不会发送给外部模型。",
         }
+
+    @staticmethod
+    def _detect_import_conflicts(
+        tables: List[Dict[str, Any]],
+        projects: List[ProjectImport],
+        amount_unit: str,
+        amount_scope: str,
+        cutoff: str,
+    ) -> List[Dict[str, Any]]:
+        """P1.4：解析前结构化冲突检测（重复行、同名异人、单位/日期异常、累计/本期口径冲突、跨表对账与引用差异）。"""
+        conflicts: List[Dict[str, Any]] = []
+        cutoff_date = _parse_date(cutoff) or date.today()
+        contract_nos_in_book: set[str] = set()
+        payment_nodes_in_book: set[str] = set()
+        for p in projects:
+            for c in p.contracts:
+                if c.get("contract_no"):
+                    contract_nos_in_book.add(str(c["contract_no"]).strip())
+            for pn in (p.payments or {}).values():
+                if pn.get("name"):
+                    payment_nodes_in_book.add(str(pn["name"]).strip())
+
+        for table in tables:
+            role = table.get("role", "ignore")
+            if role == "ignore":
+                continue
+            sheet_name = table.get("sheet_name", "")
+            mapping = table.get("mapping") or {}
+            headers = table.get("headers") or []
+            records = table.get("records") or []
+
+            # 1) 同表完全重复行检测
+            seen_rows: Dict[tuple, int] = {}
+            for row_idx, row in records:
+                key = tuple(str(row.get(h, "")).strip() for h in headers)
+                if not any(key):
+                    continue
+                if key in seen_rows:
+                    conflicts.append({
+                        "sheet_name": sheet_name,
+                        "row_index": row_idx,
+                        "field": "整行",
+                        "severity": "warning",
+                        "category": "duplicate_row",
+                        "message": f"工作表「{sheet_name}」第 {row_idx} 行与第 {seen_rows[key]} 行完全重复，可能导致重复计入。",
+                        "suggested_fix": "请核对是否为重复录入，必要时在线删除重复行。",
+                    })
+                else:
+                    seen_rows[key] = row_idx
+
+            # 2) 累计/本期口径冲突检测
+            header_blob = " ".join(headers) + " " + sheet_name
+            if role in ("ledger", "budget_cost"):
+                if amount_scope == "period" and "累计" in header_blob and "本期" not in header_blob:
+                    conflicts.append({
+                        "sheet_name": sheet_name,
+                        "row_index": None,
+                        "field": "amount_scope",
+                        "severity": "warning",
+                        "category": "scope_conflict",
+                        "message": f"工作表「{sheet_name}」表头含“累计”字样，但当前选择了“本期发生额”口径。",
+                        "suggested_fix": "请确认统计口径应为“累计发生额”还是“本期发生额”。",
+                    })
+                elif amount_scope == "cumulative" and role == "ledger" and any(k in header_blob for k in ("逐笔", "明细流水", "本期")):
+                    conflicts.append({
+                        "sheet_name": sheet_name,
+                        "row_index": None,
+                        "field": "amount_scope",
+                        "severity": "warning",
+                        "category": "scope_conflict",
+                        "message": f"工作表「{sheet_name}」疑似逐笔/本期流水，但当前口径为“累计发生额”。",
+                        "suggested_fix": "若为逐笔流水请切换口径为“原始逐笔流水”以启用凭证级防重。",
+                    })
+
+            # 3) 同名人员不同用工类别/岗位冲突检测
+            if role == "labor_allocation":
+                emp_col = mapping.get("employee_name")
+                staff_col = mapping.get("staff_type")
+                role_col = mapping.get("role_name")
+                if emp_col:
+                    seen_person_attrs: Dict[str, Tuple[str, str, int]] = {}
+                    for row_idx, row in records:
+                        emp = str(row.get(emp_col, "")).strip()
+                        if not emp:
+                            continue
+                        st = str(row.get(staff_col, "")).strip() if staff_col else ""
+                        rl = str(row.get(role_col, "")).strip() if role_col else ""
+                        prev = seen_person_attrs.get(emp)
+                        if prev is None:
+                            seen_person_attrs[emp] = (st, rl, row_idx)
+                        elif (st and prev[0] and st != prev[0]) or (rl and prev[1] and rl != prev[1]):
+                            conflicts.append({
+                                "sheet_name": sheet_name,
+                                "row_index": row_idx,
+                                "field": emp_col,
+                                "severity": "warning",
+                                "category": "homonym_person",
+                                "message": f"人员「{emp}」在第 {prev[2]} 行（{prev[0] or '未标用工类型'}/{prev[1] or '未标岗位'}）与第 {row_idx} 行（{st or '未标用工类型'}/{rl or '未标岗位'}）属性不同，系统不会自动合并同名人员。",
+                                "suggested_fix": "若为同名异人请补充工号/部门区分；若为同一人请统一用工类型与岗位或在实体治理页手工确认。",
+                            })
+
+            # 4) 金额单位与日期异常检测
+            if role == "project_summary":
+                amt_col = mapping.get("contract_amount")
+                eff_unit = table.get("amount_unit") or amount_unit
+                if amt_col:
+                    for row_idx, row in records:
+                        raw_val = row.get(amt_col)
+                        try:
+                            num = float(str(raw_val).replace(",", "").strip()) if raw_val not in (None, "") else 0.0
+                        except ValueError:
+                            continue
+                        if eff_unit == "元" and 0 < num < 1000:
+                            conflicts.append({
+                                "sheet_name": sheet_name,
+                                "row_index": row_idx,
+                                "field": amt_col,
+                                "severity": "warning",
+                                "category": "unit_or_date_anomaly",
+                                "message": f"工作表「{sheet_name}」第 {row_idx} 行合同额为 {num}，但当前单位为“元”，疑似“万元”口径。",
+                                "suggested_fix": "请确认该表金额单位是否为“万元”并调整单位选项。",
+                            })
+                        elif eff_unit == "万元" and num >= 100000:
+                            conflicts.append({
+                                "sheet_name": sheet_name,
+                                "row_index": row_idx,
+                                "field": amt_col,
+                                "severity": "warning",
+                                "category": "unit_or_date_anomaly",
+                                "message": f"工作表「{sheet_name}」第 {row_idx} 行合同额为 {num}，当前单位为“万元”，换算后将超过 10 亿元，疑似原表单位为“元”。",
+                                "suggested_fix": "请将金额单位调整为“元”。",
+                            })
+
+            date_fields = [k for k in ("occurred_date", "planned_date", "received_date", "planned_end", "actual_end", "invoice_date", "settlement_date") if mapping.get(k)]
+            for df in date_fields:
+                col = mapping[df]
+                for row_idx, row in records:
+                    raw_val = row.get(col)
+                    raw_d = "" if raw_val is None else str(raw_val).strip()
+                    if not raw_d or raw_d in ("-", "—", "/", "无", "待定"):
+                        continue
+                    parsed_d = _parse_date(raw_d)
+                    if parsed_d is None:
+                        conflicts.append({
+                            "sheet_name": sheet_name,
+                            "row_index": row_idx,
+                            "field": col,
+                            "severity": "error",
+                            "category": "unit_or_date_anomaly",
+                            "message": f"工作表「{sheet_name}」第 {row_idx} 行日期字段「{col}」值“{raw_d}”无法解析。",
+                            "suggested_fix": "请修改为 YYYY-MM-DD 标准日期格式。",
+                        })
+                    elif parsed_d.year < 2000 or (df in ("occurred_date", "actual_end", "received_date") and (parsed_d - cutoff_date).days > 30):
+                        conflicts.append({
+                            "sheet_name": sheet_name,
+                            "row_index": row_idx,
+                            "field": col,
+                            "severity": "warning",
+                            "category": "unit_or_date_anomaly",
+                            "message": f"工作表「{sheet_name}」第 {row_idx} 行日期「{raw_d}」早于 2000 年或显著晚于统计截止日 {cutoff}。",
+                            "suggested_fix": "请核对日期是否录入错误。",
+                        })
+
+            # 5) 跨表引用差异检测（合同号 / 回款节点）
+            if role in ("ledger", "payment_plan") and contract_nos_in_book and mapping.get("contract_no"):
+                c_col = mapping["contract_no"]
+                for row_idx, row in records:
+                    cno = str(row.get(c_col, "")).strip()
+                    if cno and cno not in contract_nos_in_book:
+                        conflicts.append({
+                            "sheet_name": sheet_name,
+                            "row_index": row_idx,
+                            "field": c_col,
+                            "severity": "warning",
+                            "category": "cross_sheet_mismatch",
+                            "message": f"工作表「{sheet_name}」第 {row_idx} 行引用的合同编号「{cno}」未出现在合同明细表中。",
+                            "suggested_fix": "请核对合同编号拼写或在合同表中补齐对应合同。",
+                        })
+            if role == "invoice_tracking" and payment_nodes_in_book and mapping.get("payment_milestone"):
+                pm_col = mapping["payment_milestone"]
+                for row_idx, row in records:
+                    pm_name = str(row.get(pm_col, "")).strip()
+                    if pm_name and pm_name not in payment_nodes_in_book:
+                        conflicts.append({
+                            "sheet_name": sheet_name,
+                            "row_index": row_idx,
+                            "field": pm_col,
+                            "severity": "warning",
+                            "category": "cross_sheet_mismatch",
+                            "message": f"发票台账第 {row_idx} 行引用的回款节点「{pm_name}」在回款计划表中未匹配到同名节点。",
+                            "suggested_fix": "请统一回款节点名称以便回款与发票准确关联。",
+                        })
+
+        # 6) 项目级跨表对账差异检测
+        for p in projects:
+            contract_amt = float(p.summary.get("contract_amount") or 0.0)
+            total_received = sum(float(pn.get("actual_received") or 0.0) for pn in (p.payments or {}).values())
+            if contract_amt > 0 and total_received > contract_amt * 1.05:
+                conflicts.append({
+                    "sheet_name": "回款计划与实收",
+                    "row_index": None,
+                    "field": "received_amount",
+                    "severity": "warning",
+                    "category": "reconciliation_diff",
+                    "message": f"项目「{p.name or p.code}」回款计划实收合计（{total_received:,.2f}）超过合同金额（{contract_amt:,.2f}）5% 以上。",
+                    "suggested_fix": "请核对是否存在未登记补充协议或重复填报实收金额。",
+                })
+            summary_cost = float(p.summary.get("actual_cost") or 0.0)
+            detail_cost = sum(
+                float(lg.get("amount") or 0.0)
+                for lg in (p.ledgers or [])
+                if lg.get("entry_type") == "实际成本" and lg.get("role") == "budget_cost"
+            )
+            if summary_cost > 0 and detail_cost > 0 and abs(detail_cost - summary_cost) / max(summary_cost, 1.0) > 0.05:
+                conflicts.append({
+                    "sheet_name": "成本预算与实际",
+                    "row_index": None,
+                    "field": "actual_cost",
+                    "severity": "warning",
+                    "category": "reconciliation_diff",
+                    "message": f"项目「{p.name or p.code}」总表实际成本（{summary_cost:,.2f}）与分科目实际成本合计（{detail_cost:,.2f}）存在超过 5% 差异。",
+                    "suggested_fix": "请核对总表与明细表口径是否一致。",
+                })
+        return conflicts
 
     def _preview_lifecycle(self, projects, filename, cutoff, unit, scope, operator, *,
                            trust="填报数据", approved=False, basis="", dual_signed=False,
@@ -621,9 +847,11 @@ class ExcelImportService:
             trust=data_source_trust, approved=baseline_change_approved, basis=basis, dual_signed=labor_dual_signed,
             task_assignments=task_assignments, business_type_overrides=business_type_overrides,
         )
+        row_conflicts = self._detect_import_conflicts(tables, projects, amount_unit, amount_scope, cutoff)
         return {
             "lifecycle_previews": previews,
             "warnings": list(dict.fromkeys(warnings)),
+            "row_conflicts": row_conflicts,
             "attachment_hints": {table["sheet_name"]: _attachment_hint(table["role"], table["sheet_name"], table["mapping"])
                                  for table in tables},
         }
@@ -672,6 +900,13 @@ class ExcelImportService:
             if not projects:
                 raise ValueError("未能从 Excel 解析有效项目数据，请检查角色与字段映射。")
 
+            # P0.1：阻止核算的错误禁止静默确认
+            row_conflicts = self._detect_import_conflicts(tables, projects, amount_unit, amount_scope, cutoff)
+            blocking_errors = [c for c in row_conflicts if c.get("severity") == "error"]
+            if blocking_errors:
+                err_summary = "；".join(str(c.get("message") or "") for c in blocking_errors[:3])
+                raise ValueError(f"导入预检存在 {len(blocking_errors)} 项阻止核算的错误，禁止静默确认，请先修正：{err_summary}")
+
             configs = {table["sheet_name"]: {key: table[key] for key in ("role", "mapping", "amount_unit")}
                        for table in tables}
             warnings, results = [], []
@@ -713,6 +948,7 @@ class ExcelImportService:
                                 "warnings": warnings}, ensure_ascii=False),
                     batch.id,
                 ))
+                self.db.bump_data_revision(reason=f"import_batch:{batch.id}", conn=conn)
         except Exception:
             self._drafts[draft_token] = draft
             raise
@@ -824,7 +1060,35 @@ class ExcelImportService:
         for row in data.contracts:
             ContractRepo.upsert(conn, Contract(id=None, project_id=project.id, **row), operator)
         contracts = {record.contract_no: record.id for record in ContractRepo.list_by_project(conn, project.id)}
-        LaborRepo.append_batch(conn, project.id, batch.id, batch.data_source_trust, data.labor_rows, labor_dual_signed)
+        # P1.4 幂等防重：人工分摊按核心业务签名去重，重复导入不产生双计
+        existing_labor_sigs = {
+            (
+                la.allocation_month,
+                la.source_attachment,
+                la.employee_name,
+                la.role_name,
+                la.staff_type,
+                round(float(la.hours or 0.0), 2),
+                round(float(la.allocated_amount or 0.0), 2),
+            )
+            for la in LaborRepo.list_by_project(conn, project.id)
+        }
+        fresh_labor_rows = []
+        for lr in data.labor_rows:
+            sig = (
+                lr.allocation_month,
+                lr.source_attachment,
+                lr.employee_name,
+                lr.role_name,
+                lr.staff_type,
+                round(float(lr.hours or 0.0), 2),
+                round(float(lr.allocated_amount or 0.0), 2),
+            )
+            if sig not in existing_labor_sigs:
+                existing_labor_sigs.add(sig)
+                fresh_labor_rows.append(lr)
+        if fresh_labor_rows:
+            LaborRepo.append_batch(conn, project.id, batch.id, batch.data_source_trust, fresh_labor_rows, labor_dual_signed)
         ledger_rows, warnings = data.collect_ledgers(cutoff, batch.amount_scope)
         if not existing and not data.name:
             warnings.append(f"项目「{data.code}」缺少名称，已暂用编号。")
@@ -836,34 +1100,81 @@ class ExcelImportService:
         if drift and not approved:
             warnings.append(f"项目「{project.name}」保留已批准基线 v{current.version}，已标记待审批差异。")
 
-        def signature(row: CostAndCashLedger) -> tuple:
-            return row.entry_type, row.category, row.amount, row.occurred_date, row.payment_milestone, row.description, row.amount_scope, row.date_is_actual
+        def signature(row: CostAndCashLedger, row_as_of: str = "") -> tuple:
+            eff_as_of = row_as_of or row.batch_as_of or ""
+            base = (
+                row.entry_type,
+                row.category,
+                round(float(row.amount or 0.0), 2),
+                row.occurred_date,
+                row.payment_milestone,
+                row.description,
+                row.amount_scope,
+                row.date_is_actual,
+                (row.counterparty or "").strip(),
+                (row.voucher_no or "").strip(),
+            )
+            if row.amount_scope == "cumulative":
+                return (*base, eff_as_of)
+            return base
 
-        signatures = {signature(row): row for row in LedgerRepo.list_by_project(conn, project.id)
-                      if row.amount_scope != "cumulative"}
+        # P0.1 幂等防重：累计口径按统计期(batch_as_of)隔离防跨期吞并，逐笔口径保留凭证号/往来方区分
+        signatures = {signature(row): row for row in LedgerRepo.list_by_project(conn, project.id)}
         for row in ledger_rows:
             contract_no = row.pop("contract_no", "")
             if contract_no and contract_no not in contracts:
                 warnings.append(f"{row['source_ref']} 的合同编号「{contract_no}」未找到，请核对。")
+            row.setdefault("batch_as_of", cutoff)
             entry = CostAndCashLedger(id=None, project_id=project.id, import_batch_id=batch.id,
                                       contract_id=contracts.get(contract_no),
                                       data_source_trust=batch.data_source_trust, **row)
-            if entry.amount_scope != "cumulative" and (previous := signatures.get(signature(entry))):
+            sig = signature(entry, cutoff)
+            if previous := signatures.get(sig):
                 trust = max((entry.data_source_trust, previous.data_source_trust), key=DATA_SOURCE_TRUST_LEVELS.index)
+                if entry.amount_scope != "cumulative" and not (entry.voucher_no or "").strip():
+                    warnings.append(
+                        f"项目「{project.name}」存在无凭证号疑似重复流水（{entry.entry_type}/{entry.occurred_date}/{entry.amount}元），已按同签名跳过，请核对凭证号。"
+                    )
                 conn.execute("""UPDATE cost_and_cash_ledger
-                              SET data_source_trust = ?, accounting_status = ?, contract_id = ?,
-                                  service_period = ?, reconciliation_status = ?
-                              WHERE id = ?""", (trust, entry.accounting_status or previous.accounting_status,
-                                                 entry.contract_id or previous.contract_id,
-                                                 entry.service_period or previous.service_period,
-                                                 entry.reconciliation_status or previous.reconciliation_status,
-                                                 previous.id))
+                              SET import_batch_id = ?, data_source_trust = ?, accounting_status = ?, contract_id = ?,
+                                  service_period = ?, reconciliation_status = ?, counterparty = ?, voucher_no = ?
+                              WHERE id = ?""", (
+                    batch.id if entry.amount_scope == "cumulative" else previous.import_batch_id,
+                    trust,
+                    entry.accounting_status or previous.accounting_status,
+                    entry.contract_id or previous.contract_id,
+                    entry.service_period or previous.service_period,
+                    entry.reconciliation_status or previous.reconciliation_status,
+                    entry.counterparty or previous.counterparty,
+                    entry.voucher_no or previous.voucher_no,
+                    previous.id,
+                ))
                 continue
             created_entry = LedgerRepo.create(conn, entry, operator)
-            signatures[signature(entry)] = created_entry
+            signatures[sig] = created_entry
         for row in data.invoices:
             InvoiceTrackingRepo.upsert(conn, InvoiceTracking(id=None, project_id=project.id, **row), operator)
+        existing_sett_sigs = {
+            (
+                ps.stage_name,
+                ps.settlement_period,
+                round(float(ps.submitted_amount or 0.0), 2),
+                round(float(ps.approved_amount or 0.0), 2),
+                ps.settlement_date,
+            )
+            for ps in ProcessSettlementRepo.list_by_project(conn, project.id)
+        }
         for row in data.settlements:
+            s_sig = (
+                row.get("stage_name", ""),
+                row.get("settlement_period", ""),
+                round(float(row.get("submitted_amount") or 0.0), 2),
+                round(float(row.get("approved_amount") or 0.0), 2),
+                row.get("settlement_date", ""),
+            )
+            if s_sig in existing_sett_sigs:
+                continue
+            existing_sett_sigs.add(s_sig)
             ProcessSettlementRepo.create(conn, ProcessSettlement(
                 id=None, project_id=project.id, import_batch_id=batch.id,
                 data_source_trust=batch.data_source_trust, **row,

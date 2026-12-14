@@ -1,33 +1,36 @@
-/** 风险与督办中心：独立管理对象「经营问题 RiskCase」（待核实 → 处理中 → 待复核 → 已办结） */
+/** 风险与督办中心：事实驱动的经营风险台账（以最新业务数据自动核验消警，记录跟进备忘与责任人） */
 
 import { addDaysStr, state } from "../state.js?v=3.9.0-pmap";
 import { alertBadge, api, esc, getOperator, refreshProjectsCache, toast } from "../api.js?v=3.9.0-pmap";
 import { openCaseDrawer } from "../case_drawer.js?v=3.9.0-pmap";
 
-const STATUS_TABS = ["待核实", "处理中", "待复核", "风险仍存在", "已办结"];
+const STATUS_TABS = [
+  { key: "待核实", label: "待认领" },
+  { key: "处理中", label: "跟进中" },
+  { key: "风险仍存在", label: "持续关注" },
+  { key: "待复核", label: "待核销" },
+  { key: "已办结", label: "已关闭" },
+];
+const STATUS_KEYS = STATUS_TABS.map((t) => t.key);
+const STATUS_LABEL_MAP = Object.fromEntries(STATUS_TABS.map((t) => [t.key, t.label]));
 
 function primaryActionLabel(status) {
-  if (status === "待核实") return "核查分派";
-  if (status === "处理中" || status === "风险仍存在") return "提交复核";
-  if (status === "待复核") return "复核裁定";
+  if (status === "待核实") return "去核实";
+  if (status === "处理中" || status === "风险仍存在") return "查看与跟进";
+  if (status === "待复核") return "核验关闭";
   return "查看档案";
 }
 
 function caseStatusBadge(status) {
   const cls =
-    status === "待复核"
+    status === "待复核" || status === "风险仍存在"
       ? "badge-橙"
-      : status === "待核实" || status === "风险仍存在"
-        ? "badge-红"
+      : status === "待核实"
+        ? "badge-黄"
         : status === "处理中"
           ? "badge-蓝"
           : "badge-ok";
-  return `<span class="badge ${cls}">${esc(status)}</span>`;
-}
-
-function taskStatusBadge(status) {
-  const cls = status === "已完成" ? "badge-ok" : status === "处理中" ? "badge-蓝" : "badge-status";
-  return `<span class="badge ${cls}">${esc(status)}</span>`;
+  return `<span class="badge ${cls}">${esc(STATUS_LABEL_MAP[status] || status)}</span>`;
 }
 
 export async function renderCasesView(switchView) {
@@ -60,7 +63,7 @@ async function renderCasesWorkspace(container, { projectId = null, projectDetail
 
   const counts = data.counts || {};
   const allItems = data.items || [];
-  const activeTab = STATUS_TABS.includes(state.casesStatusTab) ? state.casesStatusTab : "待核实";
+  const activeTab = STATUS_KEYS.includes(state.casesStatusTab) ? state.casesStatusTab : "待核实";
   const quick = state.casesQuickFilter || "all";
   const cat = state.casesCategoryFilter || "";
   const opName = (getOperator().split("/")[0] || "").trim();
@@ -76,23 +79,24 @@ async function renderCasesWorkspace(container, { projectId = null, projectDetail
   });
 
   const projectsList = state.projectsCache || [];
+  const visibleTabs = STATUS_TABS.filter((t) => t.key !== "待复核" || (counts[t.key] ?? 0) > 0 || activeTab === "待复核");
 
   container.innerHTML = `
     <div class="page-stack">
       <section class="data-panel">
         <div class="data-panel-header dash-focus-toolbar">
-          <div class="seg-tabs" role="tablist" aria-label="问题处理状态">
-            ${STATUS_TABS.map((st) => `
-              <button type="button" class="seg-tab ${activeTab === st ? "active" : ""}" data-case-tab="${st}" aria-pressed="${activeTab === st}">
-                ${st} <strong>${counts[st] ?? 0}</strong>
+          <div class="seg-tabs" role="tablist" aria-label="风险跟进状态">
+            ${visibleTabs.map((t) => `
+              <button type="button" class="seg-tab ${activeTab === t.key ? "active" : ""}" data-case-tab="${t.key}" aria-pressed="${activeTab === t.key}">
+                ${t.label} <strong>${counts[t.key] ?? 0}</strong>
               </button>
             `).join("")}
           </div>
           <div class="dash-focus-controls">
             <button type="button" class="filter-pill" data-case-quick="all" aria-pressed="${quick === "all"}">全部</button>
-            <button type="button" class="filter-pill" data-case-quick="unassigned" aria-pressed="${quick === "unassigned"}">未分派 <strong>${counts.unassigned ?? 0}</strong></button>
-            <button type="button" class="filter-pill" data-case-quick="overdue" aria-pressed="${quick === "overdue"}">已逾期 <strong>${counts.overdue ?? 0}</strong></button>
-            <button type="button" class="filter-pill" data-case-quick="mine" aria-pressed="${quick === "mine"}">我的经办</button>
+            <button type="button" class="filter-pill" data-case-quick="unassigned" aria-pressed="${quick === "unassigned"}">待认领 <strong>${counts.unassigned ?? 0}</strong></button>
+            <button type="button" class="filter-pill" data-case-quick="overdue" aria-pressed="${quick === "overdue"}">已超期 <strong>${counts.overdue ?? 0}</strong></button>
+            <button type="button" class="filter-pill" data-case-quick="mine" aria-pressed="${quick === "mine"}">我负责的</button>
             <select class="compact-select" id="cases-cat-select" aria-label="按风险类别筛选">
               <option value="">全部类别</option>
               ${categories.map((c) => `<option value="${esc(c)}" ${c === cat ? "selected" : ""}>${esc(c)}</option>`).join("")}
@@ -147,9 +151,9 @@ async function renderCasesWorkspace(container, { projectId = null, projectDetail
                   <th scope="col" style="width:68px;">等级</th>
                   <th scope="col">经营问题与事实摘要</th>
                   <th scope="col" style="width:96px;text-align:right;">经营影响</th>
-                  <th scope="col" style="width:150px;">问题状态 / 任务状态</th>
-                  <th scope="col" style="width:120px;">主责人 / 期限</th>
-                  <th scope="col" style="width:92px;text-align:right;">下一步</th>
+                  <th scope="col" style="width:150px;">风险与跟进状态</th>
+                  <th scope="col" style="width:120px;">责任人 / 目标日</th>
+                  <th scope="col" style="width:92px;text-align:right;">操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -175,14 +179,12 @@ async function renderCasesWorkspace(container, { projectId = null, projectDetail
                     <td>
                       <div class="erp-state-pair">
                         ${caseStatusBadge(item.case_status)}
-                        ${taskStatusBadge(item.task_status)}
                       </div>
-                      <div class="muted" style="font-size:11.5px;margin-top:2px;">风险：${esc(item.risk_status || "经营风险仍存在")}${item.recurrence_count ? ` · 复发${item.recurrence_count}次` : ""}</div>
-                      ${item.review_conclusion ? `<div class="muted" style="font-size:11.5px;margin-top:2px;">裁定：${esc(item.review_conclusion)}</div>` : ""}
+                      <div class="muted" style="font-size:11.5px;margin-top:2px;">${esc(item.risk_status || "经营风险仍存在")}${item.recurrence_count ? ` · 复发${item.recurrence_count}次` : ""}</div>
                     </td>
                     <td>
-                      <div><strong>${esc(item.owner || "未分派")}</strong></div>
-                      <div class="${item.is_overdue ? "text-red" : "muted"}" style="font-size:11.5px;">${esc(item.due_date || "未设期限")}${item.is_overdue ? "（逾期）" : ""}</div>
+                      <div><strong>${esc(item.owner || "待认领")}</strong></div>
+                      <div class="${item.is_overdue ? "text-red" : "muted"}" style="font-size:11.5px;">${esc(item.due_date || "未设目标日")}${item.is_overdue ? "（超期）" : ""}</div>
                     </td>
                     <td style="text-align:right;white-space:nowrap;">
                       <button type="button" class="btn btn-secondary btn-sm btn-xs" data-open-case-btn="${item.id}">${primaryActionLabel(item.case_status)}</button>
@@ -194,7 +196,7 @@ async function renderCasesWorkspace(container, { projectId = null, projectDetail
           </div>
         ` : `
           <div class="detail-panel-body">
-            <div class="empty-state">「${esc(activeTab)}」状态下暂无符合条件的经营问题。</div>
+            <div class="empty-state">「${esc(STATUS_LABEL_MAP[activeTab] || activeTab)}」状态下暂无符合条件的经营风险。</div>
           </div>
         `}
       </section>

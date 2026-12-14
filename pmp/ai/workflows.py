@@ -6,6 +6,7 @@ from pmp.domain.ontology import load_ontology
 
 import json
 import re
+import threading
 import time
 from datetime import date, timedelta
 from typing import Any, Dict, Iterator, List, Optional
@@ -15,17 +16,21 @@ from pmp.ai.deterministic_qa import (
     answer_question_deterministically,
     build_deterministic_briefing,
 )
+from pmp.ai.investigation_tools import InvestigationToolRegistry
 from pmp.ai.prompts import (
     ANOMALY_ADVICE_SYSTEM,
     ASSISTANT_QA_SYSTEM,
     CLUE_EXTRACTION_SYSTEM,
     CONTEXTUAL_TRIAGE_SYSTEM,
+    DEEP_INVESTIGATION_SYSTEM,
     EXECUTIVE_BRIEFING_SYSTEM,
     RULE_COMPILER_SYSTEM,
     SETTLEMENT_REVIEW_SYSTEM,
     TREND_FORECAST_SYSTEM,
 )
+from pmp.ai.report_verifier import verify_investigation_report
 from pmp.ai.tools import AIToolRegistry
+from pmp.application.access_control import AccessDeniedError
 from pmp.application.analytics_query import AnalyticsQuery
 from pmp.application.graph_kg_service import GraphKGService
 from pmp.domain.config import AI_ATTENTION_LEVELS, CLUE_TYPES
@@ -96,6 +101,54 @@ class AIWorkflows:
         self.graph_kg = graph_kg
         self.cases = cases
         self.tools = AIToolRegistry(queries, graph_kg=graph_kg, cases=cases)
+        self.investigation_tools = InvestigationToolRegistry(queries, graph_kg=graph_kg, cases=cases)
+        self._cancel_registry: Dict[str, threading.Event] = {}
+        self._cancel_lock = threading.Lock()
+        self._idempotency_lock = threading.Lock()
+        self._in_flight_requests: set[str] = set()
+        self._idempotency_cache: Dict[str, Dict[str, Any]] = {}
+
+    def _idem_key(self, namespace: str, request_id: str, actor: str) -> str:
+        rid = str(request_id or "").strip()
+        if not rid:
+            return ""
+        return f"{namespace}:{actor}:{rid}"
+
+    def _idem_check_or_acquire(self, key: str) -> tuple[Optional[Dict[str, Any]], bool]:
+        if not key:
+            return None, True
+        now_ts = time.monotonic()
+        with self._idempotency_lock:
+            expired = [k for k, v in self._idempotency_cache.items() if now_ts - v.get("_ts", 0) > 300]
+            for k in expired:
+                self._idempotency_cache.pop(k, None)
+            if key in self._idempotency_cache:
+                cached = dict(self._idempotency_cache[key]["result"])
+                cached["idempotent_replay"] = True
+                return cached, False
+            if key in self._in_flight_requests:
+                raise ValueError("相同 request_id 的调查请求正在执行中，请勿重复提交。")
+            self._in_flight_requests.add(key)
+            return None, True
+
+    def _idem_finish(self, key: str, result: Optional[Dict[str, Any]] = None) -> None:
+        if not key:
+            return
+        with self._idempotency_lock:
+            self._in_flight_requests.discard(key)
+            if result is not None:
+                if len(self._idempotency_cache) >= 128:
+                    oldest = min(self._idempotency_cache.items(), key=lambda kv: kv[1].get("_ts", 0))[0]
+                    self._idempotency_cache.pop(oldest, None)
+                self._idempotency_cache[key] = {"_ts": time.monotonic(), "result": dict(result)}
+
+    def stop_investigation(self, investigation_id: str) -> bool:
+        with self._cancel_lock:
+            ev = self._cancel_registry.get(str(investigation_id or "").strip())
+            if ev is not None:
+                ev.set()
+                return True
+            return False
 
     def _require_llm(self) -> None:
         if not self.client.enabled:
@@ -107,10 +160,12 @@ class AIWorkflows:
         return {
             "enabled": self.client.enabled,
             "offline_qa_available": True,
+            "deep_investigation_available": True,
             "provider": "deepseek" if self.client.enabled else "deterministic_rules",
             "model": self.client.config.model if self.client.enabled else "确定性规则引擎",
             "mode": "llm" if self.client.enabled else "deterministic_rules",
-            "tool_count": len(self.tools.tool_schemas()),
+            "tool_count": len(self.investigation_tools.tool_schemas()),
+            "investigation_tool_count": len(self.investigation_tools.tool_schemas()),
             "hint": (
                 f"已接入真实 DeepSeek 模型：{self.client.config.model}"
                 if self.client.enabled
@@ -230,15 +285,23 @@ class AIWorkflows:
             "suggested_rectification": rect,
         }
 
-    def ask_assistant(self, question: str, history: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
-        """基于只读工具的自然语言经营问数助手（未配置大模型时自动由确定性规则引擎作答）。"""
+    def ask_assistant(
+        self,
+        question: str,
+        history: Optional[List[Dict[str, str]]] = None,
+        *,
+        access_context: Optional[Any] = None,
+    ) -> Dict[str, Any]:
+        """基于统一 6 个只读原语的自然语言经营问数助手（快问路径 5 轮上限；无密钥时自动由确定性规则引擎作答）。"""
         q_text = (question or "").strip()
         if not q_text:
             raise ValueError("请输入您想查询的经营问题。")
         if not self.client.enabled:
             return answer_question_deterministically(q_text, self.tools, self.queries)
 
-        msgs: List[Dict[str, Any]] = [{"role": "system", "content": ASSISTANT_QA_SYSTEM}]
+        msgs: List[Dict[str, Any]] = [
+            {"role": "system", "content": f"今天日期：{date.today().isoformat()}。\n" + ASSISTANT_QA_SYSTEM}
+        ]
         for h in (history or [])[-6:]:
             role = h.get("role")
             content = str(h.get("content") or "").strip()
@@ -248,9 +311,10 @@ class AIWorkflows:
 
         res = self.client.chat_with_tools(
             msgs,
-            self.tools.tool_schemas(),
-            self.tools.execute,
+            self.investigation_tools.tool_schemas(),
+            lambda name, args: self.investigation_tools.execute(name, args, access_context=access_context),
             temperature=0.2,
+            max_rounds=5,
         )
         return {
             "mode": "llm",
@@ -260,6 +324,569 @@ class AIWorkflows:
             "reasoning_content": res["reasoning_content"],
             "tool_calls_used": list(dict.fromkeys(res["tool_calls_used"])),
         }
+
+    def stream_deep_investigation(
+        self,
+        question: str,
+        history: Optional[List[Dict[str, str]]] = None,
+        *,
+        max_rounds: int = 12,
+        max_tool_calls: int = 24,
+        max_total_timeout_sec: float = 120.0,
+        access_context: Optional[Any] = None,
+        cancel_event: Any = None,
+        request_id: str = "",
+    ) -> Iterator[str]:
+        """以标准 SSE 格式执行自主深度经营调查（7 个通用原语 + 最高 12~20 轮自主取证 + 后端核验 + 权限隔离与审计）。"""
+        q_text = (question or "").strip()
+        if not q_text:
+            raise ValueError("请输入您想深入调查的经营问题。")
+
+        def _sse(event: Dict[str, Any]) -> str:
+            return f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+
+        t0 = time.monotonic()
+        rounds_cap = max(1, min(20, int(max_rounds or 12)))
+        src_ver = self.queries.db.get_source_version()
+        actor = getattr(access_context, "user_id", "system") if access_context else "system"
+        role = getattr(access_context, "role", "admin") if access_context else "admin"
+        scope_desc = (
+            json.dumps(access_context.to_dict(), ensure_ascii=False)
+            if access_context and hasattr(access_context, "to_dict")
+            else "full"
+        )
+        allowed_ids = self.investigation_tools._allowed_project_ids(access_context)
+        inv_id = f"inv-{int(time.time() * 1000)}"
+        idem_key = self._idem_key("investigate", request_id, str(actor))
+        if idem_key:
+            try:
+                cached, acquired = self._idem_check_or_acquire(idem_key)
+            except ValueError as exc:
+                yield _sse({"type": "error", "message": str(exc)})
+                yield _sse({"type": "done", "early_stop_reason": "duplicate_in_flight", "idempotent_replay": True})
+                return
+            if not acquired and cached is not None:
+                yield _sse({"type": "meta", "mode": cached.get("mode", "llm"), "model": cached.get("model", ""), "investigation_id": cached.get("investigation_id", inv_id), "idempotent_replay": True})
+                if cached.get("content"):
+                    yield _sse({"type": "content", "delta": cached["content"]})
+                if cached.get("verification"):
+                    yield _sse({"type": "verification", **cached["verification"]})
+                yield _sse({"type": "done", **cached, "idempotent_replay": True})
+                return
+
+        if not self.client.enabled:
+            yield _sse({
+                "type": "meta",
+                "mode": "deterministic_rules",
+                "model": "确定性规则引擎（离线模式）",
+                "max_rounds": 1,
+                "source_revision": src_ver["data_revision"],
+                "source_fingerprint": src_ver["source_fingerprint"],
+                "investigation_id": inv_id,
+                "offline_notice": "未配置外部大模型 API Key，当前由确定性规则引擎基于本地实时台账作答，不执行开放式多轮 SQL/Cypher 探索。",
+            })
+            yield _sse({"type": "step_start", "round": 1, "max_rounds": 1})
+            res = answer_question_deterministically(q_text, self.tools, self.queries)
+            yield _sse({
+                "type": "tool_result",
+                "round": 1,
+                "tool": "deterministic_rules",
+                "ok": True,
+                "summary": "未配置外部大模型密钥，已由本地确定性规则引擎完成实时台账核查",
+                "row_count": None,
+                "elapsed_ms": res.get("latency_ms", 0),
+                "evidence_id": "E1",
+            })
+            yield _sse({"type": "content", "delta": res["content"]})
+            offline_ev = [{
+                "evidence_id": "E1",
+                "round": 1,
+                "tool": "deterministic_rules",
+                "summary": "确定性规则引擎离线核算结果",
+                "project_ids": [],
+                "key_numbers": [],
+                "links": [],
+                "data_revision": src_ver["data_revision"],
+                "has_conflict": False,
+            }]
+            offline_logs = [{
+                "round": 1,
+                "purpose": "离线确定性规则引擎核查",
+                "tool": "deterministic_rules",
+                "sanitized_args": {"question_len": len(q_text)},
+                "summary": "已由确定性规则引擎完成核查",
+                "row_count": None,
+                "evidence_ids": ["E1"],
+                "data_revision": src_ver["data_revision"],
+                "elapsed_ms": res.get("latency_ms", 0),
+                "status": "ok",
+            }]
+            verification = verify_investigation_report(
+                res["content"],
+                round_logs=offline_logs,
+                evidence_index=offline_ev,
+                allowed_project_ids=allowed_ids,
+            )
+            yield _sse({"type": "verification", **verification})
+            latency_ms = int((time.monotonic() - t0) * 1000)
+            self.queries.db.record_investigation_audit(
+                investigation_id=inv_id,
+                user_id=actor,
+                role=role,
+                data_revision=int(src_ver["data_revision"]),
+                source_fingerprint=str(src_ver["source_fingerprint"]),
+                round_no=1,
+                tool_name="deterministic_rules",
+                sanitized_args={"question_len": len(q_text), "scope": scope_desc[:200]},
+                status="completed",
+                elapsed_ms=float(latency_ms),
+            )
+            done_offline = {
+                "type": "done",
+                "mode": "deterministic_rules",
+                "model": res.get("model") or "确定性规则引擎",
+                "latency_ms": latency_ms,
+                "rounds_used": 1,
+                "tool_calls_used": res.get("tool_calls_used") or [],
+                "hit_round_limit": False,
+                "early_stop_reason": "",
+                "source_revision": src_ver["data_revision"],
+                "source_fingerprint": src_ver["source_fingerprint"],
+                "investigation_id": inv_id,
+                "round_logs": offline_logs,
+                "evidence_index": offline_ev,
+                "charts": [],
+                "graph_paths": [],
+                "verification": verification,
+                "findings": verification.get("findings") or [],
+                "content": res["content"],
+            }
+            self._idem_finish(idem_key, done_offline)
+            yield _sse(done_offline)
+            return
+
+        msgs: List[Dict[str, Any]] = [
+            {"role": "system", "content": f"今天日期：{date.today().isoformat()}。\n" + DEEP_INVESTIGATION_SYSTEM}
+        ]
+        for h in (history or [])[-6:]:
+            role_h = h.get("role")
+            content = str(h.get("content") or "").strip()
+            if role_h in {"user", "assistant"} and content:
+                msgs.append({"role": role_h, "content": content[:2500]})
+        msgs.append({"role": "user", "content": q_text})
+
+        reg_ev = threading.Event()
+        with self._cancel_lock:
+            self._cancel_registry[inv_id] = reg_ev
+
+        def _combined_cancel() -> bool:
+            if reg_ev.is_set():
+                return True
+            if cancel_event is None:
+                return False
+            if callable(cancel_event):
+                return bool(cancel_event())
+            return bool(getattr(cancel_event, "is_set", lambda: False)())
+
+        yield _sse({
+            "type": "meta",
+            "mode": "llm",
+            "model": self.client.config.model,
+            "max_rounds": rounds_cap,
+            "source_revision": src_ver["data_revision"],
+            "source_fingerprint": src_ver["source_fingerprint"],
+            "investigation_id": inv_id,
+        })
+        done_meta: Dict[str, Any] = {}
+        err_text = ""
+        content_parts: List[str] = []
+        try:
+            for ev in self.client.chat_with_tools_stream(
+                msgs,
+                self.investigation_tools.tool_schemas(),
+                lambda name, args: self.investigation_tools.execute(name, args, access_context=access_context),
+                temperature=0.2,
+                max_rounds=rounds_cap,
+                max_tool_calls=max_tool_calls,
+                max_total_timeout_sec=max_total_timeout_sec,
+                step_summarizer=self.investigation_tools.summarize_step,
+                cancel_event=_combined_cancel,
+                source_version_checker=lambda: self.queries.db.get_source_version()["data_revision"],
+            ):
+                if ev.get("type") == "content" and ev.get("delta"):
+                    content_parts.append(str(ev["delta"]))
+                    yield _sse(ev)
+                    continue
+                if ev.get("type") == "done":
+                    verification = verify_investigation_report(
+                        "".join(content_parts),
+                        round_logs=ev.get("round_logs") or [],
+                        evidence_index=ev.get("evidence_index") or [],
+                        charts=ev.get("charts") or [],
+                        graph_paths=ev.get("graph_paths") or [],
+                        early_stop_reason=str(ev.get("early_stop_reason") or ""),
+                        data_version_changed=bool(ev.get("data_version_changed", False)),
+                        allowed_project_ids=allowed_ids,
+                    )
+                    yield _sse({"type": "verification", **verification})
+                    ev = {
+                        **ev,
+                        "mode": "llm",
+                        "source_revision": src_ver["data_revision"],
+                        "source_fingerprint": src_ver["source_fingerprint"],
+                        "investigation_id": inv_id,
+                        "verification": verification,
+                        "findings": verification.get("findings") or [],
+                    }
+                    done_meta = ev
+                yield _sse(ev)
+        except Exception as exc:
+            err_text = str(exc)
+            yield _sse({"type": "error", "message": err_text})
+            done_meta = {
+                "type": "done",
+                "mode": "llm",
+                "model": self.client.config.model,
+                "latency_ms": int((time.monotonic() - t0) * 1000),
+                "rounds_used": 0,
+                "tool_calls_used": [],
+                "total_tool_calls": 0,
+                "hit_round_limit": False,
+                "early_stop_reason": "error",
+                "source_revision": src_ver["data_revision"],
+                "source_fingerprint": src_ver["source_fingerprint"],
+                "investigation_id": inv_id,
+                "round_logs": [],
+                "evidence_index": [],
+                "charts": [],
+                "graph_paths": [],
+                "verification": {},
+                "findings": [],
+            }
+            yield _sse(done_meta)
+        finally:
+            if done_meta and not err_text:
+                self._idem_finish(idem_key, {**done_meta, "content": "".join(content_parts)})
+            else:
+                self._idem_finish(idem_key)
+            with self._cancel_lock:
+                self._cancel_registry.pop(inv_id, None)
+            try:
+                self.queries.db.record_investigation_audit(
+                    investigation_id=inv_id,
+                    user_id=actor,
+                    role=role,
+                    data_revision=int(src_ver["data_revision"]),
+                    source_fingerprint=str(src_ver["source_fingerprint"]),
+                    round_no=int(done_meta.get("rounds_used") or 0),
+                    tool_name=",".join((done_meta.get("tool_calls_used") or [])[:6]) or "deep_investigation",
+                    sanitized_args={"question_len": len(q_text), "scope": scope_desc[:200]},
+                    status="failed" if err_text else (done_meta.get("early_stop_reason") or "completed"),
+                    denied_reason=err_text[:280],
+                    elapsed_ms=float(done_meta.get("latency_ms") or int((time.monotonic() - t0) * 1000)),
+                )
+            except Exception:
+                pass
+
+    def run_deep_investigation(
+        self,
+        question: str,
+        history: Optional[List[Dict[str, str]]] = None,
+        *,
+        max_rounds: int = 12,
+        max_tool_calls: int = 24,
+        max_total_timeout_sec: float = 120.0,
+        access_context: Optional[Any] = None,
+        cancel_event: Any = None,
+        request_id: str = "",
+    ) -> Dict[str, Any]:
+        """自主深度经营调查的同步 JSON 封装（收集全部调查步骤、核验结论、图表与最终报告）。"""
+        steps: List[Dict[str, Any]] = []
+        warnings: List[Dict[str, Any]] = []
+        content_parts: List[str] = []
+        reasoning_parts: List[str] = []
+        meta: Dict[str, Any] = {}
+        done_ev: Dict[str, Any] = {}
+        verification: Dict[str, Any] = {}
+        error_msg = ""
+
+        for raw_chunk in self.stream_deep_investigation(
+            question,
+            history,
+            max_rounds=max_rounds,
+            max_tool_calls=max_tool_calls,
+            max_total_timeout_sec=max_total_timeout_sec,
+            access_context=access_context,
+            cancel_event=cancel_event,
+            request_id=request_id,
+        ):
+            line = raw_chunk.strip()
+            if not line.startswith("data:"):
+                continue
+            ev = json.loads(line[5:].strip())
+            etype = ev.get("type")
+            if etype == "meta":
+                meta = ev
+            elif etype in ("tool_call", "tool_result"):
+                steps.append(ev)
+            elif etype == "warning":
+                warnings.append(ev)
+            elif etype == "reasoning" and ev.get("delta"):
+                reasoning_parts.append(str(ev["delta"]))
+            elif etype == "content" and ev.get("delta"):
+                content_parts.append(str(ev["delta"]))
+            elif etype == "verification":
+                verification = ev
+            elif etype == "error":
+                error_msg = str(ev.get("message") or "自主调查执行失败")
+            elif etype == "done":
+                done_ev = ev
+
+        if error_msg and not content_parts:
+            raise AIServiceError(error_msg)
+
+        return {
+            "investigation_id": done_ev.get("investigation_id") or meta.get("investigation_id") or "",
+            "mode": done_ev.get("mode") or meta.get("mode") or "llm",
+            "model": done_ev.get("model") or meta.get("model") or self.client.config.model,
+            "latency_ms": int(done_ev.get("latency_ms") or 0),
+            "rounds_used": int(done_ev.get("rounds_used") or 0),
+            "hit_round_limit": bool(done_ev.get("hit_round_limit", False)),
+            "early_stop_reason": str(done_ev.get("early_stop_reason") or ""),
+            "data_version_changed": bool(done_ev.get("data_version_changed", False)),
+            "source_revision": done_ev.get("source_revision") or meta.get("source_revision"),
+            "source_fingerprint": done_ev.get("source_fingerprint") or meta.get("source_fingerprint") or "",
+            "warnings": warnings,
+            "tool_calls_used": done_ev.get("tool_calls_used") or [],
+            "steps": steps,
+            "round_logs": done_ev.get("round_logs") or [],
+            "evidence_index": done_ev.get("evidence_index") or [],
+            "charts": done_ev.get("charts") or [],
+            "graph_paths": done_ev.get("graph_paths") or [],
+            "verification": done_ev.get("verification") or verification,
+            "findings": done_ev.get("findings") or verification.get("findings") or [],
+            "reasoning_content": "\n\n".join(reasoning_parts),
+            "content": "".join(content_parts),
+            "idempotent_replay": bool(done_ev.get("idempotent_replay", False)),
+        }
+
+    def _assert_report_access(self, report: Dict[str, Any], access_context: Optional[Any]) -> None:
+        if not access_context or getattr(access_context, "is_full_access", True):
+            return
+        actor = str(getattr(access_context, "user_id", "") or "")
+        allowed_ids = self.investigation_tools._allowed_project_ids(access_context)
+        # 校验报告中涉及的项目 ID 是否全部在当前用户权限范围内
+        referenced_pids = set()
+        for ev in report.get("evidence_index") or []:
+            for pid in ev.get("project_ids") or []:
+                if str(pid).isdigit():
+                    referenced_pids.add(int(pid))
+        for pid in (report.get("scope") or {}).get("project_ids") or []:
+            if str(pid).isdigit():
+                referenced_pids.add(int(pid))
+        if allowed_ids is not None and referenced_pids and not referenced_pids.issubset(allowed_ids):
+            raise AccessDeniedError("当前用户无权查看包含越权项目的调查报告。")
+        rep_owner = str(report.get("user_id") or "")
+        if rep_owner and rep_owner != actor and rep_owner != "system":
+            raise AccessDeniedError("当前用户无权查看其他用户的受限调查报告。")
+
+    def save_investigation_report(
+        self,
+        payload: Dict[str, Any],
+        *,
+        access_context: Optional[Any] = None,
+    ) -> Dict[str, Any]:
+        src_ver = self.queries.db.get_source_version()
+        actor = getattr(access_context, "user_id", "system") if access_context else "system"
+        role = getattr(access_context, "role", "admin") if access_context else "admin"
+        scope_obj = dict(payload.get("scope") or {})
+        if access_context and hasattr(access_context, "to_dict"):
+            scope_obj.setdefault("access", access_context.to_dict())
+        md_content = str(payload.get("markdown_content") or payload.get("content") or "")
+        round_logs = payload.get("round_logs") or []
+        evidence_index = payload.get("evidence_index") or []
+        charts = payload.get("charts") or []
+        graph_paths = payload.get("graph_paths") or []
+        early_stop_reason = str(payload.get("early_stop_reason") or "")
+        allowed_ids = self.investigation_tools._allowed_project_ids(access_context)
+        # P2 安全加固：始终在服务端重新执行报告核验，忽略前端伪造的 verification/status
+        server_verification = verify_investigation_report(
+            md_content,
+            round_logs=round_logs,
+            evidence_index=evidence_index,
+            charts=charts,
+            graph_paths=graph_paths,
+            early_stop_reason=early_stop_reason,
+            allowed_project_ids=allowed_ids,
+        )
+        report_body = dict(payload.get("report") or {})
+        report_body["findings"] = server_verification.get("findings") or []
+        return self.queries.db.save_investigation_report(
+            title=str(payload.get("title") or payload.get("question") or "经营分析报告")[:120],
+            question=str(payload.get("question") or ""),
+            parent_report_id=payload.get("parent_report_id"),
+            followup_finding_id=str(payload.get("followup_finding_id") or ""),
+            scope=scope_obj,
+            user_id=actor,
+            role=role,
+            data_revision=int(payload.get("data_revision") or src_ver["data_revision"]),
+            source_fingerprint=str(payload.get("source_fingerprint") or src_ver["source_fingerprint"]),
+            mode=str(payload.get("mode") or "llm"),
+            model=str(payload.get("model") or ""),
+            early_stop_reason=early_stop_reason,
+            report=report_body,
+            markdown_content=md_content,
+            verification=server_verification,
+            charts=charts,
+            graph_paths=graph_paths,
+            round_logs=round_logs,
+            evidence_index=evidence_index,
+        )
+
+    def list_investigation_reports(
+        self,
+        *,
+        access_context: Optional[Any] = None,
+        limit: int = 50,
+    ) -> List[Dict[str, Any]]:
+        rows = self.queries.db.list_investigation_reports(limit=limit)
+        if not access_context or getattr(access_context, "is_full_access", True):
+            return rows
+        visible: List[Dict[str, Any]] = []
+        for r in rows:
+            try:
+                self._assert_report_access(r, access_context)
+                visible.append(r)
+            except AccessDeniedError:
+                continue
+        return visible
+
+    def get_investigation_report(
+        self,
+        report_id: int,
+        *,
+        access_context: Optional[Any] = None,
+    ) -> Dict[str, Any]:
+        rep = self.queries.db.get_investigation_report(report_id)
+        if not rep:
+            raise ValueError(f"未找到调查报告 ID={report_id}。")
+        self._assert_report_access(rep, access_context)
+        cur_ver = self.queries.db.get_source_version()
+        rep["current_data_revision"] = cur_ver["data_revision"]
+        rep["data_drifted"] = int(rep.get("data_revision") or 0) != int(cur_ver["data_revision"])
+        return rep
+
+    def export_investigation_report(
+        self,
+        report_id: int,
+        fmt: str = "markdown",
+        *,
+        access_context: Optional[Any] = None,
+    ) -> Dict[str, Any]:
+        rep = self.get_investigation_report(report_id, access_context=access_context)
+        if (fmt or "markdown").lower() == "json":
+            return rep
+        lines = [
+            f"# {rep['title']}",
+            "",
+            f"- 报告编号：{rep['report_key']}",
+            f"- 提问：{rep['question']}",
+            f"- 生成时间：{rep['created_at']} · 模式：{rep['mode']} · 模型：{rep['model'] or '—'}",
+            f"- 数据版本：rev={rep['data_revision']}（当前最新 rev={rep['current_data_revision']}）",
+            "",
+            rep.get("markdown_content") or "",
+        ]
+        if rep.get("verification"):
+            v = rep["verification"]
+            lines.extend([
+                "",
+                "---",
+                f"核验状态：{v.get('status', 'unknown')} | 证据条数：{v.get('evidence_count', 0)} | 图表数：{v.get('chart_count', 0)}",
+            ])
+        return {
+            "report_id": rep["id"],
+            "filename": f"{rep['report_key']}.md",
+            "content": "\n".join(lines),
+        }
+
+    def followup_investigation_report(
+        self,
+        report_id: int,
+        question: str,
+        *,
+        finding_id: str = "",
+        max_rounds: int = 12,
+        access_context: Optional[Any] = None,
+        request_id: str = "",
+    ) -> Dict[str, Any]:
+        actor = getattr(access_context, "user_id", "system") if access_context else "system"
+        idem_key = self._idem_key(f"followup:{report_id}", request_id, str(actor))
+        if idem_key:
+            cached, acquired = self._idem_check_or_acquire(idem_key)
+            if not acquired and cached is not None:
+                return cached
+        try:
+            rep = self.get_investigation_report(report_id, access_context=access_context)
+            q_text = (question or "").strip()
+            if not q_text:
+                raise ValueError("请输入追问问题。")
+
+            finding_ctx = ""
+            if finding_id:
+                findings = (rep.get("verification") or {}).get("findings") or (rep.get("report") or {}).get("findings") or []
+                hit = next((f for f in findings if str(f.get("finding_id")) == str(finding_id)), None)
+                if hit:
+                    finding_ctx = f"【针对发现 {finding_id} 追问】原结论：{hit.get('claim', '')}（可信度：{hit.get('confidence_level', '')}）。\n"
+
+            drift_note = ""
+            if rep.get("data_drifted"):
+                drift_note = (
+                    f"【数据版本变更提示】原报告基于 data_revision={rep['data_revision']} 生成，"
+                    f"当前最新 data_revision={rep['current_data_revision']}，请重新核实受影响指标。\n"
+                )
+
+            followup_prompt = f"{drift_note}{finding_ctx}基于原报告《{rep['title']}》继续追问：{q_text}"
+            history = [
+                {"role": "user", "content": rep["question"]},
+                {"role": "assistant", "content": (rep.get("markdown_content") or "")[:2000]},
+            ]
+            res = self.run_deep_investigation(
+                followup_prompt,
+                history=history,
+                max_rounds=max_rounds,
+                access_context=access_context,
+            )
+            saved_child = self.save_investigation_report(
+                {
+                    "title": f"追问：{q_text[:36]}",
+                    "question": q_text,
+                    "parent_report_id": rep["id"],
+                    "followup_finding_id": finding_id,
+                    "data_revision": res.get("source_revision"),
+                    "source_fingerprint": res.get("source_fingerprint"),
+                    "mode": res.get("mode"),
+                    "model": res.get("model"),
+                    "early_stop_reason": res.get("early_stop_reason"),
+                    "markdown_content": res.get("content"),
+                    "verification": res.get("verification"),
+                    "charts": res.get("charts"),
+                    "graph_paths": res.get("graph_paths"),
+                    "round_logs": res.get("round_logs"),
+                    "evidence_index": res.get("evidence_index"),
+                },
+                access_context=access_context,
+            )
+            out = {
+                **res,
+                "parent_report_id": rep["id"],
+                "data_drifted_from_parent": bool(rep.get("data_drifted")),
+                "saved_report": saved_child,
+            }
+            self._idem_finish(idem_key, out)
+            return out
+        except Exception:
+            self._idem_finish(idem_key)
+            raise
 
     def generate_settlement_review(self, project_id: int) -> Dict[str, Any]:
         """基于真实 DeepSeek 起草《决算复盘摘要》与附件 17 利润偏差归因勾选建议。"""

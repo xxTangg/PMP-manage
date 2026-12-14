@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import sqlite3
+import uuid
 from contextlib import contextmanager
 from datetime import datetime
-from typing import Iterator
+from typing import Any, Dict, Iterator, Optional
 
+
+GRAPH_SCHEMA_VERSION = "2026.12.14.v3"
 
 DEFAULT_DB_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
@@ -534,6 +539,170 @@ CREATE INDEX IF NOT EXISTS idx_compiled_rules_rule_status ON compiled_ontology_r
 CREATE UNIQUE INDEX IF NOT EXISTS idx_risk_cases_biz_key ON risk_cases(project_id, business_key);
 CREATE INDEX IF NOT EXISTS idx_risk_cases_status ON risk_cases(case_status, alert_level, project_id);
 CREATE INDEX IF NOT EXISTS idx_case_reviews_case ON case_reviews(case_id, id DESC);
+CREATE TABLE IF NOT EXISTS system_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS investigation_audit_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    investigation_id TEXT NOT NULL DEFAULT '',
+    user_id TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL DEFAULT '',
+    data_revision INTEGER NOT NULL DEFAULT 0,
+    source_fingerprint TEXT NOT NULL DEFAULT '',
+    round_no INTEGER NOT NULL DEFAULT 0,
+    tool_name TEXT NOT NULL DEFAULT '',
+    sanitized_args_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'ok',
+    denied_reason TEXT NOT NULL DEFAULT '',
+    elapsed_ms REAL NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_inv_audit_id ON investigation_audit_logs(investigation_id, id);
+
+CREATE TABLE IF NOT EXISTS canonical_entities (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    entity_type TEXT NOT NULL,
+    canonical_key TEXT NOT NULL UNIQUE,
+    canonical_name TEXT NOT NULL,
+    external_code TEXT NOT NULL DEFAULT '',
+    branch TEXT NOT NULL DEFAULT '',
+    staff_type TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'active',
+    meta_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS entity_aliases (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    canonical_entity_id INTEGER NOT NULL,
+    entity_type TEXT NOT NULL,
+    alias_name TEXT NOT NULL,
+    context_branch TEXT NOT NULL DEFAULT '',
+    context_staff_type TEXT NOT NULL DEFAULT '',
+    match_status TEXT NOT NULL DEFAULT '已明确关联',
+    confidence REAL NOT NULL DEFAULT 1.0,
+    source TEXT NOT NULL DEFAULT 'manual',
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (canonical_entity_id) REFERENCES canonical_entities(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS entity_resolution_audits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    action TEXT NOT NULL,
+    entity_type TEXT NOT NULL,
+    source_entity_id INTEGER,
+    target_entity_id INTEGER,
+    alias_name TEXT NOT NULL DEFAULT '',
+    operator TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    before_json TEXT NOT NULL DEFAULT '{}',
+    after_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_canonical_ent_type_name ON canonical_entities(entity_type, canonical_name);
+CREATE INDEX IF NOT EXISTS idx_entity_alias_lookup ON entity_aliases(entity_type, alias_name);
+CREATE INDEX IF NOT EXISTS idx_entity_res_audit ON entity_resolution_audits(entity_type, id DESC);
+
+CREATE TABLE IF NOT EXISTS investigation_reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    report_key TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    question TEXT NOT NULL,
+    parent_report_id INTEGER,
+    followup_finding_id TEXT NOT NULL DEFAULT '',
+    scope_json TEXT NOT NULL DEFAULT '{}',
+    user_id TEXT NOT NULL DEFAULT 'system',
+    role TEXT NOT NULL DEFAULT 'admin',
+    data_revision INTEGER NOT NULL DEFAULT 0,
+    source_fingerprint TEXT NOT NULL DEFAULT '',
+    mode TEXT NOT NULL DEFAULT 'llm',
+    model TEXT NOT NULL DEFAULT '',
+    early_stop_reason TEXT NOT NULL DEFAULT '',
+    report_json TEXT NOT NULL DEFAULT '{}',
+    markdown_content TEXT NOT NULL DEFAULT '',
+    verification_json TEXT NOT NULL DEFAULT '{}',
+    charts_json TEXT NOT NULL DEFAULT '[]',
+    graph_paths_json TEXT NOT NULL DEFAULT '[]',
+    round_logs_json TEXT NOT NULL DEFAULT '[]',
+    evidence_index_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_inv_reports_user ON investigation_reports(user_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS proactive_configs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    config_key TEXT NOT NULL UNIQUE,
+    periodic_llm_enabled INTEGER NOT NULL DEFAULT 0,
+    enabled_triggers_json TEXT NOT NULL DEFAULT '["import_complete","period_close","scheduled","manual"]',
+    max_llm_calls_per_run INTEGER NOT NULL DEFAULT 12,
+    max_concurrent_runs INTEGER NOT NULL DEFAULT 1,
+    updated_by TEXT NOT NULL DEFAULT 'system',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS proactive_tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_key TEXT NOT NULL UNIQUE,
+    trigger_type TEXT NOT NULL,
+    trigger_source TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'queued',
+    data_revision INTEGER NOT NULL DEFAULT 0,
+    source_fingerprint TEXT NOT NULL DEFAULT '',
+    user_id TEXT NOT NULL DEFAULT 'system',
+    role TEXT NOT NULL DEFAULT 'admin',
+    scope_json TEXT NOT NULL DEFAULT '{}',
+    hypotheses_count INTEGER NOT NULL DEFAULT 0,
+    findings_created INTEGER NOT NULL DEFAULT 0,
+    findings_updated INTEGER NOT NULL DEFAULT 0,
+    findings_retracted INTEGER NOT NULL DEFAULT 0,
+    llm_used INTEGER NOT NULL DEFAULT 0,
+    llm_calls_used INTEGER NOT NULL DEFAULT 0,
+    retry_count INTEGER NOT NULL DEFAULT 0,
+    error_message TEXT NOT NULL DEFAULT '',
+    started_at TEXT NOT NULL DEFAULT '',
+    finished_at TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS proactive_findings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    finding_key TEXT NOT NULL UNIQUE,
+    task_id INTEGER,
+    hypothesis_type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    severity TEXT NOT NULL DEFAULT '中',
+    confidence_level TEXT NOT NULL DEFAULT '中',
+    status TEXT NOT NULL DEFAULT '待核实',
+    analysis_mode TEXT NOT NULL DEFAULT 'deterministic_rules',
+    evidence_fingerprint TEXT NOT NULL DEFAULT '',
+    evidence_json TEXT NOT NULL DEFAULT '[]',
+    project_ids_json TEXT NOT NULL DEFAULT '[]',
+    graph_paths_json TEXT NOT NULL DEFAULT '[]',
+    charts_json TEXT NOT NULL DEFAULT '[]',
+    report_id INTEGER,
+    revision_count INTEGER NOT NULL DEFAULT 0,
+    revision_note TEXT NOT NULL DEFAULT '',
+    user_note TEXT NOT NULL DEFAULT '',
+    reviewed_by TEXT NOT NULL DEFAULT '',
+    reviewed_at TEXT NOT NULL DEFAULT '',
+    data_revision INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (task_id) REFERENCES proactive_tasks(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_proactive_tasks_created ON proactive_tasks(id DESC);
+CREATE INDEX IF NOT EXISTS idx_proactive_findings_status ON proactive_findings(status, id DESC);
 PRAGMA user_version = 300;
 """
 
@@ -584,6 +753,274 @@ class Database:
                 raise ValueError("数据库使用旧版结构，请指定项目经营 SQLite 文件。")
             conn.executescript(SCHEMA_SQL)
             self._ensure_columns(conn)
+            self._ensure_system_meta(conn)
+
+    @staticmethod
+    def _ensure_system_meta(conn: sqlite3.Connection) -> None:
+        """确保每个 SQLite 数据集拥有持久化唯一 dataset_id 与单调递增 data_revision。"""
+        ts = now_iso()
+        row = conn.execute("SELECT value FROM system_meta WHERE key = 'dataset_id'").fetchone()
+        if not row or not str(row["value"] or "").strip():
+            conn.execute(
+                "INSERT OR REPLACE INTO system_meta(key, value, updated_at) VALUES ('dataset_id', ?, ?)",
+                (f"pmp-ds-{uuid.uuid4().hex[:16]}", ts),
+            )
+        rev = conn.execute("SELECT value FROM system_meta WHERE key = 'data_revision'").fetchone()
+        if not rev or not str(rev["value"] or "").strip().isdigit():
+            conn.execute(
+                "INSERT OR REPLACE INTO system_meta(key, value, updated_at) VALUES ('data_revision', '1', ?)",
+                (ts,),
+            )
+
+    def bump_data_revision(
+        self,
+        reason: str = "",
+        conn: Optional[sqlite3.Connection] = None,
+        project_id: Optional[int] = None,
+    ) -> int:
+        """业务变更时在同事务内递增持久化 data_revision 并记录待同步脏项目集合。"""
+        ts = now_iso()
+
+        def _do(c: sqlite3.Connection) -> int:
+            self._ensure_system_meta(c)
+            row = c.execute("SELECT value FROM system_meta WHERE key = 'data_revision'").fetchone()
+            curr = int(row["value"]) if row and str(row["value"]).isdigit() else 1
+            nxt = curr + 1
+            c.execute(
+                "INSERT OR REPLACE INTO system_meta(key, value, updated_at) VALUES ('data_revision', ?, ?)",
+                (str(nxt), ts),
+            )
+            if reason:
+                c.execute(
+                    "INSERT OR REPLACE INTO system_meta(key, value, updated_at) VALUES ('last_mutation_reason', ?, ?)",
+                    (reason[:160], ts),
+                )
+            full_row = c.execute("SELECT value FROM system_meta WHERE key = 'pending_full_sync'").fetchone()
+            is_full = bool(full_row and str(full_row["value"]) == "1")
+            if project_id is None:
+                c.execute(
+                    "INSERT OR REPLACE INTO system_meta(key, value, updated_at) VALUES ('pending_full_sync', '1', ?)",
+                    (ts,),
+                )
+                c.execute(
+                    "INSERT OR REPLACE INTO system_meta(key, value, updated_at) VALUES ('pending_sync_project_ids', '[]', ?)",
+                    (ts,),
+                )
+            elif not is_full:
+                p_row = c.execute("SELECT value FROM system_meta WHERE key = 'pending_sync_project_ids'").fetchone()
+                try:
+                    pids = set(int(x) for x in json.loads(p_row["value"]) if str(x).isdigit()) if p_row else set()
+                except Exception:
+                    pids = set()
+                pids.add(int(project_id))
+                c.execute(
+                    "INSERT OR REPLACE INTO system_meta(key, value, updated_at) VALUES ('pending_sync_project_ids', ?, ?)",
+                    (json.dumps(sorted(pids)), ts),
+                )
+            return nxt
+
+        if conn is not None:
+            return _do(conn)
+        with self.transaction() as c:
+            return _do(c)
+
+    def get_pending_sync_state(self, conn: Optional[sqlite3.Connection] = None) -> Dict[str, Any]:
+        def _read(c: sqlite3.Connection) -> Dict[str, Any]:
+            full_row = c.execute("SELECT value FROM system_meta WHERE key = 'pending_full_sync'").fetchone()
+            p_row = c.execute("SELECT value FROM system_meta WHERE key = 'pending_sync_project_ids'").fetchone()
+            pending_full = bool(full_row and str(full_row["value"]) == "1")
+            try:
+                pending_pids = sorted(int(x) for x in json.loads(p_row["value"]) if str(x).isdigit()) if p_row else []
+            except Exception:
+                pending_pids = []
+            return {"pending_full_sync": pending_full, "pending_project_ids": pending_pids}
+
+        if conn is not None:
+            return _read(conn)
+        with self.read_session() as c:
+            return _read(c)
+
+    def clear_pending_sync_state(self, project_id: Optional[int] = None, conn: Optional[sqlite3.Connection] = None) -> None:
+        ts = now_iso()
+
+        def _clear(c: sqlite3.Connection) -> None:
+            if project_id is None:
+                c.execute(
+                    "INSERT OR REPLACE INTO system_meta(key, value, updated_at) VALUES ('pending_full_sync', '0', ?)",
+                    (ts,),
+                )
+                c.execute(
+                    "INSERT OR REPLACE INTO system_meta(key, value, updated_at) VALUES ('pending_sync_project_ids', '[]', ?)",
+                    (ts,),
+                )
+            else:
+                p_row = c.execute("SELECT value FROM system_meta WHERE key = 'pending_sync_project_ids'").fetchone()
+                try:
+                    pids = [int(x) for x in json.loads(p_row["value"]) if str(x).isdigit() and int(x) != int(project_id)] if p_row else []
+                except Exception:
+                    pids = []
+                c.execute(
+                    "INSERT OR REPLACE INTO system_meta(key, value, updated_at) VALUES ('pending_sync_project_ids', ?, ?)",
+                    (json.dumps(sorted(set(pids))), ts),
+                )
+
+        if conn is not None:
+            _clear(conn)
+            return
+        with self.transaction() as c:
+            _clear(c)
+
+    def get_source_version(self, conn: Optional[sqlite3.Connection] = None) -> Dict[str, Any]:
+        """计算 SQLite 数据集的持久化版本标识与内容指纹（可识别换库、同数异项、改名、删除与漏同步）。"""
+        def _compute(c: sqlite3.Connection) -> Dict[str, Any]:
+            meta_rows = {
+                str(r["key"]): str(r["value"] or "")
+                for r in c.execute("SELECT key, value FROM system_meta").fetchall()
+            }
+            dataset_id = meta_rows.get("dataset_id") or ""
+            data_revision = int(meta_rows["data_revision"]) if (meta_rows.get("data_revision") or "").isdigit() else 1
+
+            proj_rows = c.execute(
+                "SELECT id, project_code, name, status, branch, customer_name, contract_amount, updated_at "
+                "FROM projects ORDER BY id ASC"
+            ).fetchall()
+            proj_identities = [
+                f"{r['id']}|{r['project_code']}|{r['name']}|{r['status']}|{r['branch']}|{r['customer_name']}|{r['contract_amount']}|{r['updated_at']}"
+                for r in proj_rows
+            ]
+            project_identity_hash = hashlib.sha256("\n".join(proj_identities).encode("utf-8")).hexdigest()[:24]
+
+            def _table_digest(sql: str) -> tuple[int, str]:
+                r = c.execute(sql).fetchone()
+                cnt = int(r[0] or 0) if r else 0
+                sig = str(r[1] or "") if r and len(r) > 1 else ""
+                return cnt, sig
+
+            contract_cnt, contract_sig = _table_digest(
+                "SELECT count(*), coalesce(max(id),0) || ':' || coalesce(max(updated_at),'') || ':' || coalesce(round(sum(amount),2),0) FROM contracts"
+            )
+            ledger_cnt, ledger_sig = _table_digest(
+                "SELECT count(*), coalesce(max(id),0) || ':' || coalesce(round(sum(CASE WHEN is_voided=0 THEN amount ELSE 0 END),2),0) || ':' || coalesce(sum(is_voided),0) FROM cost_and_cash_ledger"
+            )
+            risk_case_cnt, risk_case_sig = _table_digest(
+                "SELECT count(*), coalesce(max(id),0) || ':' || coalesce(max(updated_at),'') FROM risk_cases"
+            )
+            ts_cnt, ts_sig = _table_digest(
+                "SELECT count(*), coalesce(max(id),0) || ':' || coalesce(round(sum(hours),2),0) FROM timesheet_entries"
+            )
+            inv_cnt, inv_sig = _table_digest(
+                "SELECT count(*), coalesce(max(id),0) || ':' || coalesce(max(updated_at),'') FROM invoice_trackings"
+            )
+            chg_cnt, chg_sig = _table_digest(
+                "SELECT count(*), coalesce(max(id),0) || ':' || coalesce(max(updated_at),'') FROM change_and_risk_records"
+            )
+            bl_cnt, bl_sig = _table_digest(
+                "SELECT count(*), coalesce(max(id),0) || ':' || coalesce(max(created_at),'') FROM baseline_plans"
+            )
+            sett_cnt, sett_sig = _table_digest(
+                "SELECT count(*), coalesce(max(id),0) || ':' || coalesce(max(updated_at),'') FROM settlement_and_closeout"
+            )
+            link_cnt, link_sig = _table_digest(
+                "SELECT count(*), coalesce(max(id),0) || ':' || coalesce(max(created_at),'') FROM entity_links"
+            )
+
+            entity_payload = "|".join([
+                f"ct:{contract_cnt}:{contract_sig}",
+                f"lg:{ledger_cnt}:{ledger_sig}",
+                f"rc:{risk_case_cnt}:{risk_case_sig}",
+                f"ts:{ts_cnt}:{ts_sig}",
+                f"iv:{inv_cnt}:{inv_sig}",
+                f"ch:{chg_cnt}:{chg_sig}",
+                f"bl:{bl_cnt}:{bl_sig}",
+                f"st:{sett_cnt}:{sett_sig}",
+                f"lk:{link_cnt}:{link_sig}",
+            ])
+            entity_digest_hash = hashlib.sha256(entity_payload.encode("utf-8")).hexdigest()[:24]
+
+            fp_raw = "|".join([
+                dataset_id,
+                str(data_revision),
+                GRAPH_SCHEMA_VERSION,
+                project_identity_hash,
+                entity_digest_hash,
+            ])
+            source_fingerprint = hashlib.sha256(fp_raw.encode("utf-8")).hexdigest()[:32]
+            pending_full = str(meta_rows.get("pending_full_sync") or "0") == "1"
+            try:
+                pending_pids = sorted(
+                    int(x) for x in json.loads(meta_rows.get("pending_sync_project_ids") or "[]") if str(x).isdigit()
+                )
+            except Exception:
+                pending_pids = []
+            return {
+                "dataset_id": dataset_id,
+                "data_revision": data_revision,
+                "schema_version": GRAPH_SCHEMA_VERSION,
+                "graph_schema_version": GRAPH_SCHEMA_VERSION,
+                "project_count": len(proj_rows),
+                "project_ids": [int(r["id"]) for r in proj_rows],
+                "contract_count": contract_cnt,
+                "invoice_count": inv_cnt,
+                "risk_case_count": risk_case_cnt,
+                "pending_full_sync": pending_full,
+                "pending_project_ids": pending_pids,
+                "contract_count": contract_cnt,
+                "ledger_count": ledger_cnt,
+                "risk_case_count": risk_case_cnt,
+                "timesheet_count": ts_cnt,
+                "project_identity_hash": project_identity_hash,
+                "entity_digest_hash": entity_digest_hash,
+                "source_fingerprint": source_fingerprint,
+                "last_mutation_reason": meta_rows.get("last_mutation_reason") or "",
+            }
+
+        if conn is not None:
+            return _compute(conn)
+        with self.read_session() as c:
+            return _compute(c)
+
+    def record_investigation_audit(
+        self,
+        *,
+        investigation_id: str,
+        user_id: str,
+        role: str,
+        data_revision: int,
+        source_fingerprint: str,
+        round_no: int,
+        tool_name: str,
+        sanitized_args: Dict[str, Any],
+        status: str = "ok",
+        denied_reason: str = "",
+        elapsed_ms: float = 0.0,
+    ) -> None:
+        """持久化脱敏后的调查步骤审计日志（不记录密钥或敏感明细）。"""
+        try:
+            with self.transaction() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO investigation_audit_logs(
+                        investigation_id, user_id, role, data_revision, source_fingerprint,
+                        round_no, tool_name, sanitized_args_json, status, denied_reason, elapsed_ms, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        str(investigation_id or "")[:64],
+                        str(user_id or "")[:64],
+                        str(role or "")[:32],
+                        int(data_revision or 0),
+                        str(source_fingerprint or "")[:64],
+                        int(round_no or 0),
+                        str(tool_name or "")[:64],
+                        json.dumps(sanitized_args or {}, ensure_ascii=False)[:1000],
+                        str(status or "ok")[:32],
+                        str(denied_reason or "")[:300],
+                        round(float(elapsed_ms or 0.0), 1),
+                        now_iso(),
+                    ),
+                )
+        except Exception:
+            pass
 
     @staticmethod
     def _ensure_columns(conn: sqlite3.Connection) -> None:
@@ -616,9 +1053,133 @@ class Database:
                 ("counterparty", "TEXT NOT NULL DEFAULT ''"),
                 ("voucher_no", "TEXT NOT NULL DEFAULT ''"),
             ],
+            "entity_links": [
+                ("trust_state", "TEXT NOT NULL DEFAULT '已明确关联'"),
+                ("link_source", "TEXT NOT NULL DEFAULT 'manual'"),
+                ("rule_version", "TEXT NOT NULL DEFAULT ''"),
+                ("evidence_ref", "TEXT NOT NULL DEFAULT ''"),
+                ("confirmed_by", "TEXT NOT NULL DEFAULT ''"),
+                ("updated_at", "TEXT NOT NULL DEFAULT ''"),
+                ("relation_semantics", "TEXT NOT NULL DEFAULT 'verified_dependency'"),
+            ],
         }
         for table, cols in migrations.items():
             existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
             for col_name, col_def in cols:
                 if col_name not in existing:
                     conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}")
+
+    def save_investigation_report(
+        self,
+        *,
+        title: str,
+        question: str,
+        parent_report_id: Optional[int] = None,
+        followup_finding_id: str = "",
+        scope: Optional[Dict[str, Any]] = None,
+        user_id: str = "system",
+        role: str = "admin",
+        data_revision: int = 0,
+        source_fingerprint: str = "",
+        mode: str = "llm",
+        model: str = "",
+        early_stop_reason: str = "",
+        report: Optional[Dict[str, Any]] = None,
+        markdown_content: str = "",
+        verification: Optional[Dict[str, Any]] = None,
+        charts: Optional[list[Dict[str, Any]]] = None,
+        graph_paths: Optional[list[Dict[str, Any]]] = None,
+        round_logs: Optional[list[Dict[str, Any]]] = None,
+        evidence_index: Optional[list[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        ts = now_iso()
+        report_key = f"rep-{uuid.uuid4().hex[:12]}"
+        with self.transaction() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO investigation_reports(
+                    report_key, title, question, parent_report_id, followup_finding_id,
+                    scope_json, user_id, role, data_revision, source_fingerprint,
+                    mode, model, early_stop_reason, report_json, markdown_content,
+                    verification_json, charts_json, graph_paths_json, round_logs_json,
+                    evidence_index_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    report_key,
+                    str(title or "经营分析报告")[:120],
+                    str(question or "")[:2000],
+                    int(parent_report_id) if parent_report_id else None,
+                    str(followup_finding_id or "")[:64],
+                    json.dumps(scope or {}, ensure_ascii=False),
+                    str(user_id or "system")[:64],
+                    str(role or "admin")[:32],
+                    int(data_revision or 0),
+                    str(source_fingerprint or "")[:64],
+                    str(mode or "llm")[:32],
+                    str(model or "")[:64],
+                    str(early_stop_reason or "")[:64],
+                    json.dumps(report or {}, ensure_ascii=False),
+                    str(markdown_content or ""),
+                    json.dumps(verification or {}, ensure_ascii=False),
+                    json.dumps(charts or [], ensure_ascii=False),
+                    json.dumps(graph_paths or [], ensure_ascii=False),
+                    json.dumps(round_logs or [], ensure_ascii=False),
+                    json.dumps(evidence_index or [], ensure_ascii=False),
+                    ts,
+                    ts,
+                ),
+            )
+            rid = int(cur.lastrowid)
+        return self.get_investigation_report(rid) or {"id": rid, "report_key": report_key}
+
+    @staticmethod
+    def _decode_report_row(row: sqlite3.Row) -> Dict[str, Any]:
+        return {
+            "id": int(row["id"]),
+            "report_key": row["report_key"],
+            "title": row["title"],
+            "question": row["question"],
+            "parent_report_id": row["parent_report_id"],
+            "followup_finding_id": row["followup_finding_id"],
+            "scope": json.loads(row["scope_json"] or "{}"),
+            "user_id": row["user_id"],
+            "role": row["role"],
+            "data_revision": int(row["data_revision"] or 0),
+            "source_fingerprint": row["source_fingerprint"],
+            "mode": row["mode"],
+            "model": row["model"],
+            "early_stop_reason": row["early_stop_reason"],
+            "report": json.loads(row["report_json"] or "{}"),
+            "markdown_content": row["markdown_content"],
+            "verification": json.loads(row["verification_json"] or "{}"),
+            "charts": json.loads(row["charts_json"] or "[]"),
+            "graph_paths": json.loads(row["graph_paths_json"] or "[]"),
+            "round_logs": json.loads(row["round_logs_json"] or "[]"),
+            "evidence_index": json.loads(row["evidence_index_json"] or "[]"),
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def list_investigation_reports(self, *, user_id: Optional[str] = None, limit: int = 50) -> list[Dict[str, Any]]:
+        lim = max(1, min(200, int(limit or 50)))
+        with self.read_session() as conn:
+            if user_id:
+                rows = conn.execute(
+                    "SELECT * FROM investigation_reports WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+                    (user_id, lim),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM investigation_reports ORDER BY id DESC LIMIT ?",
+                    (lim,),
+                ).fetchall()
+            return [self._decode_report_row(r) for r in rows]
+
+    def get_investigation_report(self, report_id: int) -> Optional[Dict[str, Any]]:
+        with self.read_session() as conn:
+            row = conn.execute(
+                "SELECT * FROM investigation_reports WHERE id = ?",
+                (int(report_id),),
+            ).fetchone()
+            return self._decode_report_row(row) if row else None

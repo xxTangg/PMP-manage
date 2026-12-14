@@ -91,14 +91,23 @@ function buildProjectSummaryRow(item, projectCases) {
 
 export async function renderDashboard(switchView) {
   const asOfParam = state.asOfDate ? `?as_of=${encodeURIComponent(state.asOfDate)}` : "";
-  const [data, casesResp, asOfResp] = await Promise.all([
+  const [data, casesResp, asOfResp, proactiveResp] = await Promise.all([
     api(`/api/dashboard${asOfParam}`),
     api(`/api/cases${asOfParam}`),
     api("/api/as-of-dates").catch(() => ({ today: "", dates: [] })),
+    api("/api/ai/proactive/findings?include_retracted=false&limit=6").catch(() => ({ items: [] })),
   ]);
   state.casesCache = casesResp;
   state.availableAsOfDates = asOfResp.dates || [];
   syncCasesSidebarBadge(casesResp.counts);
+  const proactiveFindings = (proactiveResp.items || proactiveResp.findings || []).filter(
+    (f) => f.status !== "dismissed" && f.status !== "retracted"
+  );
+  const pBadge = document.getElementById("nav-badge-proactive");
+  if (pBadge) {
+    pBadge.textContent = String(proactiveFindings.length);
+    pBadge.style.display = proactiveFindings.length > 0 ? "inline-block" : "none";
+  }
 
   const k = data.kpi || {};
   const allCases = casesResp.items || [];
@@ -253,9 +262,43 @@ export async function renderDashboard(switchView) {
         <button type="button" class="kpi-card kpi-interactive ${flt === "insufficient" ? "is-active" : ""}" data-wb-kpi="insufficient">
           <span class="kpi-label">数据不足 / 未办结问题</span>
           <strong class="kpi-value num ${insufficientProjects.length > 0 ? "text-orange" : ""}">${insufficientProjects.length} 缺数 · ${counts.active || 0} 问题</strong>
-          <span class="kpi-sub">待复核 ${counts["待复核"] || 0} · 风险仍存在 ${counts["风险仍存在"] || 0} · 逾期 ${counts.overdue || 0}</span>
+          <span class="kpi-sub">待认领 ${counts["待核实"] || 0} · 跟进中 ${(counts["处理中"] || 0) + (counts["风险仍存在"] || 0)} · 超期 ${counts.overdue || 0}</span>
         </button>
       </div>
+
+      <!-- AI 主动经营发现卡片（一键跳转 AI 经营分析深度调查） -->
+      <section class="data-panel" aria-label="AI 主动经营发现">
+        <div class="data-panel-header">
+          <div>
+            <h2 class="data-panel-title">AI 主动经营发现（${proactiveFindings.length} 项）</h2>
+            <div class="data-panel-caption">系统自动扫描跨项目利润背离、供应商集中超支、预算掩盖与长期停滞异常</div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-wb-open-ai">进入 AI 经营分析 →</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-wb-all-proactive">查看全部主动发现</button>
+          </div>
+        </div>
+        <div class="detail-panel-body">
+          ${proactiveFindings.length ? `
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px;">
+              ${proactiveFindings.slice(0, 6).map((pf) => `
+                <div style="border:1px solid #e5e7eb;border-radius:6px;padding:10px 12px;background:#fff;display:flex;flex-direction:column;justify-content:space-between;gap:8px;">
+                  <div>
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                      <span class="badge ${pf.severity === "high" || pf.severity === "critical" || pf.severity === "红" ? "badge-红" : "badge-橙"}">${esc(pf.severity || "关注")}</span>
+                      <strong>${esc(pf.title || pf.finding_type || "经营异常")}</strong>
+                    </div>
+                    <div class="muted" style="font-size:12px;margin-top:4px;">${esc(pf.summary || "")}</div>
+                  </div>
+                  <div style="display:flex;justify-content:flex-end;">
+                    <button type="button" class="btn btn-secondary btn-xs" data-wb-proactive-ask="${esc(pf.title || pf.summary || "")}">一键进入 AI 调查</button>
+                  </div>
+                </div>
+              `).join("")}
+            </div>
+          ` : `<div class="muted" style="font-size:12.5px;">当前暂无未处理的主动发现，可进入「AI 经营分析」自由提问或手动触发全库巡检。</div>`}
+        </div>
+      </section>
 
       <!-- 第二屏：重点经营问题 / 我的待办行动清单 -->
       ${activeTab === "focus" ? `
@@ -307,12 +350,12 @@ export async function renderDashboard(switchView) {
                         </td>
                         <td>
                           ${pc ? `
-                            <div><strong>${esc(pc.owner || "尚未分派")}</strong></div>
-                            <div style="margin-top:2px;"><span class="badge ${pc.case_status === "待复核" ? "badge-橙" : pc.case_status === "待核实" || pc.case_status === "风险仍存在" ? "badge-红" : "badge-蓝"}">${esc(pc.case_status)}</span></div>
+                            <div><strong>${esc(pc.owner || "待认领")}</strong></div>
+                            <div style="margin-top:2px;"><span class="badge ${pc.case_status === "待复核" || pc.case_status === "风险仍存在" ? "badge-橙" : pc.case_status === "待核实" ? "badge-黄" : "badge-蓝"}">${esc(pc.case_status === "待核实" ? "待认领" : pc.case_status === "处理中" ? "跟进中" : pc.case_status === "风险仍存在" ? "持续关注" : pc.case_status === "待复核" ? "待核销" : pc.case_status)}</span></div>
                           ` : `<span class="muted">—</span>`}
                         </td>
                         <td style="text-align:right;white-space:nowrap;">
-                          ${pc ? `<button type="button" class="btn btn-primary btn-sm btn-xs" data-wb-open-case="${pc.id}">${pc.case_status === "待核实" ? "核查依据" : pc.case_status === "待复核" ? "复核裁定" : "查看进展"}</button>` : ""}
+                          ${pc ? `<button type="button" class="btn btn-primary btn-sm btn-xs" data-wb-open-case="${pc.id}">${pc.case_status === "待核实" ? "去核实" : "查看与跟进"}</button>` : ""}
                           <button type="button" class="btn btn-ghost btn-sm btn-xs" data-wb-open-proj="${r.id}">详情</button>
                         </td>
                       </tr>
@@ -353,11 +396,11 @@ export async function renderDashboard(switchView) {
                       </td>
                       <td class="num" style="text-align:right;font-weight:600;color:${c.impact_amount > 0 ? "#cf1322" : "#595959"};">${esc(c.impact_label || "—")}</td>
                       <td>
-                        <div><span class="badge ${c.case_status === "待复核" ? "badge-橙" : c.case_status === "待核实" || c.case_status === "风险仍存在" ? "badge-红" : "badge-蓝"}">${esc(c.case_status)}</span></div>
-                        <div class="${c.is_overdue ? "text-red" : "muted"}" style="font-size:11.5px;margin-top:2px;">${esc(c.due_date || "未设期限")}</div>
+                        <div><span class="badge ${c.case_status === "待复核" || c.case_status === "风险仍存在" ? "badge-橙" : c.case_status === "待核实" ? "badge-黄" : "badge-蓝"}">${esc(c.case_status === "待核实" ? "待认领" : c.case_status === "处理中" ? "跟进中" : c.case_status === "风险仍存在" ? "持续关注" : c.case_status === "待复核" ? "待核销" : c.case_status)}</span></div>
+                        <div class="${c.is_overdue ? "text-red" : "muted"}" style="font-size:11.5px;margin-top:2px;">${esc(c.due_date || "未设目标日")}</div>
                       </td>
                       <td style="text-align:right;">
-                        <button type="button" class="btn btn-primary btn-sm btn-xs" data-wb-open-case="${c.id}">${c.case_status === "待核实" ? "分派核查" : c.case_status === "待复核" ? "复核" : "提交复核"}</button>
+                        <button type="button" class="btn btn-primary btn-sm btn-xs" data-wb-open-case="${c.id}">${c.case_status === "待核实" ? "去核实" : "查看与跟进"}</button>
                       </td>
                     </tr>
                   `).join("")}
@@ -473,6 +516,14 @@ export async function renderDashboard(switchView) {
 
   el.querySelector("#btn-wb-goto-cases")?.addEventListener("click", () => switchView("cases"));
   el.querySelector("#btn-wb-goto-imports")?.addEventListener("click", () => switchView("imports"));
+  el.querySelector("#btn-wb-open-ai")?.addEventListener("click", () => switchView("ai_workbench", null, { aiWorkbenchTab: "investigate" }));
+  el.querySelector("#btn-wb-all-proactive")?.addEventListener("click", () => switchView("ai_workbench", null, { aiWorkbenchTab: "proactive" }));
+  el.querySelectorAll("[data-wb-proactive-ask]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.pendingWorkbenchQuestion = `请深入调查主动发现的经营异常：${btn.dataset.wbProactiveAsk}`;
+      switchView("ai_workbench", null, { aiWorkbenchTab: "investigate" });
+    });
+  });
 
   el.querySelectorAll("[data-wb-open-proj]").forEach((btn) => {
     btn.addEventListener("click", (e) => {

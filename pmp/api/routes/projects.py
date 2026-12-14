@@ -28,6 +28,11 @@ from pmp.api.schemas import (
 )
 
 
+from pmp.application.access_control import (
+    require_project_access_from_request,
+    resolve_access_context_from_request,
+)
+
 router = APIRouter(prefix="/api", tags=["项目与闭环管理"])
 
 
@@ -42,8 +47,10 @@ def list_projects(
     keyword: str = "",
     as_of: date | None = None,
 ):
+    c = request.app.state.container
+    ctx = resolve_access_context_from_request(request, c.db)
     st = request.query_params.get("status", status_filter)
-    items = request.app.state.container.queries.list_projects(
+    items = c.queries.list_projects(
         business_type=business_type,
         scale_level=scale_level,
         status=st,
@@ -52,6 +59,7 @@ def list_projects(
         keyword=keyword,
         as_of=as_of,
     )
+    items = ctx.filter_project_summaries(items)
     return {"items": items}
 
 
@@ -62,53 +70,73 @@ def create_project(request: Request, body: ProjectCreateRequest):
 
 @router.get("/projects/{project_id}")
 def get_project_detail(request: Request, project_id: int, as_of: date | None = None):
-    return request.app.state.container.queries.get_project_detail(project_id, as_of=as_of)
+    c = request.app.state.container
+    require_project_access_from_request(request, c.db, project_id, action="查看项目详情")
+    return c.queries.get_project_detail(project_id, as_of=as_of)
 
 
 @router.put("/projects/{project_id}/profile")
 def update_project_profile(request: Request, project_id: int, body: ProjectProfileUpdateRequest):
+    c = request.app.state.container
+    require_project_access_from_request(request, c.db, project_id, action="更新项目信息")
     raw = {k: v for k, v in to_dict(body).items() if v is not None}
-    return request.app.state.container.commands.update_project_profile(project_id, raw)
+    return c.commands.update_project_profile(project_id, raw)
 
 
 @router.delete("/projects/{project_id}")
 def delete_opportunity_project(request: Request, project_id: int, operator: str = "项目经理", reason: str = "删除误建商机项目"):
-    return request.app.state.container.commands.delete_opportunity_project(project_id, operator=operator, reason=reason)
+    c = request.app.state.container
+    require_project_access_from_request(request, c.db, project_id, action="删除项目")
+    return c.commands.delete_opportunity_project(project_id, operator=operator, reason=reason)
 
 
 @router.get("/projects/{project_id}/anomaly-panel")
 def get_project_anomaly(request: Request, project_id: int):
-    return request.app.state.container.queries.get_project_anomaly_panel(project_id)
+    c = request.app.state.container
+    require_project_access_from_request(request, c.db, project_id, action="查看项目异常面板")
+    return c.queries.get_project_anomaly_panel(project_id)
 
 
 @router.get("/projects/{project_id}/forecast")
 def get_project_forecast(request: Request, project_id: int):
-    return request.app.state.container.queries.get_project_forecast_bundle(project_id)
+    c = request.app.state.container
+    require_project_access_from_request(request, c.db, project_id, action="查看项目趋势预测")
+    return c.queries.get_project_forecast_bundle(project_id)
 
 
 @router.get("/projects/{project_id}/lifecycle")
 def get_project_lifecycle(request: Request, project_id: int, as_of: date | None = None):
-    return request.app.state.container.queries.get_project_lifecycle(project_id, as_of=as_of)
+    c = request.app.state.container
+    require_project_access_from_request(request, c.db, project_id, action="查看项目流程状态")
+    return c.queries.get_project_lifecycle(project_id, as_of=as_of)
 
 
 @router.get("/projects/{project_id}/profit-bridge")
 def get_project_profit_bridge(request: Request, project_id: int):
-    return request.app.state.container.queries.get_project_profit_bridge(project_id)
+    c = request.app.state.container
+    require_project_access_from_request(request, c.db, project_id, action="查看项目毛利桥")
+    return c.queries.get_project_profit_bridge(project_id)
 
 
 @router.get("/projects/{project_id}/cost-trace")
 def get_project_cost_trace(request: Request, project_id: int, as_of: date | None = None):
-    return request.app.state.container.queries.get_project_cost_trace(project_id, as_of=as_of)
+    c = request.app.state.container
+    require_project_access_from_request(request, c.db, project_id, action="查看项目成本追溯")
+    return c.queries.get_project_cost_trace(project_id, as_of=as_of)
 
 
 @router.get("/projects/{project_id}/impact-graph")
 def get_project_impact_graph(request: Request, project_id: int, as_of: date | None = None):
-    return request.app.state.container.queries.get_project_impact_graph(project_id, as_of=as_of)
+    c = request.app.state.container
+    require_project_access_from_request(request, c.db, project_id, action="查看项目影响链路")
+    return c.queries.get_project_impact_graph(project_id, as_of=as_of)
 
 
 @router.get("/projects/{project_id}/attribution")
 def get_project_attribution(request: Request, project_id: int, as_of: date | None = None):
-    return request.app.state.container.queries.get_project_attribution(project_id, as_of=as_of)
+    c = request.app.state.container
+    require_project_access_from_request(request, c.db, project_id, action="查看项目归因分析")
+    return c.queries.get_project_attribution(project_id, as_of=as_of)
 
 
 @router.get("/programs/{program_group}/consolidation")
@@ -118,7 +146,9 @@ def get_program_group_consolidation(request: Request, program_group: str, as_of:
 
 @router.get("/projects/{project_id}/invoices")
 def list_project_invoices(request: Request, project_id: int):
-    return request.app.state.container.queries.list_project_invoices(project_id)
+    c = request.app.state.container
+    require_project_access_from_request(request, c.db, project_id, action="查看项目发票台账")
+    return c.queries.list_project_invoices(project_id)
 
 
 @router.post("/projects/{project_id}/invoices", status_code=status.HTTP_201_CREATED)

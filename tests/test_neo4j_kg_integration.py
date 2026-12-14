@@ -486,12 +486,19 @@ class TestNeo4jKGIntegration(unittest.TestCase):
         for tok in forbidden_tokens:
             self.assertNotIn(tok, ASSISTANT_QA_SYSTEM)
 
-        registered = {t["function"]["name"] for t in AIToolRegistry.tool_schemas()}
+        from pmp.ai.investigation_tools import InvestigationToolRegistry
+
+        registered = {t["function"]["name"] for t in InvestigationToolRegistry.tool_schemas()}
         backtick_ids = set(re.findall(r"`([a-z][a-z0-9_]+)`", ASSISTANT_QA_SYSTEM))
-        non_tool_identifiers = {"trigger", "outcome", "expression", "primary_role", "co_roles"}
+        non_tool_identifiers = {
+            "trigger", "outcome", "expression", "primary_role", "co_roles",
+            "portfolio", "project", "cost_trace", "closeout", "completeness",
+            "profit_bridge", "change_history", "correlations", "budget_masking",
+            "acceptance_risk", "is_voided",
+        }
         mentioned_tools = {x for x in backtick_ids if x not in non_tool_identifiers}
         self.assertTrue(mentioned_tools.issubset(registered), f"未知工具引用: {mentioned_tools - registered}")
-        self.assertIn("graph_upstream_root_cause", mentioned_tools)
+        self.assertEqual(mentioned_tools, registered)
 
         for key in (
             "ai_attention_level",

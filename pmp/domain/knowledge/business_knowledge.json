@@ -1,0 +1,6693 @@
+{
+  "models": [
+    {
+      "modelId": "b49dc598f1474027bdecd18edce07220",
+      "name": "项目管理",
+      "version": "v1",
+      "contentHash": "sha256:8fe0dd92b0c62c2672a4f6f4d6eb44f475205a6cdb830ceae27643539488c4ce"
+    },
+    {
+      "modelId": "dae70fe5cfb04c0b97a1c0395f1787fb",
+      "name": "商机、投标与正式立项",
+      "version": "v1",
+      "contentHash": "sha256:eafc8db6ba5754448b6205569dc947e4f28c21e0384c5c5137d34f27f61b5997"
+    },
+    {
+      "modelId": "626104b5f8ed42bb982631dba230f58a",
+      "name": "项目变更审批与基线升版",
+      "version": "v1",
+      "contentHash": "sha256:66f29afa78c59ab391803128f47da2a8a93828bdd01a1bf856af7fa93b52973d"
+    },
+    {
+      "modelId": "7c0f68a67994437d8c18d925a64bd154",
+      "name": "进度、质量与整改",
+      "version": "v1",
+      "contentHash": "sha256:ab34b4cb334a823d0de448198db795edb11a51033f5f29486c5f6ee2a0067efb"
+    },
+    {
+      "modelId": "6fee422779e544f087969c791a3fe602",
+      "name": "项目分包、验收及付款",
+      "version": "v1",
+      "contentHash": "sha256:ee2fb5b9501f6c803b1c0339d0d8bb373005c67c535d89a16875d817a16437d1"
+    },
+    {
+      "modelId": "f0223682487547249c987b2c5548ada6",
+      "name": "项目成本四算联动与偏差预警",
+      "version": "v1",
+      "contentHash": "sha256:b3b6fb762132d4f3aca4da0294615c27b0c857c569bc5f513e66b18d2df624f5"
+    },
+    {
+      "modelId": "c773b8c803624302984174197fd69fb4",
+      "name": "工时填报、人工成本分摊及入账",
+      "version": "v1",
+      "contentHash": "sha256:54998e06307c2be914831fe960fb77cc3b9fe3b2d17a99c27e9cfd43f95af65c"
+    },
+    {
+      "modelId": "4cada66f7ff64db795a2794ae0cc1c01",
+      "name": "项目风险识别、分级与升级",
+      "version": "v1",
+      "contentHash": "sha256:f0d7c8b5e2a98dcfea43a26ed00b1f9acc04460cddcf748627dd004eb922a718"
+    },
+    {
+      "modelId": "718e23ff813a411a91ded276c2ebcd92",
+      "name": "项目验收、过程结算与回款督办",
+      "version": "v1",
+      "contentHash": "sha256:758fdb7bb2b885d810b09a5130da4ca0aff27e1ea5537be26ab46ccc7cdbe998"
+    },
+    {
+      "modelId": "555ca78c5c7b4d84a33ff30be18e82dd",
+      "name": "项目决算、复盘归档与关闭",
+      "version": "v1",
+      "contentHash": "sha256:b80b24ae3670a0b26fe9fe92c2840939a4f50c617622a77175f60585e9d3cf97"
+    },
+    {
+      "modelId": "89863901c8784d79a8197312e1eeae7b",
+      "name": "项目专项管理与突发事件处置",
+      "version": "v1",
+      "contentHash": "sha256:9c93a0f64d3dd898f8df213865e5c231847f735ac6c942de1de6992a6c3c2c42"
+    }
+  ],
+  "objects": [
+    {
+      "id": "02a0fee721125d6d9a0041f3dfa053e1",
+      "name": "项目立项申请",
+      "fields": [
+        {
+          "key": "approval_ref",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "approved_on",
+          "type": "date",
+          "required": false
+        },
+        {
+          "key": "basis_ref",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "termination_ref",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "links": [],
+      "rules": [
+        "633e5ba453cf564ba3ba7ccf462dde5b",
+        "e71ed345f11250df94903e75a5f0c1d9"
+      ]
+    },
+    {
+      "id": "0adb132429375abdb13cb8d3261fd20a",
+      "name": "过程结算记录",
+      "fields": [
+        {
+          "key": "approved_amount",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "claimed_amount",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "reduction_amount",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "signed_ref",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "links": [],
+      "rules": [
+        "099fcac608e7526bb4ab91fa0a91ea0f"
+      ]
+    },
+    {
+      "id": "239824440cce5e4c915ad66ed420ddf0",
+      "name": "项目经理交接记录",
+      "fields": [
+        {
+          "key": "customer_confirmation_ref",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "handover_finished_on",
+          "type": "date",
+          "required": false
+        },
+        {
+          "key": "handover_started_on",
+          "type": "date",
+          "required": false
+        }
+      ],
+      "links": [],
+      "rules": [
+        "2c7992fba0375be8be7147dc6597f862"
+      ]
+    },
+    {
+      "id": "281f9e1409805f768146efde2e9af296",
+      "name": "项目销售合同",
+      "fields": [
+        {
+          "key": "contract_amount",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "contract_no",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "customer_name",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "effective_on",
+          "type": "date",
+          "required": false
+        }
+      ],
+      "links": [],
+      "rules": []
+    },
+    {
+      "id": "418691b0a70450dcb13f2d4f1b44010c",
+      "name": "销售项目",
+      "fields": [
+        {
+          "key": "business_type",
+          "type": "enum",
+          "required": false,
+          "options": [
+            "软件销售",
+            "软件技术",
+            "网络安全",
+            "咨询服务",
+            "系统集成",
+            "算力服务",
+            "设备销售",
+            "系统运维",
+            "定向任务"
+          ]
+        },
+        {
+          "key": "final_settlement_completed",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "key": "fully_collected",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "key": "implementation_started",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "key": "initiation_approved",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "key": "is_confidential",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "key": "lifecycle_status",
+          "type": "enum",
+          "required": false,
+          "options": [
+            "待立项",
+            "已立项",
+            "执行中",
+            "已终验",
+            "已决算",
+            "已关闭",
+            "已终止"
+          ]
+        },
+        {
+          "key": "normal_close_requested",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "key": "project_amount",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "project_name",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "project_no",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "project_scale",
+          "type": "enum",
+          "required": false,
+          "options": [
+            "重大",
+            "中型",
+            "小型",
+            "零星"
+          ]
+        },
+        {
+          "key": "project_source",
+          "type": "enum",
+          "required": false,
+          "options": [
+            "母公司内",
+            "集团内",
+            "集团外"
+          ]
+        },
+        {
+          "key": "strategic_class",
+          "type": "enum",
+          "required": false,
+          "options": [
+            "战略性",
+            "非战略性"
+          ]
+        }
+      ],
+      "links": [],
+      "rules": [
+        "2ba09ded94545cdd9f7ead13f67dc473",
+        "96f1e66347b4573b929a3d2af1a97c86",
+        "6f7eff34d8c45d228f7de6818df086f5",
+        "7760c37924395e36bfedafcd52f15210"
+      ]
+    },
+    {
+      "id": "56b243aae7f052ef8e5e23dc23533f2c",
+      "name": "项目里程碑及进度",
+      "fields": [
+        {
+          "key": "completed_on",
+          "type": "date",
+          "required": false
+        },
+        {
+          "key": "elapsed_duration",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "evidence_ref",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "is_final",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "key": "milestone_name",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "planned_duration",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "planned_on",
+          "type": "date",
+          "required": false
+        }
+      ],
+      "links": [],
+      "rules": [
+        "d8924c0f900b51319f9c834362d93a67"
+      ]
+    },
+    {
+      "id": "5de5139dd53252ae81f7e57a99abf8f4",
+      "name": "项目分包借款",
+      "fields": [
+        {
+          "key": "amount",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "approval_ref",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "offset_ref",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "term_days",
+          "type": "integer",
+          "required": false
+        }
+      ],
+      "links": [],
+      "rules": [
+        "bcee4c2e7d565d58b3b83055229720fe"
+      ]
+    },
+    {
+      "id": "65952bf065d35ce39d28f3e3260511ca",
+      "name": "项目实施策划及基线",
+      "fields": [
+        {
+          "key": "acceptance_criteria",
+          "type": "text",
+          "required": false
+        },
+        {
+          "key": "planned_duration",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "planned_margin_pct",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "scope",
+          "type": "text",
+          "required": false
+        },
+        {
+          "key": "target_cost",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "version_no",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "links": [],
+      "rules": []
+    },
+    {
+      "id": "6ba7cfb009495da1b81e4377bbf67d18",
+      "name": "销售商机",
+      "fields": [
+        {
+          "key": "bid_margin_pct",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "bid_review_ref",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "customer_name",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "pre_sales_approved",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "links": [],
+      "rules": [
+        "05730bd92c2c58e396f2a9ee0115c872"
+      ]
+    },
+    {
+      "id": "6cd1ab038a59589e9f1928c3522e067e",
+      "name": "项目回款到账记录",
+      "fields": [
+        {
+          "key": "amount",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "bank_evidence_ref",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "finance_evidence_ref",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "finance_verified",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "key": "received_on",
+          "type": "date",
+          "required": false
+        }
+      ],
+      "links": [],
+      "rules": []
+    },
+    {
+      "id": "705d2d5f6c2e5b22ba79f47070dd7088",
+      "name": "项目验收记录",
+      "fields": [
+        {
+          "key": "archived_on",
+          "type": "date",
+          "required": false
+        },
+        {
+          "key": "kind",
+          "type": "enum",
+          "required": false,
+          "options": [
+            "内部预验收",
+            "客户阶段验收",
+            "客户最终验收"
+          ]
+        },
+        {
+          "key": "passed",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "key": "passed_on",
+          "type": "date",
+          "required": false
+        },
+        {
+          "key": "signed_evidence_ref",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "links": [],
+      "rules": [
+        "00c1253778c55742b5e46835c050f9e3",
+        "c31cbd19d447549a9ca6134edee25ddf"
+      ]
+    },
+    {
+      "id": "7310f0ffdb175281b5a071953eec19b9",
+      "name": "项目人工成本分摊",
+      "fields": [
+        {
+          "key": "allocated_amount",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "daily_rate",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "operations_signed",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "key": "posting_ref",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "project_department_signed",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "key": "share_pct",
+          "type": "number",
+          "required": false
+        }
+      ],
+      "links": [],
+      "rules": [
+        "cb9b59a5bdc65bfda1dea6c1dfe334b7",
+        "82e18a557b8e56aeb53cc4809e8721d8"
+      ]
+    },
+    {
+      "id": "7a0f65f0fc695f459ed5b44ed5dbcc87",
+      "name": "项目变更申请",
+      "fields": [
+        {
+          "key": "approval_level",
+          "type": "enum",
+          "required": false,
+          "options": [
+            "一般",
+            "重要",
+            "重大"
+          ]
+        },
+        {
+          "key": "approval_ref",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "budget_change_pct",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "description",
+          "type": "text",
+          "required": false
+        },
+        {
+          "key": "schedule_change_pct",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "supplemental_contract_ref",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "links": [],
+      "rules": [
+        "3e4890fbf824599c8091423ade418797",
+        "75c3423424bc5ba69ae940febbb2f130"
+      ]
+    },
+    {
+      "id": "7dde2f7b6fdc53af82b2c31121385a97",
+      "name": "项目成本决算",
+      "fields": [
+        {
+          "key": "actual_profit",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "approval_ref",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "approved_on",
+          "type": "date",
+          "required": false
+        },
+        {
+          "key": "final_cost",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "variance_explanation",
+          "type": "text",
+          "required": false
+        }
+      ],
+      "links": [],
+      "rules": [
+        "47ecf960fc92577cb2c4393c351d87fa"
+      ]
+    },
+    {
+      "id": "83964125460d5db59dab2bb4476b15a1",
+      "name": "项目合同回款节点",
+      "fields": [
+        {
+          "key": "due_on",
+          "type": "date",
+          "required": false
+        },
+        {
+          "key": "follow_up_owner",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "payment_condition",
+          "type": "text",
+          "required": false
+        },
+        {
+          "key": "planned_amount",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "received_total",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "stage_name",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "links": [],
+      "rules": [
+        "d89fd07adb50596284c50bc7afaee66d",
+        "a630f1a0f4cb5bed82f85a94ce4b34a9"
+      ]
+    },
+    {
+      "id": "83bc0515e0a5595692f91cf621ace65f",
+      "name": "项目管理制度依据",
+      "fields": [
+        {
+          "key": "article_no",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "form_no",
+          "type": "integer",
+          "required": false
+        },
+        {
+          "key": "requirement",
+          "type": "text",
+          "required": false
+        },
+        {
+          "key": "source_title",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "links": [],
+      "rules": []
+    },
+    {
+      "id": "9e53864c2fb15554aa9050b54719a9a3",
+      "name": "项目分包合同及验收",
+      "fields": [
+        {
+          "key": "acceptance_ref",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "payment_approval_ref",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "qualification_ref",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "subcontract_no",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "links": [],
+      "rules": [
+        "cc5e53c7e0ef5047a8e013dd5f1a6186",
+        "479da1c325395b9ea5a56f0fc88e3f0b"
+      ]
+    },
+    {
+      "id": "9f381bac0bb150eaad8a1e91cbd011bf",
+      "name": "项目风险及整改记录",
+      "fields": [
+        {
+          "key": "action_due_on",
+          "type": "date",
+          "required": false
+        },
+        {
+          "key": "cause",
+          "type": "text",
+          "required": false
+        },
+        {
+          "key": "corrective_action",
+          "type": "text",
+          "required": false
+        },
+        {
+          "key": "owner",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "risk_dimension",
+          "type": "enum",
+          "required": false,
+          "options": [
+            "进度",
+            "回款",
+            "成本",
+            "变更",
+            "质量",
+            "安全保密",
+            "其他"
+          ]
+        },
+        {
+          "key": "risk_level",
+          "type": "enum",
+          "required": false,
+          "options": [
+            "一级蓝",
+            "二级黄",
+            "三级橙",
+            "四级红"
+          ]
+        },
+        {
+          "key": "verified_result",
+          "type": "text",
+          "required": false
+        }
+      ],
+      "links": [],
+      "rules": [
+        "cfb486ec1e1758c7bbe43b1644f3bb5f",
+        "834e1f2ab87051e1956d9c91396dff21",
+        "2796e5d700a156a0a87e609644cf33b6",
+        "42538c41cc4759c6b5c62abfb3baed64",
+        "3c644cc02add5fe6952b1eaf7e1c875b"
+      ]
+    },
+    {
+      "id": "a9160457392c5336bb5f9bc3341e7f43",
+      "name": "项目成本台账",
+      "fields": [
+        {
+          "key": "actual_to_date",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "category",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "period_actual",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "period_planned",
+          "type": "number",
+          "required": false
+        }
+      ],
+      "links": [],
+      "rules": [
+        "59a0bd59d6e9537fa0dfee16c4961c07",
+        "26ccc4ae5d0259d8a3860ff11d28ea1a",
+        "3c7607e844ec56e080718fb772026c84"
+      ]
+    },
+    {
+      "id": "abe8cda5f5ec5425a57b1f1a3c068446",
+      "name": "项目突发事件记录",
+      "fields": [
+        {
+          "key": "discovered_on",
+          "type": "date",
+          "required": false
+        },
+        {
+          "key": "event_kind",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "report_ref",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "response",
+          "type": "text",
+          "required": false
+        }
+      ],
+      "links": [],
+      "rules": [
+        "14f9050df8f357ddb377d9cfa908a34d"
+      ]
+    },
+    {
+      "id": "b25126765dec5f26a70210eec8c67027",
+      "name": "项目收入确认记录",
+      "fields": [
+        {
+          "key": "evidence_ref",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "recognized_amount",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "recognized_on",
+          "type": "date",
+          "required": false
+        }
+      ],
+      "links": [],
+      "rules": []
+    },
+    {
+      "id": "bab6f52de12d50f8a7b471dd956ec7e5",
+      "name": "项目绩效与满意度记录",
+      "fields": [
+        {
+          "key": "assessment_ref",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "customer_score",
+          "type": "number",
+          "required": false
+        }
+      ],
+      "links": [],
+      "rules": [
+        "c8b39e56d8455929ae8ce56780131f65"
+      ]
+    },
+    {
+      "id": "db918145728a5e3aa59deec4f961a35d",
+      "name": "项目工时台账",
+      "fields": [
+        {
+          "key": "hours",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "review_ref",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "staff_name",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "work_on",
+          "type": "date",
+          "required": false
+        },
+        {
+          "key": "work_summary",
+          "type": "text",
+          "required": false
+        }
+      ],
+      "links": [],
+      "rules": [
+        "cf7e8593adb8540aa855dc4777c92f00"
+      ]
+    },
+    {
+      "id": "f8d335341b7c507c9036b57ed6bce51d",
+      "name": "项目复盘与资料归档",
+      "fields": [
+        {
+          "key": "archive_ref",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "archived_on",
+          "type": "date",
+          "required": false
+        },
+        {
+          "key": "exception_close_ref",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "review_ref",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "links": [],
+      "rules": [
+        "42def3fc1046512fa1ea28e460cc2351",
+        "9d9b8ccd66be5e899215813945b3e540"
+      ]
+    },
+    {
+      "id": "f98acfed3b655c2bad43da1b0d10b998",
+      "name": "项目开票及交接记录",
+      "fields": [
+        {
+          "key": "amount",
+          "type": "number",
+          "required": false
+        },
+        {
+          "key": "delivery_evidence_ref",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "invoice_no",
+          "type": "string",
+          "required": false
+        },
+        {
+          "key": "issued_on",
+          "type": "date",
+          "required": false
+        }
+      ],
+      "links": [],
+      "rules": []
+    }
+  ],
+  "rules": [
+    [
+      "00c1253778c55742b5e46835c050f9e3",
+      "验收条件、整改与归档",
+      "完成全部约定交付、自检、资料齐备、缺陷整改且达标后才申请验收。客户验收未通过时整改复验；自验收完成后10个工作日内归档全套资料。",
+      "《销售项目管理办法》版次1 第46—47条。完成全部约定交付、自检、资料齐备、缺陷整改且达标后才申请验收。客户验收未通过时整改复验；自验收完成后10个工作日内归档全套资料。",
+      {
+        "cmp": "eq",
+        "left": {
+          "value": true
+        },
+        "right": {
+          "value": true
+        }
+      },
+      true
+    ],
+    [
+      "05730bd92c2c58e396f2a9ee0115c872",
+      "商机售前授权与投标限制",
+      "商机立项仅授权售前。先完成商机立项审批再投标；毛利低且无专项审批、回款条件差、需求不明、资源不足或有重大合规与供应链风险的，原则上不予投标。符合规定的战略情形可启动专项审批。",
+      "《销售项目管理办法》版次1 第5—6条。商机立项仅授权售前。先完成商机立项审批再投标；毛利低且无专项审批、回款条件差、需求不明、资源不足或有重大合规与供应链风险的，原则上不予投标。符合规定的战略情形可启动专项审批。",
+      {
+        "cmp": "eq",
+        "left": {
+          "value": true
+        },
+        "right": {
+          "value": true
+        }
+      },
+      true
+    ],
+    [
+      "099fcac608e7526bb4ab91fa0a91ea0f",
+      "过程结算与开票凭据",
+      "项目经理按合同约定提交签章结算单据和支撑资料，配合客户审核，办理开票、跟进回款并更新资金台账。",
+      "《销售项目管理办法》版次1 第48条。项目经理按合同约定提交签章结算单据和支撑资料，配合客户审核，办理开票、跟进回款并更新资金台账。",
+      {
+        "cmp": "eq",
+        "left": {
+          "value": true
+        },
+        "right": {
+          "value": true
+        }
+      },
+      true
+    ],
+    [
+      "14f9050df8f357ddb377d9cfa908a34d",
+      "突发事件首报与响应",
+      "重大质量、安全、泄密或系统中断时，妥善处理后第一时间填表报项目管理部；重大事件提请总经理办公会决策。",
+      "《销售项目管理办法》版次1 第62条。重大质量、安全、泄密或系统中断时，妥善处理后第一时间填表报项目管理部；重大事件提请总经理办公会决策。",
+      {
+        "cmp": "eq",
+        "left": {
+          "value": true
+        },
+        "right": {
+          "value": true
+        }
+      },
+      true
+    ],
+    [
+      "26ccc4ae5d0259d8a3860ff11d28ea1a",
+      "成本四算与超计划支出审批",
+      "投标预算、目标成本、实际成本、项目收入贯通。超计划支出先履行成本计划变更审批，按月核算、按合同节点结算，最终验收后决算。",
+      "《销售项目管理办法》版次1 第35—36条。投标预算、目标成本、实际成本、项目收入贯通。超计划支出先履行成本计划变更审批，按月核算、按合同节点结算，最终验收后决算。",
+      {
+        "cmp": "eq",
+        "left": {
+          "value": true
+        },
+        "right": {
+          "value": true
+        }
+      },
+      true
+    ],
+    [
+      "2796e5d700a156a0a87e609644cf33b6",
+      "综合风险矩阵：成本",
+      "预算不合理一级；单项实际成本超单项预算二级；实际成本超项目成本预算或毛利率<3%三级；实际成本超合同额、毛利率<0%或需异常关闭且有成本无对应收款为四级。",
+      "《销售项目管理办法》版次1 第44条。预算不合理一级；单项实际成本超单项预算二级；实际成本超项目成本预算或毛利率<3%三级；实际成本超合同额、毛利率<0%或需异常关闭且有成本无对应收款为四级。",
+      {
+        "cmp": "eq",
+        "left": {
+          "value": true
+        },
+        "right": {
+          "value": true
+        }
+      },
+      true
+    ],
+    [
+      "2ba09ded94545cdd9f7ead13f67dc473",
+      "正式立项后方可实施或采购",
+      "未批准正式立项时不得开展实质性实施或采购。",
+      "《销售项目管理办法》版次1 第7条。未批准正式立项时不得开展实质性实施或采购。",
+      {
+        "any": [
+          {
+            "cmp": "eq",
+            "left": {
+              "of": {
+                "subject": true
+              },
+              "prop": "implementation_started"
+            },
+            "right": {
+              "value": false
+            }
+          },
+          {
+            "cmp": "eq",
+            "left": {
+              "of": {
+                "subject": true
+              },
+              "prop": "initiation_approved"
+            },
+            "right": {
+              "value": true
+            }
+          }
+        ]
+      },
+      true
+    ],
+    [
+      "2c7992fba0375be8be7147dc6597f862",
+      "项目经理交接及客户确认",
+      "调岗或离职须交接不少于1个月，移交基线、技术资产、客户资源与闭环资料；重大项目和集团类项目人员变更需征求客户书面确认。",
+      "《销售项目管理办法》版次1 第58条。调岗或离职须交接不少于1个月，移交基线、技术资产、客户资源与闭环资料；重大项目和集团类项目人员变更需征求客户书面确认。",
+      {
+        "cmp": "eq",
+        "left": {
+          "value": true
+        },
+        "right": {
+          "value": true
+        }
+      },
+      true
+    ],
+    [
+      "3c644cc02add5fe6952b1eaf7e1c875b",
+      "综合风险矩阵：进度",
+      "阶段延期率0%<r<25%、25%≤r<50%、50%≤r<75%、r≥75%对应一级至四级；终验超过计划1、2、3、6个月适用对应等级。保留原文“以上”口径。",
+      "《销售项目管理办法》版次1 第44条。阶段延期率0%<r<25%、25%≤r<50%、50%≤r<75%、r≥75%对应一级至四级；终验超过计划1、2、3、6个月适用对应等级。保留原文“以上”口径。",
+      {
+        "cmp": "eq",
+        "left": {
+          "value": true
+        },
+        "right": {
+          "value": true
+        }
+      },
+      true
+    ],
+    [
+      "3c7607e844ec56e080718fb772026c84",
+      "实际成本超计划5%的橙色预警",
+      "有正数计划成本且实际成本超计划5%但未超10%时，由项目经理说明原因并制定措施。",
+      "《销售项目管理办法》版次1 第37条。有正数计划成本且实际成本超计划5%但未超10%时，由项目经理说明原因并制定措施。",
+      {
+        "all": [
+          {
+            "cmp": "gt",
+            "left": {
+              "of": {
+                "subject": true
+              },
+              "prop": "period_planned"
+            },
+            "right": {
+              "value": 0
+            }
+          },
+          {
+            "cmp": "gt",
+            "left": {
+              "arith": {
+                "left": {
+                  "of": {
+                    "subject": true
+                  },
+                  "prop": "period_actual"
+                },
+                "op": "mul",
+                "right": {
+                  "value": 100
+                }
+              }
+            },
+            "right": {
+              "arith": {
+                "left": {
+                  "of": {
+                    "subject": true
+                  },
+                  "prop": "period_planned"
+                },
+                "op": "mul",
+                "right": {
+                  "value": 105
+                }
+              }
+            }
+          },
+          {
+            "cmp": "lte",
+            "left": {
+              "arith": {
+                "left": {
+                  "of": {
+                    "subject": true
+                  },
+                  "prop": "period_actual"
+                },
+                "op": "mul",
+                "right": {
+                  "value": 100
+                }
+              }
+            },
+            "right": {
+              "arith": {
+                "left": {
+                  "of": {
+                    "subject": true
+                  },
+                  "prop": "period_planned"
+                },
+                "op": "mul",
+                "right": {
+                  "value": 110
+                }
+              }
+            }
+          }
+        ]
+      },
+      true
+    ],
+    [
+      "3e4890fbf824599c8091423ade418797",
+      "变更审批后升版并留痕",
+      "禁止私自、口头变更。审批通过后同步升版策划、预算、成本、进度、收入、收支、交付清单；涉及合同的另行办理补充协议审批，通知相关方，归档凭据。",
+      "《销售项目管理办法》版次1 第13—14条。禁止私自、口头变更。审批通过后同步升版策划、预算、成本、进度、收入、收支、交付清单；涉及合同的另行办理补充协议审批，通知相关方，归档凭据。",
+      {
+        "cmp": "eq",
+        "left": {
+          "value": true
+        },
+        "right": {
+          "value": true
+        }
+      },
+      true
+    ],
+    [
+      "42538c41cc4759c6b5c62abfb3baed64",
+      "风险分级管控与复核",
+      "蓝一级由项目部门和项目经理处理；黄二级由项目部门落实、分支跟踪；橙三级由项目管理部协同专项督办；红四级由分管领导组织并报总经理办公会。跟踪责任、措施、期限与结果。",
+      "《销售项目管理办法》版次1 第41—43、45条。蓝一级由项目部门和项目经理处理；黄二级由项目部门落实、分支跟踪；橙三级由项目管理部协同专项督办；红四级由分管领导组织并报总经理办公会。跟踪责任、措施、期限与结果。",
+      {
+        "cmp": "eq",
+        "left": {
+          "value": true
+        },
+        "right": {
+          "value": true
+        }
+      },
+      true
+    ],
+    [
+      "42def3fc1046512fa1ea28e460cc2351",
+      "关键沟通与事项书面留痕",
+      "重要需求、变更、验收、争议和风险保留书面记录；会纪明确责任人和时限，持续跟踪并归档。",
+      "《销售项目管理办法》版次1 第38—40条。重要需求、变更、验收、争议和风险保留书面记录；会纪明确责任人和时限，持续跟踪并归档。",
+      {
+        "cmp": "eq",
+        "left": {
+          "value": true
+        },
+        "right": {
+          "value": true
+        }
+      },
+      true
+    ],
+    [
+      "479da1c325395b9ea5a56f0fc88e3f0b",
+      "分包准入与禁止情形",
+      "禁止合同禁止的分包、核心主体或主要交付分包、未经客户书面同意的分包、整体转包及资质或保密条件不符的分包。按采购规定组织准入并核查进场条件。",
+      "《销售项目管理办法》版次1 第23—25条。禁止合同禁止的分包、核心主体或主要交付分包、未经客户书面同意的分包、整体转包及资质或保密条件不符的分包。按采购规定组织准入并核查进场条件。",
+      {
+        "cmp": "eq",
+        "left": {
+          "value": true
+        },
+        "right": {
+          "value": true
+        }
+      },
+      true
+    ],
+    [
+      "47ecf960fc92577cb2c4393c351d87fa",
+      "项目决算启动条件与决算后约束",
+      "最终验收通过、资料齐全、成本核算完成、合同履约完毕才启动决算。完成后禁止发起项目变更和新增采购需求。",
+      "《销售项目管理办法》版次1 第50条。最终验收通过、资料齐全、成本核算完成、合同履约完毕才启动决算。完成后禁止发起项目变更和新增采购需求。",
+      {
+        "cmp": "eq",
+        "left": {
+          "value": true
+        },
+        "right": {
+          "value": true
+        }
+      },
+      true
+    ],
+    [
+      "59a0bd59d6e9537fa0dfee16c4961c07",
+      "实际成本超计划10%的红色预警",
+      "有正数计划成本且实际成本超计划10%时，提交专项说明与整改方案，报项目管理部备案。",
+      "《销售项目管理办法》版次1 第37条。有正数计划成本且实际成本超计划10%时，提交专项说明与整改方案，报项目管理部备案。",
+      {
+        "all": [
+          {
+            "cmp": "gt",
+            "left": {
+              "of": {
+                "subject": true
+              },
+              "prop": "period_planned"
+            },
+            "right": {
+              "value": 0
+            }
+          },
+          {
+            "cmp": "gt",
+            "left": {
+              "arith": {
+                "left": {
+                  "of": {
+                    "subject": true
+                  },
+                  "prop": "period_actual"
+                },
+                "op": "mul",
+                "right": {
+                  "value": 100
+                }
+              }
+            },
+            "right": {
+              "arith": {
+                "left": {
+                  "of": {
+                    "subject": true
+                  },
+                  "prop": "period_planned"
+                },
+                "op": "mul",
+                "right": {
+                  "value": 110
+                }
+              }
+            }
+          }
+        ]
+      },
+      true
+    ],
+    [
+      "633e5ba453cf564ba3ba7ccf462dde5b",
+      "立项终止与异常关闭决策",
+      "无法继续实施时经分支机构、项目管理部、企管法务部/经营管理部、财资部审批终止；异常关闭按权限审批，发生成本且无对应回款或应收款的提交总经理办公会审议。",
+      "《销售项目管理办法》版次1 第10条。无法继续实施时经分支机构、项目管理部、企管法务部/经营管理部、财资部审批终止；异常关闭按权限审批，发生成本且无对应回款或应收款的提交总经理办公会审议。",
+      {
+        "cmp": "eq",
+        "left": {
+          "value": true
+        },
+        "right": {
+          "value": true
+        }
+      },
+      true
+    ],
+    [
+      "6f7eff34d8c45d228f7de6818df086f5",
+      "定向外包、周期服务与涉密专项管控",
+      "定向及外包强化合规和资质审查；运维、租赁项目按月/季度巡检、核算及验收结算；涉密项目定密审批、按规移交，确需留存须取得委托方书面同意。",
+      "《销售项目管理办法》版次1 第59—61条。定向及外包强化合规和资质审查；运维、租赁项目按月/季度巡检、核算及验收结算；涉密项目定密审批、按规移交，确需留存须取得委托方书面同意。",
+      {
+        "cmp": "eq",
+        "left": {
+          "value": true
+        },
+        "right": {
+          "value": true
+        }
+      },
+      true
+    ],
+    [
+      "75c3423424bc5ba69ae940febbb2f130",
+      "项目变更审批分级",
+      "一般变更由分支机构审批并备案；范围增减、原总工期或总预算变动超过10%、核心方案/人员变更等按重要变更会签审批；核心交付重构、总预算调整超过20%等执行重大事项审批，符合条件再走低毛利专项。",
+      "《销售项目管理办法》版次1 第11—12条。一般变更由分支机构审批并备案；范围增减、原总工期或总预算变动超过10%、核心方案/人员变更等按重要变更会签审批；核心交付重构、总预算调整超过20%等执行重大事项审批，符合条件再走低毛利专项。",
+      {
+        "cmp": "eq",
+        "left": {
+          "value": true
+        },
+        "right": {
+          "value": true
+        }
+      },
+      true
+    ],
+    [
+      "7760c37924395e36bfedafcd52f15210",
+      "项目正常关闭条件",
+      "正常关闭须决算完成且全部回款；异常关闭按规定专项审批。",
+      "《销售项目管理办法》版次1 第51条。正常关闭须决算完成且全部回款；异常关闭按规定专项审批。",
+      {
+        "any": [
+          {
+            "cmp": "eq",
+            "left": {
+              "of": {
+                "subject": true
+              },
+              "prop": "normal_close_requested"
+            },
+            "right": {
+              "value": false
+            }
+          },
+          {
+            "all": [
+              {
+                "cmp": "eq",
+                "left": {
+                  "of": {
+                    "subject": true
+                  },
+                  "prop": "final_settlement_completed"
+                },
+                "right": {
+                  "value": true
+                }
+              },
+              {
+                "cmp": "eq",
+                "left": {
+                  "of": {
+                    "subject": true
+                  },
+                  "prop": "fully_collected"
+                },
+                "right": {
+                  "value": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      true
+    ],
+    [
+      "82e18a557b8e56aeb53cc4809e8721d8",
+      "分摊资料更正及归档",
+      "发现差错时保留修订版本、重新签批、书面通知财资调整，按项目文档要求归档工时、单价及分摊资料。",
+      "《销售项目管理办法》版次1 第33—34条。发现差错时保留修订版本、重新签批、书面通知财资调整，按项目文档要求归档工时、单价及分摊资料。",
+      {
+        "cmp": "eq",
+        "left": {
+          "value": true
+        },
+        "right": {
+          "value": true
+        }
+      },
+      true
+    ],
+    [
+      "834e1f2ab87051e1956d9c91396dff21",
+      "综合风险矩阵：变更",
+      "相比原始状态，预算、进度、项目组成员等变更幅度超过10%、20%、30%、50%分别对应一至四级；毛利率降低及低于控制标准的分级按本条原文人工核定。",
+      "《销售项目管理办法》版次1 第44条。相比原始状态，预算、进度、项目组成员等变更幅度超过10%、20%、30%、50%分别对应一至四级；毛利率降低及低于控制标准的分级按本条原文人工核定。",
+      {
+        "cmp": "eq",
+        "left": {
+          "value": true
+        },
+        "right": {
+          "value": true
+        }
+      },
+      true
+    ],
+    [
+      "96f1e66347b4573b929a3d2af1a97c86",
+      "项目规模与分类",
+      "金额以元计：重大≥1000万；中型≥300万且<1000万；小型≥30万且<300万；零星<30万。来源、战略属性、规模、业务类型独立记录。",
+      "《销售项目管理办法》版次1 第2—3条。金额以元计：重大≥1000万；中型≥300万且<1000万；小型≥30万且<300万；零星<30万。来源、战略属性、规模、业务类型独立记录。",
+      {
+        "any": [
+          {
+            "all": [
+              {
+                "cmp": "eq",
+                "left": {
+                  "of": {
+                    "subject": true
+                  },
+                  "prop": "project_scale"
+                },
+                "right": {
+                  "value": "重大"
+                }
+              },
+              {
+                "cmp": "gte",
+                "left": {
+                  "of": {
+                    "subject": true
+                  },
+                  "prop": "project_amount"
+                },
+                "right": {
+                  "value": 10000000
+                }
+              }
+            ]
+          },
+          {
+            "all": [
+              {
+                "cmp": "eq",
+                "left": {
+                  "of": {
+                    "subject": true
+                  },
+                  "prop": "project_scale"
+                },
+                "right": {
+                  "value": "中型"
+                }
+              },
+              {
+                "cmp": "gte",
+                "left": {
+                  "of": {
+                    "subject": true
+                  },
+                  "prop": "project_amount"
+                },
+                "right": {
+                  "value": 3000000
+                }
+              },
+              {
+                "cmp": "lt",
+                "left": {
+                  "of": {
+                    "subject": true
+                  },
+                  "prop": "project_amount"
+                },
+                "right": {
+                  "value": 10000000
+                }
+              }
+            ]
+          },
+          {
+            "all": [
+              {
+                "cmp": "eq",
+                "left": {
+                  "of": {
+                    "subject": true
+                  },
+                  "prop": "project_scale"
+                },
+                "right": {
+                  "value": "小型"
+                }
+              },
+              {
+                "cmp": "gte",
+                "left": {
+                  "of": {
+                    "subject": true
+                  },
+                  "prop": "project_amount"
+                },
+                "right": {
+                  "value": 300000
+                }
+              },
+              {
+                "cmp": "lt",
+                "left": {
+                  "of": {
+                    "subject": true
+                  },
+                  "prop": "project_amount"
+                },
+                "right": {
+                  "value": 3000000
+                }
+              }
+            ]
+          },
+          {
+            "all": [
+              {
+                "cmp": "eq",
+                "left": {
+                  "of": {
+                    "subject": true
+                  },
+                  "prop": "project_scale"
+                },
+                "right": {
+                  "value": "零星"
+                }
+              },
+              {
+                "cmp": "lt",
+                "left": {
+                  "of": {
+                    "subject": true
+                  },
+                  "prop": "project_amount"
+                },
+                "right": {
+                  "value": 300000
+                }
+              }
+            ]
+          }
+        ]
+      },
+      true
+    ],
+    [
+      "9d9b8ccd66be5e899215813945b3e540",
+      "项目复盘和全套文档归档",
+      "决算后经营复盘，重大和典型项目必须复盘；决算后1个月内汇总归档，由办公室验收存档。借阅和涉密资料按制度管理。",
+      "《销售项目管理办法》版次1 第52—55条。决算后经营复盘，重大和典型项目必须复盘；决算后1个月内汇总归档，由办公室验收存档。借阅和涉密资料按制度管理。",
+      {
+        "cmp": "eq",
+        "left": {
+          "value": true
+        },
+        "right": {
+          "value": true
+        }
+      },
+      true
+    ],
+    [
+      "a630f1a0f4cb5bed82f85a94ce4b34a9",
+      "综合风险矩阵：回款",
+      "超计划回款日期1、3、6、9个月未回款分别对应一至四级；金额、日期和分类记录应回溯到合同付款节点。",
+      "《销售项目管理办法》版次1 第44条。超计划回款日期1、3、6、9个月未回款分别对应一至四级；金额、日期和分类记录应回溯到合同付款节点。",
+      {
+        "cmp": "eq",
+        "left": {
+          "value": true
+        },
+        "right": {
+          "value": true
+        }
+      },
+      true
+    ],
+    [
+      "bcee4c2e7d565d58b3b83055229720fe",
+      "分包借款最长90天",
+      "客户未回款而确需加急时，项目经理申请、分管领导审批、财资部支付并挂账；期限不超过90天，回款优先冲抵。",
+      "《销售项目管理办法》版次1 第27条。客户未回款而确需加急时，项目经理申请、分管领导审批、财资部支付并挂账；期限不超过90天，回款优先冲抵。",
+      {
+        "cmp": "lte",
+        "left": {
+          "of": {
+            "subject": true
+          },
+          "prop": "term_days"
+        },
+        "right": {
+          "value": 90
+        }
+      },
+      true
+    ],
+    [
+      "c31cbd19d447549a9ca6134edee25ddf",
+      "项目质量、安全与交付标准",
+      "按合同和规范确定可量化、可核查的验收标准；执行质量、安全、供应链检查与整改复核。执行软件源代码与软件成分、系统运维SLA、涉密等专项要求，记录客户投诉。",
+      "《销售项目管理办法》版次1 第19—22条。按合同和规范确定可量化、可核查的验收标准；执行质量、安全、供应链检查与整改复核。执行软件源代码与软件成分、系统运维SLA、涉密等专项要求，记录客户投诉。",
+      {
+        "cmp": "eq",
+        "left": {
+          "value": true
+        },
+        "right": {
+          "value": true
+        }
+      },
+      true
+    ],
+    [
+      "c8b39e56d8455929ae8ce56780131f65",
+      "项目九维绩效考核",
+      "分支机构开展季度及年度考核，记录制度规定的九维表现及激励追责。",
+      "《销售项目管理办法》版次1 第56—57条。分支机构开展季度及年度考核，记录制度规定的九维表现及激励追责。",
+      {
+        "cmp": "eq",
+        "left": {
+          "value": true
+        },
+        "right": {
+          "value": true
+        }
+      },
+      true
+    ],
+    [
+      "cb9b59a5bdc65bfda1dea6c1dfe334b7",
+      "人工成本分摊双签",
+      "以有效工时及批准单价分摊。项目管理部、企管法务部/经营管理部签字后，于制度规定的次月12日内提交财资部；未经双签不得作为入账依据。",
+      "《销售项目管理办法》版次1 第30—32条。以有效工时及批准单价分摊。项目管理部、企管法务部/经营管理部签字后，于制度规定的次月12日内提交财资部；未经双签不得作为入账依据。",
+      {
+        "all": [
+          {
+            "cmp": "eq",
+            "left": {
+              "of": {
+                "subject": true
+              },
+              "prop": "project_department_signed"
+            },
+            "right": {
+              "value": true
+            }
+          },
+          {
+            "cmp": "eq",
+            "left": {
+              "of": {
+                "subject": true
+              },
+              "prop": "operations_signed"
+            },
+            "right": {
+              "value": true
+            }
+          }
+        ]
+      },
+      true
+    ],
+    [
+      "cc5e53c7e0ef5047a8e013dd5f1a6186",
+      "分包验收、结算与付款审核",
+      "按分包合同验收并结算。未经审核不得提前或超额付款；分包款通常须按客户实际回款进度支付，符合紧急条件时审批借款。",
+      "《销售项目管理办法》版次1 第26—27条。按分包合同验收并结算。未经审核不得提前或超额付款；分包款通常须按客户实际回款进度支付，符合紧急条件时审批借款。",
+      {
+        "cmp": "eq",
+        "left": {
+          "value": true
+        },
+        "right": {
+          "value": true
+        }
+      },
+      true
+    ],
+    [
+      "cf7e8593adb8540aa855dc4777c92f00",
+      "工时填报、审核与报送",
+      "成员每日如实填报，项目经理审核，分支机构每月3日前报上一个完整月份，项目管理部按月复核。",
+      "《销售项目管理办法》版次1 第28—29、31条。成员每日如实填报，项目经理审核，分支机构每月3日前报上一个完整月份，项目管理部按月复核。",
+      {
+        "cmp": "eq",
+        "left": {
+          "value": true
+        },
+        "right": {
+          "value": true
+        }
+      },
+      true
+    ],
+    [
+      "cfb486ec1e1758c7bbe43b1644f3bb5f",
+      "综合风险矩阵：质量与安全",
+      "85≤满意度<90为一级；80≤满意度<85或检查发现保密违规/不符合同技术要求为二级；客户书面投诉或低于80为三级；规定的集中投诉、重大质量事故、重大保密泄密或拒绝验收为四级。",
+      "《销售项目管理办法》版次1 第44条。85≤满意度<90为一级；80≤满意度<85或检查发现保密违规/不符合同技术要求为二级；客户书面投诉或低于80为三级；规定的集中投诉、重大质量事故、重大保密泄密或拒绝验收为四级。",
+      {
+        "cmp": "eq",
+        "left": {
+          "value": true
+        },
+        "right": {
+          "value": true
+        }
+      },
+      true
+    ],
+    [
+      "d8924c0f900b51319f9c834362d93a67",
+      "节点滞后专项预警",
+      "节点滞后比例为（实际已耗工期－计划工期）÷计划工期×100%。按条文的25%、50%、75%分档，分别由项目经理、分支机构、项目管理部、总经理办公会按职责督办；边界重合处保留人工核定。",
+      "《销售项目管理办法》版次1 第15—18条。节点滞后比例为（实际已耗工期－计划工期）÷计划工期×100%。按条文的25%、50%、75%分档，分别由项目经理、分支机构、项目管理部、总经理办公会按职责督办；边界重合处保留人工核定。",
+      {
+        "cmp": "eq",
+        "left": {
+          "value": true
+        },
+        "right": {
+          "value": true
+        }
+      },
+      true
+    ],
+    [
+      "d89fd07adb50596284c50bc7afaee66d",
+      "回款逾期督办及外因举证",
+      "超1个月预警；超3个月报专项催收方案及分支负责人重点推进；超6个月项目管理部督办；超9个月公司层面督办及考核。客户方资金、政策等外因保留书面证据。",
+      "《销售项目管理办法》版次1 第49条。超1个月预警；超3个月报专项催收方案及分支负责人重点推进；超6个月项目管理部督办；超9个月公司层面督办及考核。客户方资金、政策等外因保留书面证据。",
+      {
+        "cmp": "eq",
+        "left": {
+          "value": true
+        },
+        "right": {
+          "value": true
+        }
+      },
+      true
+    ],
+    [
+      "e71ed345f11250df94903e75a5f0c1d9",
+      "正式立项资料与分级审批",
+      "以委托函、中标通知书或生效合同为依据；资料齐全、完成部门评审及按规模分级审批后生成项目编号。涉密项目增加保密审核与定密。",
+      "《销售项目管理办法》版次1 第7—9条。以委托函、中标通知书或生效合同为依据；资料齐全、完成部门评审及按规模分级审批后生成项目编号。涉密项目增加保密审核与定密。",
+      {
+        "cmp": "eq",
+        "left": {
+          "value": true
+        },
+        "right": {
+          "value": true
+        }
+      },
+      true
+    ]
+  ],
+  "processes": [
+    {
+      "modelId": "dae70fe5cfb04c0b97a1c0395f1787fb",
+      "binding": {
+        "ontologyId": "b49dc598f1474027bdecd18edce07220",
+        "ontologyName": "项目管理",
+        "pinnedVersion": "v1",
+        "pinnedContentHash": "sha256:8fe0dd92b0c62c2672a4f6f4d6eb44f475205a6cdb830ceae27643539488c4ce"
+      },
+      "steps": [
+        {
+          "id": "5d087c33d65b5487a3cb3977b66d95f9",
+          "code": "PM.01.01",
+          "name": "商机评估与立项",
+          "trigger": "",
+          "outcome": "销售商机",
+          "roles": [
+            "分支机构",
+            "市场部"
+          ],
+          "inputs": [],
+          "outputs": [
+            "6ba7cfb009495da1b81e4377bbf67d18"
+          ],
+          "ruleIds": [
+            "05730bd92c2c58e396f2a9ee0115c872"
+          ],
+          "decisions": []
+        },
+        {
+          "id": "b9e2ad10ec575152872814125898631a",
+          "code": "PM.01.02",
+          "name": "投标评审与投标",
+          "trigger": "商机立项通过",
+          "outcome": "销售商机",
+          "roles": [
+            "企管法务部/经营管理部",
+            "销售经理",
+            "项目管理部",
+            "财资部",
+            "分支机构",
+            "市场部"
+          ],
+          "inputs": [
+            "6ba7cfb009495da1b81e4377bbf67d18"
+          ],
+          "outputs": [
+            "6ba7cfb009495da1b81e4377bbf67d18"
+          ],
+          "ruleIds": [
+            "05730bd92c2c58e396f2a9ee0115c872"
+          ],
+          "decisions": []
+        },
+        {
+          "id": "0eca7420f32950f5b5fabaddf2b5c580",
+          "code": "PM.01.03",
+          "name": "编制正式立项申请和策划",
+          "trigger": "已取得委托函、中标通知书或生效合同",
+          "outcome": "项目立项申请、项目实施策划及基线",
+          "roles": [
+            "项目经理"
+          ],
+          "inputs": [
+            "281f9e1409805f768146efde2e9af296",
+            "6ba7cfb009495da1b81e4377bbf67d18"
+          ],
+          "outputs": [
+            "02a0fee721125d6d9a0041f3dfa053e1",
+            "65952bf065d35ce39d28f3e3260511ca"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "f319b32e8fe756ed8f6c48ef04858a1b",
+          "code": "PM.01.04",
+          "name": "所在部门审批",
+          "trigger": "立项资料齐全",
+          "outcome": "项目立项申请",
+          "roles": [
+            "分支机构"
+          ],
+          "inputs": [
+            "65952bf065d35ce39d28f3e3260511ca",
+            "02a0fee721125d6d9a0041f3dfa053e1"
+          ],
+          "outputs": [
+            "02a0fee721125d6d9a0041f3dfa053e1"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "653e9ea5dc03576582a296417973f3b9",
+          "code": "PM.01.05",
+          "name": "开展合规、资金与可行性评审",
+          "trigger": "所在部门负责人批准",
+          "outcome": "项目立项申请",
+          "roles": [
+            "企管法务部/经营管理部",
+            "财资部",
+            "项目管理部"
+          ],
+          "inputs": [
+            "02a0fee721125d6d9a0041f3dfa053e1",
+            "65952bf065d35ce39d28f3e3260511ca"
+          ],
+          "outputs": [
+            "02a0fee721125d6d9a0041f3dfa053e1"
+          ],
+          "ruleIds": [
+            "e71ed345f11250df94903e75a5f0c1d9"
+          ],
+          "decisions": []
+        },
+        {
+          "id": "a69a20a95ab557e6979b4fda27b294aa",
+          "code": "PM.01.06",
+          "name": "保密审核及定密",
+          "trigger": "业务评审通过且项目涉密",
+          "outcome": "项目立项申请",
+          "roles": [
+            "办公室（保密办）",
+            "项目管理部"
+          ],
+          "inputs": [
+            "65952bf065d35ce39d28f3e3260511ca",
+            "02a0fee721125d6d9a0041f3dfa053e1"
+          ],
+          "outputs": [
+            "02a0fee721125d6d9a0041f3dfa053e1"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "2dae2a0947455750bb37914b3c692400",
+          "code": "PM.01.07",
+          "name": "ERP 建项与项目编号登记",
+          "trigger": "已取得适用审批权限的正式立项批准",
+          "outcome": "销售项目及正式项目编号",
+          "roles": [
+            "项目管理部",
+            "财资部"
+          ],
+          "inputs": [
+            "65952bf065d35ce39d28f3e3260511ca"
+          ],
+          "outputs": [
+            "418691b0a70450dcb13f2d4f1b44010c"
+          ],
+          "ruleIds": [
+            "2ba09ded94545cdd9f7ead13f67dc473",
+            "96f1e66347b4573b929a3d2af1a97c86"
+          ],
+          "decisions": []
+        },
+        {
+          "id": "12bb52a11a0f58279d13d5747d4c0fe9",
+          "code": "PM.01.08",
+          "name": "审批立项终止",
+          "trigger": "已立项后出现无法实施情形",
+          "outcome": "项目立项申请",
+          "roles": [
+            "项目经理",
+            "财资部",
+            "企管法务部/经营管理部",
+            "项目管理部",
+            "分支机构"
+          ],
+          "inputs": [],
+          "outputs": [
+            "02a0fee721125d6d9a0041f3dfa053e1"
+          ],
+          "ruleIds": [
+            "633e5ba453cf564ba3ba7ccf462dde5b"
+          ],
+          "decisions": []
+        },
+        {
+          "id": "1d8f621fb6345748beb0b2a06908a166",
+          "code": "PM.01.09",
+          "name": "核验非招标正式立项依据",
+          "trigger": "取得委托函或生效合同并适用非招标承接情形",
+          "outcome": "已核验的立项依据",
+          "roles": [
+            "项目经理"
+          ],
+          "inputs": [],
+          "outputs": [],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "9d73b33a422c5562b420b02fd26f829c",
+          "code": "PM.01.10",
+          "name": "确定正式立项审批权限",
+          "trigger": "",
+          "outcome": "",
+          "roles": [
+            "项目管理部"
+          ],
+          "inputs": [],
+          "outputs": [],
+          "ruleIds": [],
+          "decisions": [
+            {
+              "key": "init_authority",
+              "label": "核定后的正式立项审批权限",
+              "options": [
+                "战略性或重大项目",
+                "中小型项目",
+                "其他或另有授权"
+              ],
+              "roleId": "37651897fe45529b8f30429f34246397"
+            }
+          ]
+        },
+        {
+          "id": "46eb230635a65a578a2bb807eae1e89e",
+          "code": "PM.01.11",
+          "name": "总经理审批战略性或重大项目",
+          "trigger": "",
+          "outcome": "",
+          "roles": [
+            "总经理"
+          ],
+          "inputs": [],
+          "outputs": [
+            "02a0fee721125d6d9a0041f3dfa053e1"
+          ],
+          "ruleIds": [],
+          "decisions": [
+            {
+              "key": "init_approval_result",
+              "label": "有权审批人的签批结果",
+              "options": [
+                "批准",
+                "未批准"
+              ],
+              "roleId": "448df5e3574051178b1d32c806b2eedc"
+            }
+          ]
+        },
+        {
+          "id": "29bd451b24915e54a55060dbf6c858df",
+          "code": "PM.01.12",
+          "name": "分管领导审批中小型项目",
+          "trigger": "",
+          "outcome": "",
+          "roles": [
+            "分管领导"
+          ],
+          "inputs": [],
+          "outputs": [
+            "02a0fee721125d6d9a0041f3dfa053e1"
+          ],
+          "ruleIds": [],
+          "decisions": [
+            {
+              "key": "init_approval_result",
+              "label": "有权审批人的签批结果",
+              "options": [
+                "批准",
+                "未批准"
+              ],
+              "roleId": "6680e143dca256adb7759e6199a9b39f"
+            }
+          ]
+        },
+        {
+          "id": "58c805a3470c52eaaacf92f547ee2ae3",
+          "code": "PM.01.13",
+          "name": "核对适用授权并登记签批结果",
+          "trigger": "",
+          "outcome": "",
+          "roles": [
+            "项目管理部"
+          ],
+          "inputs": [],
+          "outputs": [
+            "02a0fee721125d6d9a0041f3dfa053e1"
+          ],
+          "ruleIds": [],
+          "decisions": [
+            {
+              "key": "init_approval_result",
+              "label": "有权审批人的签批结果",
+              "options": [
+                "批准",
+                "未批准"
+              ],
+              "roleId": "37651897fe45529b8f30429f34246397"
+            }
+          ]
+        },
+        {
+          "id": "223f12276542582fa8a13b491d0bf224",
+          "code": "PM.01.14",
+          "name": "立项未通过后终止或重新提报",
+          "trigger": "",
+          "outcome": "",
+          "roles": [
+            "项目经理"
+          ],
+          "inputs": [],
+          "outputs": [
+            "02a0fee721125d6d9a0041f3dfa053e1"
+          ],
+          "ruleIds": [],
+          "decisions": [
+            {
+              "key": "init_resubmission",
+              "label": "本次申请的后续处置",
+              "options": [
+                "补正后重新提报",
+                "停止本次申请"
+              ],
+              "roleId": "a2e80d89e825501d8c360bbc5e0a73f2"
+            }
+          ]
+        },
+        {
+          "id": "03f89cffcbc25a3192c70623041282b2",
+          "code": "PM.01.15",
+          "name": "审定项目规划并确认实施生效",
+          "trigger": "",
+          "outcome": "",
+          "roles": [
+            "项目管理部",
+            "分管领导"
+          ],
+          "inputs": [],
+          "outputs": [
+            "65952bf065d35ce39d28f3e3260511ca"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        }
+      ],
+      "routes": [
+        {
+          "id": "090034827835584b853b17a6363c6e61",
+          "source": "1d8f621fb6345748beb0b2a06908a166",
+          "target": "0eca7420f32950f5b5fabaddf2b5c580",
+          "kind": "advance",
+          "condition": "委托函或生效合同与非招标依据核验有效",
+          "expression": null
+        },
+        {
+          "id": "0d1561394ae456d990e73151f6d3eac0",
+          "source": "5d087c33d65b5487a3cb3977b66d95f9",
+          "target": "b9e2ad10ec575152872814125898631a",
+          "kind": "advance",
+          "condition": "商机立项通过",
+          "expression": null
+        },
+        {
+          "id": "0d2408d8110a5a7ca6210a6edcbcfa63",
+          "source": "9d73b33a422c5562b420b02fd26f829c",
+          "target": "46eb230635a65a578a2bb807eae1e89e",
+          "kind": "branch",
+          "condition": "战略性或重大项目",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "init_authority"
+            },
+            "right": {
+              "value": "战略性或重大项目"
+            }
+          }
+        },
+        {
+          "id": "2263d0bb4a795c3083ec8e184fa758e1",
+          "source": "9d73b33a422c5562b420b02fd26f829c",
+          "target": "58c805a3470c52eaaacf92f547ee2ae3",
+          "kind": "branch",
+          "condition": "其他或另有授权",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "init_authority"
+            },
+            "right": {
+              "value": "其他或另有授权"
+            }
+          }
+        },
+        {
+          "id": "2a225335db515568b523b7ac310eddaf",
+          "source": "29bd451b24915e54a55060dbf6c858df",
+          "target": "2dae2a0947455750bb37914b3c692400",
+          "kind": "branch",
+          "condition": "立项批准",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "init_approval_result"
+            },
+            "right": {
+              "value": "批准"
+            }
+          }
+        },
+        {
+          "id": "4cef4fcd48a152e2936d5719b00bdd74",
+          "source": "0eca7420f32950f5b5fabaddf2b5c580",
+          "target": "f319b32e8fe756ed8f6c48ef04858a1b",
+          "kind": "advance",
+          "condition": "立项资料齐全",
+          "expression": null
+        },
+        {
+          "id": "5424585dcb155a6d8ace7cc3cb54df21",
+          "source": "2dae2a0947455750bb37914b3c692400",
+          "target": "12bb52a11a0f58279d13d5747d4c0fe9",
+          "kind": "branch",
+          "condition": "已立项后出现无法实施情形",
+          "expression": null
+        },
+        {
+          "id": "563c55c4f9ad5cff994659872f5f963d",
+          "source": "58c805a3470c52eaaacf92f547ee2ae3",
+          "target": "2dae2a0947455750bb37914b3c692400",
+          "kind": "branch",
+          "condition": "立项批准",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "init_approval_result"
+            },
+            "right": {
+              "value": "批准"
+            }
+          }
+        },
+        {
+          "id": "5ebd83ed80a456f5a3eb4e1ebeb40a97",
+          "source": "2dae2a0947455750bb37914b3c692400",
+          "target": "03f89cffcbc25a3192c70623041282b2",
+          "kind": "advance",
+          "condition": "正式立项已批准，规划提交审定",
+          "expression": null
+        },
+        {
+          "id": "7999c6c257815198af9904d0ac1b9220",
+          "source": "46eb230635a65a578a2bb807eae1e89e",
+          "target": "223f12276542582fa8a13b491d0bf224",
+          "kind": "branch",
+          "condition": "立项未批准",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "init_approval_result"
+            },
+            "right": {
+              "value": "未批准"
+            }
+          }
+        },
+        {
+          "id": "8d6233dd78875d498e9e5441c2af2811",
+          "source": "653e9ea5dc03576582a296417973f3b9",
+          "target": "a69a20a95ab557e6979b4fda27b294aa",
+          "kind": "branch",
+          "condition": "业务评审通过且项目涉密",
+          "expression": null
+        },
+        {
+          "id": "9851c5ae2b615d259da2a5b5a287e0bd",
+          "source": "58c805a3470c52eaaacf92f547ee2ae3",
+          "target": "223f12276542582fa8a13b491d0bf224",
+          "kind": "branch",
+          "condition": "立项未批准",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "init_approval_result"
+            },
+            "right": {
+              "value": "未批准"
+            }
+          }
+        },
+        {
+          "id": "9ff17be835265dcda487511ce8ae7604",
+          "source": "653e9ea5dc03576582a296417973f3b9",
+          "target": "9d73b33a422c5562b420b02fd26f829c",
+          "kind": "branch",
+          "condition": "业务评审通过且项目非涉密",
+          "expression": null
+        },
+        {
+          "id": "a4849d256cee5e82bbba87fc8b81ed0e",
+          "source": "46eb230635a65a578a2bb807eae1e89e",
+          "target": "2dae2a0947455750bb37914b3c692400",
+          "kind": "branch",
+          "condition": "立项批准",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "init_approval_result"
+            },
+            "right": {
+              "value": "批准"
+            }
+          }
+        },
+        {
+          "id": "b05d73192484555087e9d03b07acc3e0",
+          "source": "29bd451b24915e54a55060dbf6c858df",
+          "target": "223f12276542582fa8a13b491d0bf224",
+          "kind": "branch",
+          "condition": "立项未批准",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "init_approval_result"
+            },
+            "right": {
+              "value": "未批准"
+            }
+          }
+        },
+        {
+          "id": "ba7fecd638ce5adca45cc69ca0c55b9d",
+          "source": "223f12276542582fa8a13b491d0bf224",
+          "target": "0eca7420f32950f5b5fabaddf2b5c580",
+          "kind": "return",
+          "condition": "有权审批决定允许补正并重新提报",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "init_resubmission"
+            },
+            "right": {
+              "value": "补正后重新提报"
+            }
+          }
+        },
+        {
+          "id": "bb8c4d7906f75bceb9fa1e4209dcb81c",
+          "source": "b9e2ad10ec575152872814125898631a",
+          "target": "0eca7420f32950f5b5fabaddf2b5c580",
+          "kind": "advance",
+          "condition": "已取得委托函、中标通知书或生效合同",
+          "expression": null
+        },
+        {
+          "id": "c5d806062c635e93a52248ab0bb0982d",
+          "source": "9d73b33a422c5562b420b02fd26f829c",
+          "target": "29bd451b24915e54a55060dbf6c858df",
+          "kind": "branch",
+          "condition": "中小型项目",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "init_authority"
+            },
+            "right": {
+              "value": "中小型项目"
+            }
+          }
+        },
+        {
+          "id": "d4021ddc2112507d9fa403044278c8e7",
+          "source": "f319b32e8fe756ed8f6c48ef04858a1b",
+          "target": "653e9ea5dc03576582a296417973f3b9",
+          "kind": "advance",
+          "condition": "所在部门负责人批准",
+          "expression": null
+        },
+        {
+          "id": "f65981778fae592389c2c0065f564fe3",
+          "source": "a69a20a95ab557e6979b4fda27b294aa",
+          "target": "9d73b33a422c5562b420b02fd26f829c",
+          "kind": "advance",
+          "condition": "涉密审核及定密审批完成",
+          "expression": null
+        }
+      ],
+      "handoffs": [
+        {
+          "source": "03f89cffcbc25a3192c70623041282b2",
+          "targetModelId": "7c0f68a67994437d8c18d925a64bd154",
+          "artifact": "正式项目编号、已生效实施策划与里程碑",
+          "condition": "正式立项且项目规划已批准生效"
+        },
+        {
+          "source": "03f89cffcbc25a3192c70623041282b2",
+          "targetModelId": "6fee422779e544f087969c791a3fe602",
+          "artifact": "已批准项目实施策划与分包采购需求计划",
+          "condition": "正式立项及项目规划生效，且包含第三方分包或采购需求（第7、9、24条）"
+        },
+        {
+          "source": "2dae2a0947455750bb37914b3c692400",
+          "targetModelId": "f0223682487547249c987b2c5548ada6",
+          "artifact": "投标预算及批准的项目实施策划",
+          "condition": "立项完成，进入成本计划管理"
+        },
+        {
+          "source": "2dae2a0947455750bb37914b3c692400",
+          "targetModelId": "c773b8c803624302984174197fd69fb4",
+          "artifact": "正式项目编号及项目组成员名单",
+          "condition": "正式立项生成项目编号并组建项目组进入实施（第7、28条）"
+        }
+      ]
+    },
+    {
+      "modelId": "626104b5f8ed42bb982631dba230f58a",
+      "binding": {
+        "ontologyId": "b49dc598f1474027bdecd18edce07220",
+        "ontologyName": "项目管理",
+        "pinnedVersion": "v1",
+        "pinnedContentHash": "sha256:8fe0dd92b0c62c2672a4f6f4d6eb44f475205a6cdb830ceae27643539488c4ce"
+      },
+      "steps": [
+        {
+          "id": "f4a3cca6abd25e99958f9da9c37497ec",
+          "code": "PM.02.01",
+          "name": "提出变更并评估影响",
+          "trigger": "",
+          "outcome": "项目变更申请",
+          "roles": [
+            "项目经理"
+          ],
+          "inputs": [
+            "65952bf065d35ce39d28f3e3260511ca",
+            "418691b0a70450dcb13f2d4f1b44010c"
+          ],
+          "outputs": [
+            "7a0f65f0fc695f459ed5b44ed5dbcc87"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "d8acabf490fd55c3a4ff38e887686f0f",
+          "code": "PM.02.02",
+          "name": "判定变更审批等级",
+          "trigger": "",
+          "outcome": "项目变更申请",
+          "roles": [
+            "项目经理"
+          ],
+          "inputs": [
+            "65952bf065d35ce39d28f3e3260511ca",
+            "7a0f65f0fc695f459ed5b44ed5dbcc87"
+          ],
+          "outputs": [
+            "7a0f65f0fc695f459ed5b44ed5dbcc87"
+          ],
+          "ruleIds": [
+            "75c3423424bc5ba69ae940febbb2f130"
+          ],
+          "decisions": []
+        },
+        {
+          "id": "803c4532da795371bdd8cf6a428e1582",
+          "code": "PM.02.03",
+          "name": "一般变更审批与备案",
+          "trigger": "一般变更",
+          "outcome": "项目变更申请",
+          "roles": [
+            "项目管理部",
+            "分支机构"
+          ],
+          "inputs": [
+            "7a0f65f0fc695f459ed5b44ed5dbcc87"
+          ],
+          "outputs": [
+            "7a0f65f0fc695f459ed5b44ed5dbcc87"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "31c0587c1edd5a1496002a9c4659b15d",
+          "code": "PM.02.04",
+          "name": "重要变更会签与审批",
+          "trigger": "重要变更",
+          "outcome": "项目变更申请",
+          "roles": [
+            "分支机构",
+            "项目管理部",
+            "分管领导",
+            "财资部"
+          ],
+          "inputs": [
+            "7a0f65f0fc695f459ed5b44ed5dbcc87"
+          ],
+          "outputs": [
+            "7a0f65f0fc695f459ed5b44ed5dbcc87"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "5986049075625ec680ca2eaa598cad88",
+          "code": "PM.02.05",
+          "name": "重大变更及低毛利专项审批",
+          "trigger": "重大变更",
+          "outcome": "项目变更申请",
+          "roles": [
+            "分管领导",
+            "项目经理",
+            "总经理办公会"
+          ],
+          "inputs": [
+            "7a0f65f0fc695f459ed5b44ed5dbcc87"
+          ],
+          "outputs": [
+            "7a0f65f0fc695f459ed5b44ed5dbcc87"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "5aec3e828fbf5f8e926d908818e5d201",
+          "code": "PM.02.06",
+          "name": "升版项目基线",
+          "trigger": "变更审批完成，且适用的预算及毛利率复审已通过",
+          "outcome": "项目实施策划及基线",
+          "roles": [
+            "项目经理"
+          ],
+          "inputs": [
+            "65952bf065d35ce39d28f3e3260511ca",
+            "7a0f65f0fc695f459ed5b44ed5dbcc87"
+          ],
+          "outputs": [
+            "65952bf065d35ce39d28f3e3260511ca"
+          ],
+          "ruleIds": [
+            "3e4890fbf824599c8091423ade418797"
+          ],
+          "decisions": []
+        },
+        {
+          "id": "a45ba6f1e0c55fbba978abff89764625",
+          "code": "PM.02.07",
+          "name": "办理合同补充协议",
+          "trigger": "涉及合同变更",
+          "outcome": "项目销售合同",
+          "roles": [
+            "项目经理",
+            "企管法务部/经营管理部",
+            "客户方"
+          ],
+          "inputs": [
+            "281f9e1409805f768146efde2e9af296",
+            "7a0f65f0fc695f459ed5b44ed5dbcc87"
+          ],
+          "outputs": [
+            "281f9e1409805f768146efde2e9af296"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "d4a5ba7137d15957b15b0bfeb7df76a5",
+          "code": "PM.02.08",
+          "name": "通知并归档变更材料",
+          "trigger": "无需办理补充协议；补充协议办理完成",
+          "outcome": "项目复盘与资料归档",
+          "roles": [
+            "项目经理"
+          ],
+          "inputs": [
+            "7a0f65f0fc695f459ed5b44ed5dbcc87",
+            "65952bf065d35ce39d28f3e3260511ca"
+          ],
+          "outputs": [
+            "f8d335341b7c507c9036b57ed6bce51d"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "b22f5611c68057f5bc2f0e89d9d7b83d",
+          "code": "PM.02.09",
+          "name": "核对预算调整是否引起项目毛利率变动",
+          "trigger": "",
+          "outcome": "",
+          "roles": [
+            "项目经理",
+            "财资部"
+          ],
+          "inputs": [
+            "7a0f65f0fc695f459ed5b44ed5dbcc87",
+            "65952bf065d35ce39d28f3e3260511ca"
+          ],
+          "outputs": [
+            "7a0f65f0fc695f459ed5b44ed5dbcc87"
+          ],
+          "ruleIds": [],
+          "decisions": [
+            {
+              "key": "change_margin_impact",
+              "label": "预算调整是否导致毛利率变动",
+              "options": [
+                "是，按立项流程复审",
+                "否，沿用当前变更审批结果",
+                "证据待核对"
+              ],
+              "roleId": "4b1992ec424a57fb972d1a9343336843"
+            }
+          ]
+        },
+        {
+          "id": "ae1a84ac0bcc552ca410c6d2581c3d7a",
+          "code": "PM.02.10",
+          "name": "参照立项流程复审预算及毛利率变更",
+          "trigger": "",
+          "outcome": "",
+          "roles": [
+            "企管法务部/经营管理部",
+            "分管领导",
+            "分支机构",
+            "财资部",
+            "项目管理部",
+            "总经理"
+          ],
+          "inputs": [
+            "7a0f65f0fc695f459ed5b44ed5dbcc87",
+            "65952bf065d35ce39d28f3e3260511ca"
+          ],
+          "outputs": [
+            "7a0f65f0fc695f459ed5b44ed5dbcc87"
+          ],
+          "ruleIds": [],
+          "decisions": [
+            {
+              "key": "change_reapproval_result",
+              "label": "适用立项审批流程的签批结果",
+              "options": [
+                "批准",
+                "退回补正"
+              ],
+              "roleId": "37651897fe45529b8f30429f34246397"
+            }
+          ]
+        }
+      ],
+      "routes": [
+        {
+          "id": "0fe856c215de555bb8bf66fd5e4d4eda",
+          "source": "ae1a84ac0bcc552ca410c6d2581c3d7a",
+          "target": "5aec3e828fbf5f8e926d908818e5d201",
+          "kind": "branch",
+          "condition": "适用权限的复审通过",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "change_reapproval_result"
+            },
+            "right": {
+              "value": "批准"
+            }
+          }
+        },
+        {
+          "id": "1282d8566ce352dda1bd5d18aafe21e7",
+          "source": "31c0587c1edd5a1496002a9c4659b15d",
+          "target": "b22f5611c68057f5bc2f0e89d9d7b83d",
+          "kind": "advance",
+          "condition": "重要变更会签并审批通过",
+          "expression": null
+        },
+        {
+          "id": "288f598562705897a60703724cea3623",
+          "source": "b22f5611c68057f5bc2f0e89d9d7b83d",
+          "target": "5aec3e828fbf5f8e926d908818e5d201",
+          "kind": "branch",
+          "condition": "已核实无需参照立项流程另行复审",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "change_margin_impact"
+            },
+            "right": {
+              "value": "否，沿用当前变更审批结果"
+            }
+          }
+        },
+        {
+          "id": "3b235bf23c7c565cb13aaf96ca8e478a",
+          "source": "803c4532da795371bdd8cf6a428e1582",
+          "target": "b22f5611c68057f5bc2f0e89d9d7b83d",
+          "kind": "advance",
+          "condition": "一般变更获批",
+          "expression": null
+        },
+        {
+          "id": "42203b1a80795cebaeca21f3e4658ab0",
+          "source": "d8acabf490fd55c3a4ff38e887686f0f",
+          "target": "5986049075625ec680ca2eaa598cad88",
+          "kind": "branch",
+          "condition": "重大变更",
+          "expression": null
+        },
+        {
+          "id": "45bbe15e01a451578ee49a74a332d9f5",
+          "source": "5986049075625ec680ca2eaa598cad88",
+          "target": "b22f5611c68057f5bc2f0e89d9d7b83d",
+          "kind": "advance",
+          "condition": "重大变更及适用的低毛利专项审批通过",
+          "expression": null
+        },
+        {
+          "id": "570380f682ca50338a24634694844f94",
+          "source": "f4a3cca6abd25e99958f9da9c37497ec",
+          "target": "d8acabf490fd55c3a4ff38e887686f0f",
+          "kind": "advance",
+          "condition": "",
+          "expression": null
+        },
+        {
+          "id": "5d9c468797a05c579647e93397a1da83",
+          "source": "d8acabf490fd55c3a4ff38e887686f0f",
+          "target": "31c0587c1edd5a1496002a9c4659b15d",
+          "kind": "branch",
+          "condition": "重要变更",
+          "expression": null
+        },
+        {
+          "id": "667cb065c48153e49594042a38a4771d",
+          "source": "b22f5611c68057f5bc2f0e89d9d7b83d",
+          "target": "ae1a84ac0bcc552ca410c6d2581c3d7a",
+          "kind": "branch",
+          "condition": "预算调整已导致毛利率变动",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "change_margin_impact"
+            },
+            "right": {
+              "value": "是，按立项流程复审"
+            }
+          }
+        },
+        {
+          "id": "85ba2a2715df5137bcbbc770ea7646a9",
+          "source": "d8acabf490fd55c3a4ff38e887686f0f",
+          "target": "803c4532da795371bdd8cf6a428e1582",
+          "kind": "branch",
+          "condition": "一般变更",
+          "expression": null
+        },
+        {
+          "id": "860d6948400c5d12a004af77b1b01691",
+          "source": "ae1a84ac0bcc552ca410c6d2581c3d7a",
+          "target": "f4a3cca6abd25e99958f9da9c37497ec",
+          "kind": "return",
+          "condition": "复审退回，补充变更影响及凭据",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "change_reapproval_result"
+            },
+            "right": {
+              "value": "退回补正"
+            }
+          }
+        },
+        {
+          "id": "8aca3dee277f53c09e513cdb3cb9b9f7",
+          "source": "a45ba6f1e0c55fbba978abff89764625",
+          "target": "d4a5ba7137d15957b15b0bfeb7df76a5",
+          "kind": "advance",
+          "condition": "补充协议办理完成",
+          "expression": null
+        },
+        {
+          "id": "a403b69fa5fb579a8a5b59c1ae8ce6c1",
+          "source": "5aec3e828fbf5f8e926d908818e5d201",
+          "target": "a45ba6f1e0c55fbba978abff89764625",
+          "kind": "branch",
+          "condition": "涉及合同变更",
+          "expression": null
+        },
+        {
+          "id": "f7b98b15bf965885b5f9396dd698d74f",
+          "source": "5aec3e828fbf5f8e926d908818e5d201",
+          "target": "d4a5ba7137d15957b15b0bfeb7df76a5",
+          "kind": "branch",
+          "condition": "无需办理补充协议",
+          "expression": null
+        }
+      ],
+      "handoffs": [
+        {
+          "source": "d8acabf490fd55c3a4ff38e887686f0f",
+          "targetModelId": "4cada66f7ff64db795a2794ae0cc1c01",
+          "artifact": "变更幅度及毛利变动风险评估记录",
+          "condition": "预算/进度/人员变更幅度超过10%/20%/30%/50%或变更后毛利率下降（第44条）"
+        },
+        {
+          "source": "5aec3e828fbf5f8e926d908818e5d201",
+          "targetModelId": "6fee422779e544f087969c791a3fe602",
+          "artifact": "升版后的项目基线与分包变更批复",
+          "condition": "变更审批通过且涉及分包范围、进度或付款调整（第13、26条）"
+        },
+        {
+          "source": "5aec3e828fbf5f8e926d908818e5d201",
+          "targetModelId": "7c0f68a67994437d8c18d925a64bd154",
+          "artifact": "批准后的进度基线",
+          "condition": "变更审批通过并升版"
+        },
+        {
+          "source": "5aec3e828fbf5f8e926d908818e5d201",
+          "targetModelId": "f0223682487547249c987b2c5548ada6",
+          "artifact": "批准后的成本预算与计划",
+          "condition": "变更涉及成本或收入计划"
+        }
+      ]
+    },
+    {
+      "modelId": "7c0f68a67994437d8c18d925a64bd154",
+      "binding": {
+        "ontologyId": "b49dc598f1474027bdecd18edce07220",
+        "ontologyName": "项目管理",
+        "pinnedVersion": "v1",
+        "pinnedContentHash": "sha256:8fe0dd92b0c62c2672a4f6f4d6eb44f475205a6cdb830ceae27643539488c4ce"
+      },
+      "steps": [
+        {
+          "id": "4c5276b740f65125afbfe5badee4c61d",
+          "code": "PM.03.01",
+          "name": "拆解里程碑和任务计划",
+          "trigger": "",
+          "outcome": "项目里程碑及进度",
+          "roles": [
+            "项目经理"
+          ],
+          "inputs": [
+            "65952bf065d35ce39d28f3e3260511ca"
+          ],
+          "outputs": [
+            "56b243aae7f052ef8e5e23dc23533f2c"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "3f489d91a1ca51499d298a5213ac8316",
+          "code": "PM.03.02",
+          "name": "每日同步实际进展",
+          "trigger": "",
+          "outcome": "项目里程碑及进度",
+          "roles": [
+            "项目组成员"
+          ],
+          "inputs": [
+            "56b243aae7f052ef8e5e23dc23533f2c"
+          ],
+          "outputs": [
+            "56b243aae7f052ef8e5e23dc23533f2c"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "29acaf1cc8295881a5236540408302bb",
+          "code": "PM.03.03",
+          "name": "每周汇总进度台账",
+          "trigger": "到周汇总周期",
+          "outcome": "项目里程碑及进度",
+          "roles": [
+            "项目经理"
+          ],
+          "inputs": [
+            "56b243aae7f052ef8e5e23dc23533f2c"
+          ],
+          "outputs": [
+            "56b243aae7f052ef8e5e23dc23533f2c"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "b1488ebd40dc5846a40648458f7f25df",
+          "code": "PM.03.04",
+          "name": "月度进度复盘",
+          "trigger": "到月复盘周期",
+          "outcome": "项目风险及整改记录",
+          "roles": [
+            "项目经理",
+            "分支机构"
+          ],
+          "inputs": [
+            "56b243aae7f052ef8e5e23dc23533f2c"
+          ],
+          "outputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "ruleIds": [
+            "d8924c0f900b51319f9c834362d93a67"
+          ],
+          "decisions": []
+        },
+        {
+          "id": "fff4ea1dd601578bbac4aeb5d057d3f9",
+          "code": "PM.03.05",
+          "name": "检查质量、安全和供应链",
+          "trigger": "抽查、客户投诉或质量安全事件触发",
+          "outcome": "项目风险及整改记录",
+          "roles": [
+            "项目经理",
+            "项目管理部"
+          ],
+          "inputs": [
+            "56b243aae7f052ef8e5e23dc23533f2c",
+            "65952bf065d35ce39d28f3e3260511ca"
+          ],
+          "outputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "ruleIds": [
+            "c31cbd19d447549a9ca6134edee25ddf"
+          ],
+          "decisions": []
+        },
+        {
+          "id": "668abbdd1d885990b4801d36d578e8e6",
+          "code": "PM.03.06",
+          "name": "分级纠偏及缺陷整改",
+          "trigger": "发现进度滞后；发现缺陷或风险",
+          "outcome": "项目风险及整改记录",
+          "roles": [
+            "项目管理部",
+            "分支机构",
+            "项目经理"
+          ],
+          "inputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "outputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "d38de00f198752ffb7e19bc6c07c98c5",
+          "code": "PM.03.07",
+          "name": "复核整改结果",
+          "trigger": "已提交整改证据",
+          "outcome": "项目风险及整改记录",
+          "roles": [
+            "项目管理部",
+            "项目经理"
+          ],
+          "inputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf",
+            "56b243aae7f052ef8e5e23dc23533f2c"
+          ],
+          "outputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "e5d374cb6aaf55a5af578e6239b5fc68",
+          "code": "PM.03.08",
+          "name": "核定第17条进度滞后专项预警等级",
+          "trigger": "",
+          "outcome": "",
+          "roles": [
+            "项目经理",
+            "项目管理部"
+          ],
+          "inputs": [
+            "56b243aae7f052ef8e5e23dc23533f2c"
+          ],
+          "outputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "ruleIds": [
+            "d8924c0f900b51319f9c834362d93a67"
+          ],
+          "decisions": [
+            {
+              "key": "schedule_notice_tier",
+              "label": "已核定的第17条专项预警档位",
+              "options": [
+                "蓝色",
+                "黄色",
+                "橙色",
+                "红色",
+                "临界值待核定"
+              ],
+              "roleId": "a2e80d89e825501d8c360bbc5e0a73f2"
+            }
+          ]
+        },
+        {
+          "id": "77dc85b671335a50839700c662b4b091",
+          "code": "PM.03.09",
+          "name": "蓝色进度预警与项目经理整改",
+          "trigger": "",
+          "outcome": "",
+          "roles": [
+            "项目经理"
+          ],
+          "inputs": [
+            "56b243aae7f052ef8e5e23dc23533f2c",
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "outputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "f6d3126c781152acadc4496eaa7b6ddb",
+          "code": "PM.03.10",
+          "name": "黄色进度预警与分支机构督办",
+          "trigger": "",
+          "outcome": "",
+          "roles": [
+            "分支机构",
+            "项目经理"
+          ],
+          "inputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf",
+            "56b243aae7f052ef8e5e23dc23533f2c"
+          ],
+          "outputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "df649b91cc5754a9a6d4c0fc89c36f48",
+          "code": "PM.03.11",
+          "name": "橙色进度预警与专项督办",
+          "trigger": "",
+          "outcome": "",
+          "roles": [
+            "分管领导",
+            "项目管理部"
+          ],
+          "inputs": [
+            "56b243aae7f052ef8e5e23dc23533f2c",
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "outputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "2f94f2bd4ba251c3b644719a9edcf6d3",
+          "code": "PM.03.12",
+          "name": "红色进度预警与总经理办公会督办",
+          "trigger": "",
+          "outcome": "",
+          "roles": [
+            "项目经理",
+            "总经理办公会"
+          ],
+          "inputs": [
+            "56b243aae7f052ef8e5e23dc23533f2c",
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "outputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "85cd4b6b473258a798e1f888a42b6e3f",
+          "code": "PM.03.13",
+          "name": "核实进度预警临界值口径",
+          "trigger": "",
+          "outcome": "",
+          "roles": [
+            "项目管理部"
+          ],
+          "inputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf",
+            "56b243aae7f052ef8e5e23dc23533f2c"
+          ],
+          "outputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        }
+      ],
+      "routes": [
+        {
+          "id": "1eefd50b729f567882a075a67cf959fa",
+          "source": "d38de00f198752ffb7e19bc6c07c98c5",
+          "target": "668abbdd1d885990b4801d36d578e8e6",
+          "kind": "return",
+          "condition": "复核未通过",
+          "expression": null
+        },
+        {
+          "id": "3dd8f23efa4f52ec8fe43f308e0548bd",
+          "source": "b1488ebd40dc5846a40648458f7f25df",
+          "target": "3f489d91a1ca51499d298a5213ac8316",
+          "kind": "return",
+          "condition": "进度无滞后，继续按周期跟踪",
+          "expression": null
+        },
+        {
+          "id": "48f9a902106d58d380b28f8ba6a7307d",
+          "source": "e5d374cb6aaf55a5af578e6239b5fc68",
+          "target": "77dc85b671335a50839700c662b4b091",
+          "kind": "branch",
+          "condition": "已核定为蓝色",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "schedule_notice_tier"
+            },
+            "right": {
+              "value": "蓝色"
+            }
+          }
+        },
+        {
+          "id": "5529fabbf57a5e569fb2d3511a88851f",
+          "source": "b1488ebd40dc5846a40648458f7f25df",
+          "target": "e5d374cb6aaf55a5af578e6239b5fc68",
+          "kind": "branch",
+          "condition": "发现进度滞后，进入第17条专项预警判档",
+          "expression": null
+        },
+        {
+          "id": "57815a44cc485f3cb0e2e1a2a65b6309",
+          "source": "fff4ea1dd601578bbac4aeb5d057d3f9",
+          "target": "668abbdd1d885990b4801d36d578e8e6",
+          "kind": "branch",
+          "condition": "发现缺陷或风险",
+          "expression": null
+        },
+        {
+          "id": "691813a3e75d50c08970c1c2971fad42",
+          "source": "29acaf1cc8295881a5236540408302bb",
+          "target": "b1488ebd40dc5846a40648458f7f25df",
+          "kind": "advance",
+          "condition": "到月复盘周期",
+          "expression": null
+        },
+        {
+          "id": "6fd8b847feb451a0a998fe359a6ef972",
+          "source": "f6d3126c781152acadc4496eaa7b6ddb",
+          "target": "668abbdd1d885990b4801d36d578e8e6",
+          "kind": "advance",
+          "condition": "按本级督办要求落实纠偏",
+          "expression": null
+        },
+        {
+          "id": "741601a20d8d53d7bcaa883deaa2b6fa",
+          "source": "668abbdd1d885990b4801d36d578e8e6",
+          "target": "d38de00f198752ffb7e19bc6c07c98c5",
+          "kind": "advance",
+          "condition": "已提交整改证据",
+          "expression": null
+        },
+        {
+          "id": "7f062c2d8dbf546bbc9f6a207be3dabb",
+          "source": "3f489d91a1ca51499d298a5213ac8316",
+          "target": "fff4ea1dd601578bbac4aeb5d057d3f9",
+          "kind": "branch",
+          "condition": "抽查、客户投诉或质量安全事件触发",
+          "expression": null
+        },
+        {
+          "id": "85668361280e5e5c95ae5e614264b423",
+          "source": "4c5276b740f65125afbfe5badee4c61d",
+          "target": "3f489d91a1ca51499d298a5213ac8316",
+          "kind": "advance",
+          "condition": "",
+          "expression": null
+        },
+        {
+          "id": "8fc9a5155cc15ba283a0ee1d3de08986",
+          "source": "d38de00f198752ffb7e19bc6c07c98c5",
+          "target": "3f489d91a1ca51499d298a5213ac8316",
+          "kind": "return",
+          "condition": "复核通过，继续监控",
+          "expression": null
+        },
+        {
+          "id": "a5492c0028bf5fb18cf1c1bacc89f1ee",
+          "source": "e5d374cb6aaf55a5af578e6239b5fc68",
+          "target": "2f94f2bd4ba251c3b644719a9edcf6d3",
+          "kind": "branch",
+          "condition": "已核定为红色",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "schedule_notice_tier"
+            },
+            "right": {
+              "value": "红色"
+            }
+          }
+        },
+        {
+          "id": "b8cbc7c422615bf393009f7f6d0e11f0",
+          "source": "29acaf1cc8295881a5236540408302bb",
+          "target": "3f489d91a1ca51499d298a5213ac8316",
+          "kind": "return",
+          "condition": "进入下一周记录周期",
+          "expression": null
+        },
+        {
+          "id": "c3d94a1500665563b9cd62e812c291ad",
+          "source": "df649b91cc5754a9a6d4c0fc89c36f48",
+          "target": "668abbdd1d885990b4801d36d578e8e6",
+          "kind": "advance",
+          "condition": "按本级督办要求落实纠偏",
+          "expression": null
+        },
+        {
+          "id": "c9184446970e5d68b9c4a948ea71466a",
+          "source": "e5d374cb6aaf55a5af578e6239b5fc68",
+          "target": "85cd4b6b473258a798e1f888a42b6e3f",
+          "kind": "branch",
+          "condition": "临界值落在重叠表述，需要归口核定",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "schedule_notice_tier"
+            },
+            "right": {
+              "value": "临界值待核定"
+            }
+          }
+        },
+        {
+          "id": "cca2ec2768a45a19872e331106ddab5c",
+          "source": "e5d374cb6aaf55a5af578e6239b5fc68",
+          "target": "df649b91cc5754a9a6d4c0fc89c36f48",
+          "kind": "branch",
+          "condition": "已核定为橙色",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "schedule_notice_tier"
+            },
+            "right": {
+              "value": "橙色"
+            }
+          }
+        },
+        {
+          "id": "d539e4e8a7f450c2a3b07648a996c11e",
+          "source": "e5d374cb6aaf55a5af578e6239b5fc68",
+          "target": "f6d3126c781152acadc4496eaa7b6ddb",
+          "kind": "branch",
+          "condition": "已核定为黄色",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "schedule_notice_tier"
+            },
+            "right": {
+              "value": "黄色"
+            }
+          }
+        },
+        {
+          "id": "e24b1e9721885ad485ab039077222ae5",
+          "source": "77dc85b671335a50839700c662b4b091",
+          "target": "668abbdd1d885990b4801d36d578e8e6",
+          "kind": "advance",
+          "condition": "按本级督办要求落实纠偏",
+          "expression": null
+        },
+        {
+          "id": "e98587dcecb8532eb121b0307f3872c1",
+          "source": "85cd4b6b473258a798e1f888a42b6e3f",
+          "target": "e5d374cb6aaf55a5af578e6239b5fc68",
+          "kind": "return",
+          "condition": "归口已确认适用档位",
+          "expression": null
+        },
+        {
+          "id": "ecab7f4fcb4e5aaa870ebb92a78afc26",
+          "source": "3f489d91a1ca51499d298a5213ac8316",
+          "target": "29acaf1cc8295881a5236540408302bb",
+          "kind": "advance",
+          "condition": "到周汇总周期",
+          "expression": null
+        },
+        {
+          "id": "f65f68e262ee546f81c3fd968f66b208",
+          "source": "2f94f2bd4ba251c3b644719a9edcf6d3",
+          "target": "668abbdd1d885990b4801d36d578e8e6",
+          "kind": "advance",
+          "condition": "按本级督办要求落实纠偏",
+          "expression": null
+        }
+      ],
+      "handoffs": [
+        {
+          "source": "fff4ea1dd601578bbac4aeb5d057d3f9",
+          "targetModelId": "89863901c8784d79a8197312e1eeae7b",
+          "artifact": "重大质量、安全事件记录",
+          "condition": "触发突发事件管理"
+        },
+        {
+          "source": "b1488ebd40dc5846a40648458f7f25df",
+          "targetModelId": "4cada66f7ff64db795a2794ae0cc1c01",
+          "artifact": "进度偏差和整改证据",
+          "condition": "发现符合综合风险矩阵的延期"
+        },
+        {
+          "source": "d38de00f198752ffb7e19bc6c07c98c5",
+          "targetModelId": "718e23ff813a411a91ded276c2ebcd92",
+          "artifact": "交付成果与整改复核证据",
+          "condition": "满足验收前提"
+        }
+      ]
+    },
+    {
+      "modelId": "6fee422779e544f087969c791a3fe602",
+      "binding": {
+        "ontologyId": "b49dc598f1474027bdecd18edce07220",
+        "ontologyName": "项目管理",
+        "pinnedVersion": "v1",
+        "pinnedContentHash": "sha256:8fe0dd92b0c62c2672a4f6f4d6eb44f475205a6cdb830ceae27643539488c4ce"
+      },
+      "steps": [
+        {
+          "id": "ebd02816e8de5ac09f31c75c1be00c77",
+          "code": "PM.04.01",
+          "name": "编制分包需求与审批",
+          "trigger": "",
+          "outcome": "项目分包合同及验收",
+          "roles": [
+            "分支机构",
+            "项目经理"
+          ],
+          "inputs": [
+            "65952bf065d35ce39d28f3e3260511ca",
+            "281f9e1409805f768146efde2e9af296"
+          ],
+          "outputs": [
+            "9e53864c2fb15554aa9050b54719a9a3"
+          ],
+          "ruleIds": [
+            "479da1c325395b9ea5a56f0fc88e3f0b"
+          ],
+          "decisions": []
+        },
+        {
+          "id": "2d00bdf728665b9e91689342ba39a56b",
+          "code": "PM.04.02",
+          "name": "供应商准入与招采",
+          "trigger": "分包需求已批准",
+          "outcome": "项目分包合同及验收",
+          "roles": [
+            "集采中心"
+          ],
+          "inputs": [
+            "9e53864c2fb15554aa9050b54719a9a3"
+          ],
+          "outputs": [
+            "9e53864c2fb15554aa9050b54719a9a3"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "11b9f842226f51cb9fad9abc922e8624",
+          "code": "PM.04.03",
+          "name": "核验进场条件及跟踪履约",
+          "trigger": "准入及招采完成",
+          "outcome": "项目分包合同及验收",
+          "roles": [
+            "项目经理"
+          ],
+          "inputs": [
+            "9e53864c2fb15554aa9050b54719a9a3"
+          ],
+          "outputs": [
+            "9e53864c2fb15554aa9050b54719a9a3"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "9d7a8e0a0e9f53b986f7ecf88b378081",
+          "code": "PM.04.04",
+          "name": "分包交付验收",
+          "trigger": "分包交付完成",
+          "outcome": "项目分包合同及验收",
+          "roles": [
+            "项目经理"
+          ],
+          "inputs": [
+            "9e53864c2fb15554aa9050b54719a9a3"
+          ],
+          "outputs": [
+            "9e53864c2fb15554aa9050b54719a9a3"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "25121df3535b5039b5446327d69635b9",
+          "code": "PM.04.05",
+          "name": "跟踪分包整改",
+          "trigger": "验收未通过",
+          "outcome": "项目分包合同及验收",
+          "roles": [
+            "项目经理"
+          ],
+          "inputs": [
+            "9e53864c2fb15554aa9050b54719a9a3"
+          ],
+          "outputs": [
+            "9e53864c2fb15554aa9050b54719a9a3"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "ca46840efa075abc9b3d46e8ecdf970e",
+          "code": "PM.04.06",
+          "name": "审核分包结算和合同付款节点",
+          "trigger": "验收合格",
+          "outcome": "项目分包合同及验收",
+          "roles": [
+            "财资部",
+            "项目经理"
+          ],
+          "inputs": [
+            "6cd1ab038a59589e9f1928c3522e067e",
+            "9e53864c2fb15554aa9050b54719a9a3"
+          ],
+          "outputs": [
+            "9e53864c2fb15554aa9050b54719a9a3"
+          ],
+          "ruleIds": [
+            "cc5e53c7e0ef5047a8e013dd5f1a6186"
+          ],
+          "decisions": [
+            {
+              "key": "subcontract_payment_path",
+              "label": "依据客户回款及付款紧迫性确认处置",
+              "options": [
+                "已有对应回款",
+                "未回款且确需加急",
+                "未回款且可等待"
+              ],
+              "roleId": "4b1992ec424a57fb972d1a9343336843"
+            }
+          ]
+        },
+        {
+          "id": "9ece661434cf57a4a67df8433bea997a",
+          "code": "PM.04.07",
+          "name": "按实际回款进度支付分包款",
+          "trigger": "客户已有对应回款",
+          "outcome": "项目分包合同及验收",
+          "roles": [
+            "财资部"
+          ],
+          "inputs": [
+            "6cd1ab038a59589e9f1928c3522e067e",
+            "9e53864c2fb15554aa9050b54719a9a3"
+          ],
+          "outputs": [
+            "9e53864c2fb15554aa9050b54719a9a3"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "cb6feefd57be5ed2be5b2117b2feef16",
+          "code": "PM.04.08",
+          "name": "提出并审批紧急借款",
+          "trigger": "尚未回款且确需加急支付",
+          "outcome": "项目分包借款",
+          "roles": [
+            "分管领导",
+            "项目经理"
+          ],
+          "inputs": [
+            "9e53864c2fb15554aa9050b54719a9a3"
+          ],
+          "outputs": [
+            "5de5139dd53252ae81f7e57a99abf8f4"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "2078d9068a805ec7ad6dfd723e9aac6c",
+          "code": "PM.04.09",
+          "name": "支付分包款并挂借款账",
+          "trigger": "借款审批通过",
+          "outcome": "项目分包借款",
+          "roles": [
+            "财资部"
+          ],
+          "inputs": [
+            "5de5139dd53252ae81f7e57a99abf8f4",
+            "9e53864c2fb15554aa9050b54719a9a3"
+          ],
+          "outputs": [
+            "5de5139dd53252ae81f7e57a99abf8f4"
+          ],
+          "ruleIds": [
+            "bcee4c2e7d565d58b3b83055229720fe"
+          ],
+          "decisions": []
+        },
+        {
+          "id": "5d0ceecbfb815d3f918f2c8e03da4b4e",
+          "code": "PM.04.10",
+          "name": "客户回款后冲抵借款",
+          "trigger": "客户回款到账",
+          "outcome": "项目分包借款",
+          "roles": [
+            "财资部"
+          ],
+          "inputs": [
+            "5de5139dd53252ae81f7e57a99abf8f4",
+            "6cd1ab038a59589e9f1928c3522e067e"
+          ],
+          "outputs": [
+            "5de5139dd53252ae81f7e57a99abf8f4"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "b705f809e2425af899870c23490b2378",
+          "code": "PM.04.11",
+          "name": "等待客户回款并复核应付款",
+          "trigger": "",
+          "outcome": "",
+          "roles": [
+            "财资部",
+            "项目经理"
+          ],
+          "inputs": [
+            "6cd1ab038a59589e9f1928c3522e067e",
+            "9e53864c2fb15554aa9050b54719a9a3",
+            "83964125460d5db59dab2bb4476b15a1"
+          ],
+          "outputs": [],
+          "ruleIds": [
+            "cc5e53c7e0ef5047a8e013dd5f1a6186"
+          ],
+          "decisions": []
+        },
+        {
+          "id": "3d93fbc9b6f759c8a5f023db4bf3cf4f",
+          "code": "PM.04.12",
+          "name": "开展分包履约评价和等级记录",
+          "trigger": "达到履约评价节点或掌握需要评价的分包履约事实",
+          "outcome": "",
+          "roles": [
+            "分支机构",
+            "项目管理部"
+          ],
+          "inputs": [
+            "9e53864c2fb15554aa9050b54719a9a3"
+          ],
+          "outputs": [
+            "9e53864c2fb15554aa9050b54719a9a3"
+          ],
+          "ruleIds": [],
+          "decisions": [
+            {
+              "key": "subcontract_breach",
+              "label": "履约评价后的违约认定",
+              "options": [
+                "严重违约",
+                "其他评价结果"
+              ],
+              "roleId": "37651897fe45529b8f30429f34246397"
+            }
+          ]
+        },
+        {
+          "id": "42c1f83fb8945cbaa4cf346d375457c6",
+          "code": "PM.04.13",
+          "name": "按照合同处理严重分包违约",
+          "trigger": "",
+          "outcome": "",
+          "roles": [
+            "项目管理部",
+            "分支机构",
+            "集采中心",
+            "项目经理"
+          ],
+          "inputs": [
+            "281f9e1409805f768146efde2e9af296",
+            "9e53864c2fb15554aa9050b54719a9a3"
+          ],
+          "outputs": [
+            "9e53864c2fb15554aa9050b54719a9a3",
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        }
+      ],
+      "routes": [
+        {
+          "id": "10c0c8d0d0a158289682dfc5512e043f",
+          "source": "25121df3535b5039b5446327d69635b9",
+          "target": "9d7a8e0a0e9f53b986f7ecf88b378081",
+          "kind": "return",
+          "condition": "整改完成后复验",
+          "expression": null
+        },
+        {
+          "id": "1a162bce9b085265a8c7a6e46a330c59",
+          "source": "ca46840efa075abc9b3d46e8ecdf970e",
+          "target": "cb6feefd57be5ed2be5b2117b2feef16",
+          "kind": "branch",
+          "condition": "客户未回款且供应商确需加急支付",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "subcontract_payment_path"
+            },
+            "right": {
+              "value": "未回款且确需加急"
+            }
+          }
+        },
+        {
+          "id": "3c47d1ad7a71554089db11d81768faac",
+          "source": "b705f809e2425af899870c23490b2378",
+          "target": "ca46840efa075abc9b3d46e8ecdf970e",
+          "kind": "return",
+          "condition": "取得新的对应回款证据，重新审核",
+          "expression": null
+        },
+        {
+          "id": "3cb3afa6972f53289a4360bbf41087d0",
+          "source": "ebd02816e8de5ac09f31c75c1be00c77",
+          "target": "2d00bdf728665b9e91689342ba39a56b",
+          "kind": "advance",
+          "condition": "分包需求已批准",
+          "expression": null
+        },
+        {
+          "id": "5f6d5e0790cc5112a127617e0b81d226",
+          "source": "2d00bdf728665b9e91689342ba39a56b",
+          "target": "11b9f842226f51cb9fad9abc922e8624",
+          "kind": "advance",
+          "condition": "准入及招采完成",
+          "expression": null
+        },
+        {
+          "id": "891f9b4a0c0d58898a678e5e2314fd9d",
+          "source": "2078d9068a805ec7ad6dfd723e9aac6c",
+          "target": "5d0ceecbfb815d3f918f2c8e03da4b4e",
+          "kind": "advance",
+          "condition": "客户回款到账",
+          "expression": null
+        },
+        {
+          "id": "959cc6a2d73250f299f35f3110914e9e",
+          "source": "9d7a8e0a0e9f53b986f7ecf88b378081",
+          "target": "25121df3535b5039b5446327d69635b9",
+          "kind": "branch",
+          "condition": "验收未通过",
+          "expression": null
+        },
+        {
+          "id": "bb1dfc86cbba591384f4d8ef71b863b7",
+          "source": "ca46840efa075abc9b3d46e8ecdf970e",
+          "target": "b705f809e2425af899870c23490b2378",
+          "kind": "branch",
+          "condition": "客户未回款且无需加急支付",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "subcontract_payment_path"
+            },
+            "right": {
+              "value": "未回款且可等待"
+            }
+          }
+        },
+        {
+          "id": "c0ce20df855c53a6a7f0e47db6896c6e",
+          "source": "11b9f842226f51cb9fad9abc922e8624",
+          "target": "9d7a8e0a0e9f53b986f7ecf88b378081",
+          "kind": "advance",
+          "condition": "分包交付完成",
+          "expression": null
+        },
+        {
+          "id": "e634d92587925cc08927386af3cdee23",
+          "source": "9d7a8e0a0e9f53b986f7ecf88b378081",
+          "target": "ca46840efa075abc9b3d46e8ecdf970e",
+          "kind": "branch",
+          "condition": "验收合格",
+          "expression": null
+        },
+        {
+          "id": "ee5c4e5082235401aeaa77eaa7ebe4dd",
+          "source": "cb6feefd57be5ed2be5b2117b2feef16",
+          "target": "2078d9068a805ec7ad6dfd723e9aac6c",
+          "kind": "advance",
+          "condition": "借款审批通过",
+          "expression": null
+        },
+        {
+          "id": "f4772383da4f5ef482875c9b1ec30a75",
+          "source": "3d93fbc9b6f759c8a5f023db4bf3cf4f",
+          "target": "42c1f83fb8945cbaa4cf346d375457c6",
+          "kind": "branch",
+          "condition": "经查实存在严重违约",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "subcontract_breach"
+            },
+            "right": {
+              "value": "严重违约"
+            }
+          }
+        },
+        {
+          "id": "f7e613b45ec1528e846241d58a3a617d",
+          "source": "ca46840efa075abc9b3d46e8ecdf970e",
+          "target": "9ece661434cf57a4a67df8433bea997a",
+          "kind": "branch",
+          "condition": "已取得与本次支付对应的客户实收凭据",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "subcontract_payment_path"
+            },
+            "right": {
+              "value": "已有对应回款"
+            }
+          }
+        },
+        {
+          "id": "fd1072d6740350e1acff71eb6ecb894c",
+          "source": "11b9f842226f51cb9fad9abc922e8624",
+          "target": "3d93fbc9b6f759c8a5f023db4bf3cf4f",
+          "kind": "branch",
+          "condition": "形成合同履约评价材料或发现严重违约线索",
+          "expression": null
+        }
+      ],
+      "handoffs": [
+        {
+          "source": "11b9f842226f51cb9fad9abc922e8624",
+          "targetModelId": "626104b5f8ed42bb982631dba230f58a",
+          "artifact": "分包范围/费用/工期变更申请",
+          "condition": "分包履约过程中涉及范围、费用或工期变更，须履行项目变更审批（第26条）"
+        },
+        {
+          "source": "5d0ceecbfb815d3f918f2c8e03da4b4e",
+          "targetModelId": "f0223682487547249c987b2c5548ada6",
+          "artifact": "分包结算、付款或借款冲抵凭据",
+          "condition": "完成对应记账或冲抵"
+        }
+      ]
+    },
+    {
+      "modelId": "f0223682487547249c987b2c5548ada6",
+      "binding": {
+        "ontologyId": "b49dc598f1474027bdecd18edce07220",
+        "ontologyName": "项目管理",
+        "pinnedVersion": "v1",
+        "pinnedContentHash": "sha256:8fe0dd92b0c62c2672a4f6f4d6eb44f475205a6cdb830ceae27643539488c4ce"
+      },
+      "steps": [
+        {
+          "id": "26b90e9a188f57deb1b46a5cd8a9aaa0",
+          "code": "PM.06.01",
+          "name": "编制投标预算",
+          "trigger": "",
+          "outcome": "项目实施策划及基线",
+          "roles": [
+            "市场部",
+            "分支机构",
+            "项目经理",
+            "财资部"
+          ],
+          "inputs": [
+            "6ba7cfb009495da1b81e4377bbf67d18"
+          ],
+          "outputs": [
+            "65952bf065d35ce39d28f3e3260511ca"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "3c3126a935625a609ce6d0d6ead4b4a0",
+          "code": "PM.06.02",
+          "name": "编制目标成本与分期计划",
+          "trigger": "",
+          "outcome": "项目实施策划及基线",
+          "roles": [
+            "项目管理部",
+            "财资部",
+            "项目经理"
+          ],
+          "inputs": [
+            "65952bf065d35ce39d28f3e3260511ca",
+            "02a0fee721125d6d9a0041f3dfa053e1"
+          ],
+          "outputs": [
+            "65952bf065d35ce39d28f3e3260511ca"
+          ],
+          "ruleIds": [
+            "26ccc4ae5d0259d8a3860ff11d28ea1a"
+          ],
+          "decisions": []
+        },
+        {
+          "id": "9916f310b1125a66931eaccb49ec2255",
+          "code": "PM.06.03",
+          "name": "月度核算实际成本",
+          "trigger": "",
+          "outcome": "项目成本台账",
+          "roles": [
+            "项目经理",
+            "财资部"
+          ],
+          "inputs": [
+            "7310f0ffdb175281b5a071953eec19b9",
+            "65952bf065d35ce39d28f3e3260511ca"
+          ],
+          "outputs": [
+            "a9160457392c5336bb5f9bc3341e7f43"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "b7b8fd07993452bea5d9d327fbf805e8",
+          "code": "PM.06.04",
+          "name": "对比计划并处置成本偏差",
+          "trigger": "项目整体成本同口径且计划成本为正",
+          "outcome": "项目风险及整改记录",
+          "roles": [
+            "项目管理部",
+            "项目经理"
+          ],
+          "inputs": [
+            "65952bf065d35ce39d28f3e3260511ca",
+            "a9160457392c5336bb5f9bc3341e7f43"
+          ],
+          "outputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "ruleIds": [
+            "3c7607e844ec56e080718fb772026c84",
+            "59a0bd59d6e9537fa0dfee16c4961c07"
+          ],
+          "decisions": []
+        },
+        {
+          "id": "b8d3ab6a0d5a5e4da46fb1913f9d5b4f",
+          "code": "PM.06.05",
+          "name": "按合同节点结算与确认收入",
+          "trigger": "达到合同结算或确认收入节点",
+          "outcome": "项目收入确认记录",
+          "roles": [
+            "财资部",
+            "项目经理",
+            "客户方"
+          ],
+          "inputs": [
+            "0adb132429375abdb13cb8d3261fd20a",
+            "281f9e1409805f768146efde2e9af296"
+          ],
+          "outputs": [
+            "b25126765dec5f26a70210eec8c67027"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "974b6d45576c57658a9edfc3cd2cef41",
+          "code": "PM.06.06",
+          "name": "决算并核算实际利润",
+          "trigger": "最终验收及决算前提满足",
+          "outcome": "项目成本决算",
+          "roles": [
+            "财资部",
+            "项目管理部",
+            "分支机构"
+          ],
+          "inputs": [
+            "b25126765dec5f26a70210eec8c67027",
+            "705d2d5f6c2e5b22ba79f47070dd7088",
+            "a9160457392c5336bb5f9bc3341e7f43"
+          ],
+          "outputs": [
+            "7dde2f7b6fdc53af82b2c31121385a97"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "165e7562f00d51098094c7213c04e76c",
+          "code": "PM.06.07",
+          "name": "核对第37条项目成本比较口径",
+          "trigger": "",
+          "outcome": "",
+          "roles": [
+            "项目经理",
+            "项目管理部",
+            "财资部"
+          ],
+          "inputs": [
+            "65952bf065d35ce39d28f3e3260511ca",
+            "a9160457392c5336bb5f9bc3341e7f43"
+          ],
+          "outputs": [
+            "a9160457392c5336bb5f9bc3341e7f43"
+          ],
+          "ruleIds": [],
+          "decisions": [
+            {
+              "key": "project_cost_basis",
+              "label": "项目整体成本口径核对结果",
+              "options": [
+                "同口径且计划成本为正",
+                "零计划已有支出",
+                "存在口径差异或资料缺失"
+              ],
+              "roleId": "4b1992ec424a57fb972d1a9343336843"
+            }
+          ]
+        },
+        {
+          "id": "005f287af94a5cd59131bb133cffd21f",
+          "code": "PM.06.08",
+          "name": "核查无计划支出及补正成本数据",
+          "trigger": "",
+          "outcome": "",
+          "roles": [
+            "财资部",
+            "项目管理部",
+            "项目经理"
+          ],
+          "inputs": [
+            "a9160457392c5336bb5f9bc3341e7f43",
+            "65952bf065d35ce39d28f3e3260511ca"
+          ],
+          "outputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "ruleIds": [
+            "26ccc4ae5d0259d8a3860ff11d28ea1a"
+          ],
+          "decisions": []
+        }
+      ],
+      "routes": [
+        {
+          "id": "12f64d8975515277bf0c72f782af4edd",
+          "source": "165e7562f00d51098094c7213c04e76c",
+          "target": "b7b8fd07993452bea5d9d327fbf805e8",
+          "kind": "branch",
+          "condition": "项目整体同口径且计划成本为正",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "project_cost_basis"
+            },
+            "right": {
+              "value": "同口径且计划成本为正"
+            }
+          }
+        },
+        {
+          "id": "190c9404026b5154920eb4e395545f18",
+          "source": "3c3126a935625a609ce6d0d6ead4b4a0",
+          "target": "9916f310b1125a66931eaccb49ec2255",
+          "kind": "advance",
+          "condition": "",
+          "expression": null
+        },
+        {
+          "id": "3510ca206c7b5ac4be00fb399d073d62",
+          "source": "9916f310b1125a66931eaccb49ec2255",
+          "target": "b8d3ab6a0d5a5e4da46fb1913f9d5b4f",
+          "kind": "branch",
+          "condition": "达到合同结算或确认收入节点",
+          "expression": null
+        },
+        {
+          "id": "47b12319834354e789155566dbfe72cf",
+          "source": "005f287af94a5cd59131bb133cffd21f",
+          "target": "165e7562f00d51098094c7213c04e76c",
+          "kind": "return",
+          "condition": "补充审批或成本依据后重新核对",
+          "expression": null
+        },
+        {
+          "id": "bdb4f363ba895f35b901be1da8de0eac",
+          "source": "9916f310b1125a66931eaccb49ec2255",
+          "target": "165e7562f00d51098094c7213c04e76c",
+          "kind": "advance",
+          "condition": "月度核算完成，核定本次项目整体对比口径",
+          "expression": null
+        },
+        {
+          "id": "eaf776205f5456db885e1cf9ac6024ea",
+          "source": "b8d3ab6a0d5a5e4da46fb1913f9d5b4f",
+          "target": "974b6d45576c57658a9edfc3cd2cef41",
+          "kind": "advance",
+          "condition": "最终验收及决算前提满足",
+          "expression": null
+        },
+        {
+          "id": "f1d51e69645b5ff093bf72feefed3b32",
+          "source": "b7b8fd07993452bea5d9d327fbf805e8",
+          "target": "9916f310b1125a66931eaccb49ec2255",
+          "kind": "return",
+          "condition": "进入下一月度成本核算",
+          "expression": null
+        },
+        {
+          "id": "f5f2fd4ae3c15fd4b81b44862add00d7",
+          "source": "26b90e9a188f57deb1b46a5cd8a9aaa0",
+          "target": "3c3126a935625a609ce6d0d6ead4b4a0",
+          "kind": "advance",
+          "condition": "",
+          "expression": null
+        },
+        {
+          "id": "f7c1f17b9ed356d68398404e2ee1309a",
+          "source": "165e7562f00d51098094c7213c04e76c",
+          "target": "005f287af94a5cd59131bb133cffd21f",
+          "kind": "branch",
+          "condition": "零计划发生支出或成本口径、资料待核",
+          "expression": {
+            "any": [
+              {
+                "cmp": "eq",
+                "left": {
+                  "decision": "project_cost_basis"
+                },
+                "right": {
+                  "value": "零计划已有支出"
+                }
+              },
+              {
+                "cmp": "eq",
+                "left": {
+                  "decision": "project_cost_basis"
+                },
+                "right": {
+                  "value": "存在口径差异或资料缺失"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "handoffs": [
+        {
+          "source": "b7b8fd07993452bea5d9d327fbf805e8",
+          "targetModelId": "4cada66f7ff64db795a2794ae0cc1c01",
+          "artifact": "成本偏差与毛利率预警记录",
+          "condition": "单项成本超预算、总成本超预算或毛利率低于3%/0%（第37、44条）"
+        },
+        {
+          "source": "005f287af94a5cd59131bb133cffd21f",
+          "targetModelId": "626104b5f8ed42bb982631dba230f58a",
+          "artifact": "预算基线、拟超计划支出或待核实的成本资料",
+          "condition": "按第36条需要先履行成本计划变更审批"
+        },
+        {
+          "source": "b7b8fd07993452bea5d9d327fbf805e8",
+          "targetModelId": "626104b5f8ed42bb982631dba230f58a",
+          "artifact": "成本计划偏差及变更申请",
+          "condition": "需调整成本计划或超计划支出"
+        },
+        {
+          "source": "974b6d45576c57658a9edfc3cd2cef41",
+          "targetModelId": "555ca78c5c7b4d84a33ff30be18e82dd",
+          "artifact": "成本、收入与实际利润核对事实",
+          "condition": "满足项目决算前提"
+        }
+      ]
+    },
+    {
+      "modelId": "c773b8c803624302984174197fd69fb4",
+      "binding": {
+        "ontologyId": "b49dc598f1474027bdecd18edce07220",
+        "ontologyName": "项目管理",
+        "pinnedVersion": "v1",
+        "pinnedContentHash": "sha256:8fe0dd92b0c62c2672a4f6f4d6eb44f475205a6cdb830ceae27643539488c4ce"
+      },
+      "steps": [
+        {
+          "id": "790d59a9659559f5aba85089f6100fe0",
+          "code": "PM.05.01",
+          "name": "每日据实填报项目工时",
+          "trigger": "",
+          "outcome": "项目工时台账",
+          "roles": [
+            "项目组成员"
+          ],
+          "inputs": [
+            "418691b0a70450dcb13f2d4f1b44010c"
+          ],
+          "outputs": [
+            "db918145728a5e3aa59deec4f961a35d"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "4c1fcac7eb5b53cbb42d3c027bc2a646",
+          "code": "PM.05.02",
+          "name": "审核工时并按月报送",
+          "trigger": "已提交工时",
+          "outcome": "项目工时台账",
+          "roles": [
+            "分支机构",
+            "项目经理"
+          ],
+          "inputs": [
+            "db918145728a5e3aa59deec4f961a35d"
+          ],
+          "outputs": [
+            "db918145728a5e3aa59deec4f961a35d"
+          ],
+          "ruleIds": [
+            "cf7e8593adb8540aa855dc4777c92f00"
+          ],
+          "decisions": []
+        },
+        {
+          "id": "52d56ea7352b50e19003d677810aa31e",
+          "code": "PM.05.03",
+          "name": "审批发布人天核算单价",
+          "trigger": "",
+          "outcome": "项目人工成本分摊",
+          "roles": [
+            "分管领导",
+            "人力资源部"
+          ],
+          "inputs": [],
+          "outputs": [
+            "7310f0ffdb175281b5a071953eec19b9"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "54fda4e7fc3459a38bdbd9458299150a",
+          "code": "PM.05.04",
+          "name": "复核工时并编制分摊表",
+          "trigger": "同期间审核工时和批准单价均已齐备",
+          "outcome": "项目人工成本分摊",
+          "roles": [
+            "项目管理部"
+          ],
+          "inputs": [
+            "7310f0ffdb175281b5a071953eec19b9",
+            "db918145728a5e3aa59deec4f961a35d"
+          ],
+          "outputs": [
+            "7310f0ffdb175281b5a071953eec19b9"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "d0fd63260b4b5530aeefcd2da96bc105",
+          "code": "PM.05.05",
+          "name": "项目管理部与经营管理部双签",
+          "trigger": "分摊表编制完成",
+          "outcome": "项目人工成本分摊",
+          "roles": [
+            "企管法务部/经营管理部",
+            "项目管理部"
+          ],
+          "inputs": [
+            "7310f0ffdb175281b5a071953eec19b9"
+          ],
+          "outputs": [
+            "7310f0ffdb175281b5a071953eec19b9"
+          ],
+          "ruleIds": [
+            "cb9b59a5bdc65bfda1dea6c1dfe334b7"
+          ],
+          "decisions": [
+            {
+              "key": "project_office_signed",
+              "label": "项目管理部负责人是否签字",
+              "options": [
+                "已签字",
+                "待签字"
+              ],
+              "roleId": "37651897fe45529b8f30429f34246397"
+            },
+            {
+              "key": "operations_office_signed",
+              "label": "企管法务部/经营管理部负责人是否签字",
+              "options": [
+                "已签字",
+                "待签字"
+              ],
+              "roleId": "10ba651cb5db5282adde5912d4307492"
+            }
+          ]
+        },
+        {
+          "id": "f4964092534c5cabb354ef2266e010c4",
+          "code": "PM.05.06",
+          "name": "报送财资核算入账",
+          "trigger": "已完成双签",
+          "outcome": "项目成本台账",
+          "roles": [
+            "财资部",
+            "项目管理部"
+          ],
+          "inputs": [
+            "7310f0ffdb175281b5a071953eec19b9"
+          ],
+          "outputs": [
+            "a9160457392c5336bb5f9bc3341e7f43"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "dbbff9abad0553ab9aa4a5943e809f3d",
+          "code": "PM.05.07",
+          "name": "编制分摊修订版并归档",
+          "trigger": "发现已入账工时或分摊差错",
+          "outcome": "项目人工成本分摊、项目复盘与资料归档",
+          "roles": [
+            "财资部",
+            "项目管理部"
+          ],
+          "inputs": [
+            "db918145728a5e3aa59deec4f961a35d",
+            "7310f0ffdb175281b5a071953eec19b9"
+          ],
+          "outputs": [
+            "f8d335341b7c507c9036b57ed6bce51d",
+            "7310f0ffdb175281b5a071953eec19b9"
+          ],
+          "ruleIds": [
+            "82e18a557b8e56aeb53cc4809e8721d8"
+          ],
+          "decisions": []
+        },
+        {
+          "id": "046095e4b86e502c8a0b77d89a8ad6c2",
+          "code": "PM.05.08",
+          "name": "共同核验已审核工时与批准人天单价",
+          "trigger": "收到待核对的月度工时或已批准人天核算单价",
+          "outcome": "",
+          "roles": [
+            "项目管理部"
+          ],
+          "inputs": [
+            "db918145728a5e3aa59deec4f961a35d",
+            "7310f0ffdb175281b5a071953eec19b9"
+          ],
+          "outputs": [],
+          "ruleIds": [],
+          "decisions": [
+            {
+              "key": "approved_hours_ready",
+              "label": "该期间审核工时是否齐备",
+              "options": [
+                "是",
+                "否"
+              ],
+              "roleId": "37651897fe45529b8f30429f34246397"
+            },
+            {
+              "key": "approved_rate_ready",
+              "label": "适用的已批准人天单价是否齐备",
+              "options": [
+                "是",
+                "否"
+              ],
+              "roleId": "37651897fe45529b8f30429f34246397"
+            }
+          ]
+        }
+      ],
+      "routes": [
+        {
+          "id": "02ea463e82e05129b2e00fc71547d99c",
+          "source": "790d59a9659559f5aba85089f6100fe0",
+          "target": "4c1fcac7eb5b53cbb42d3c027bc2a646",
+          "kind": "advance",
+          "condition": "已提交工时",
+          "expression": null
+        },
+        {
+          "id": "32d1a947761350c99f95fbb504cef0ab",
+          "source": "f4964092534c5cabb354ef2266e010c4",
+          "target": "dbbff9abad0553ab9aa4a5943e809f3d",
+          "kind": "branch",
+          "condition": "发现已入账工时或分摊差错",
+          "expression": null
+        },
+        {
+          "id": "4c51b817952b52c8bb2edff4cb1d8f58",
+          "source": "54fda4e7fc3459a38bdbd9458299150a",
+          "target": "d0fd63260b4b5530aeefcd2da96bc105",
+          "kind": "advance",
+          "condition": "分摊表编制完成",
+          "expression": null
+        },
+        {
+          "id": "6357fb7bd83459db88686f7f6b2976dd",
+          "source": "4c1fcac7eb5b53cbb42d3c027bc2a646",
+          "target": "046095e4b86e502c8a0b77d89a8ad6c2",
+          "kind": "advance",
+          "condition": "收到已审核的月度工时，等待合流核验",
+          "expression": null
+        },
+        {
+          "id": "7982cf0cc3105460a49c4f7d7a6cdf8a",
+          "source": "d0fd63260b4b5530aeefcd2da96bc105",
+          "target": "f4964092534c5cabb354ef2266e010c4",
+          "kind": "branch",
+          "condition": "已取得项目管理部与企管法务部/经营管理部两个签字",
+          "expression": {
+            "all": [
+              {
+                "cmp": "eq",
+                "left": {
+                  "decision": "project_office_signed"
+                },
+                "right": {
+                  "value": "已签字"
+                }
+              },
+              {
+                "cmp": "eq",
+                "left": {
+                  "decision": "operations_office_signed"
+                },
+                "right": {
+                  "value": "已签字"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "91278066a10c520aa0d7aec788ba7a86",
+          "source": "046095e4b86e502c8a0b77d89a8ad6c2",
+          "target": "54fda4e7fc3459a38bdbd9458299150a",
+          "kind": "branch",
+          "condition": "同期间审核工时和批准单价均已齐备",
+          "expression": {
+            "all": [
+              {
+                "cmp": "eq",
+                "left": {
+                  "decision": "approved_hours_ready"
+                },
+                "right": {
+                  "value": "是"
+                }
+              },
+              {
+                "cmp": "eq",
+                "left": {
+                  "decision": "approved_rate_ready"
+                },
+                "right": {
+                  "value": "是"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "b2b30338811f52779a49b422178956b7",
+          "source": "dbbff9abad0553ab9aa4a5943e809f3d",
+          "target": "d0fd63260b4b5530aeefcd2da96bc105",
+          "kind": "return",
+          "condition": "修订版须重新签批",
+          "expression": null
+        },
+        {
+          "id": "bba153792bd1532f8730eb92410672f8",
+          "source": "52d56ea7352b50e19003d677810aa31e",
+          "target": "046095e4b86e502c8a0b77d89a8ad6c2",
+          "kind": "advance",
+          "condition": "收到经批准的适用单价，等待合流核验",
+          "expression": null
+        }
+      ],
+      "handoffs": [
+        {
+          "source": "f4964092534c5cabb354ef2266e010c4",
+          "targetModelId": "f0223682487547249c987b2c5548ada6",
+          "artifact": "已复核双签的人工成本",
+          "condition": "人工成本归集后"
+        }
+      ]
+    },
+    {
+      "modelId": "4cada66f7ff64db795a2794ae0cc1c01",
+      "binding": {
+        "ontologyId": "b49dc598f1474027bdecd18edce07220",
+        "ontologyName": "项目管理",
+        "pinnedVersion": "v1",
+        "pinnedContentHash": "sha256:8fe0dd92b0c62c2672a4f6f4d6eb44f475205a6cdb830ceae27643539488c4ce"
+      },
+      "steps": [
+        {
+          "id": "a74c199897635c0d9155874b7b416952",
+          "code": "PM.07.01",
+          "name": "识别项目风险并记录证据",
+          "trigger": "",
+          "outcome": "项目风险及整改记录",
+          "roles": [
+            "项目经理",
+            "分支机构",
+            "财资部",
+            "办公室（保密办）",
+            "项目管理部"
+          ],
+          "inputs": [
+            "abe8cda5f5ec5425a57b1f1a3c068446",
+            "bab6f52de12d50f8a7b471dd956ec7e5",
+            "83964125460d5db59dab2bb4476b15a1",
+            "56b243aae7f052ef8e5e23dc23533f2c",
+            "a9160457392c5336bb5f9bc3341e7f43",
+            "7a0f65f0fc695f459ed5b44ed5dbcc87"
+          ],
+          "outputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "fb8df7c4ecd45a72b3fa445d23c4709c",
+          "code": "PM.07.02",
+          "name": "按第44条矩阵分级",
+          "trigger": "",
+          "outcome": "项目风险及整改记录",
+          "roles": [
+            "项目管理部",
+            "项目经理"
+          ],
+          "inputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "outputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "ruleIds": [
+            "2796e5d700a156a0a87e609644cf33b6",
+            "cfb486ec1e1758c7bbe43b1644f3bb5f",
+            "834e1f2ab87051e1956d9c91396dff21",
+            "3c644cc02add5fe6952b1eaf7e1c875b",
+            "a630f1a0f4cb5bed82f85a94ce4b34a9"
+          ],
+          "decisions": [
+            {
+              "key": "risk_matrix_grade",
+              "label": "经核定的第44条综合风险档位",
+              "options": [
+                "一级",
+                "二级",
+                "三级",
+                "四级"
+              ],
+              "roleId": "37651897fe45529b8f30429f34246397"
+            }
+          ]
+        },
+        {
+          "id": "df40405835f4562b8e0db01c1fe30fdd",
+          "code": "PM.07.03",
+          "name": "一级蓝色风险处置",
+          "trigger": "一级",
+          "outcome": "项目风险及整改记录",
+          "roles": [
+            "项目经理"
+          ],
+          "inputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "outputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "ed218f05e9c155a0a1b8714215e6a328",
+          "code": "PM.07.04",
+          "name": "二级黄色方案与跟踪",
+          "trigger": "二级",
+          "outcome": "项目风险及整改记录",
+          "roles": [
+            "项目经理",
+            "分支机构"
+          ],
+          "inputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "outputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "7caa316e3beb5859a28bedf662fb8b76",
+          "code": "PM.07.05",
+          "name": "三级橙色专项督办",
+          "trigger": "三级",
+          "outcome": "项目风险及整改记录",
+          "roles": [
+            "分支机构",
+            "项目管理部",
+            "项目经理"
+          ],
+          "inputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "outputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "16246753695c5c1fb361e93a8648fd39",
+          "code": "PM.07.06",
+          "name": "四级红色决策与督办",
+          "trigger": "四级",
+          "outcome": "项目风险及整改记录",
+          "roles": [
+            "项目管理部",
+            "总经理办公会",
+            "分管领导"
+          ],
+          "inputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "outputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "04150f21013e5cb08e2e3d5a9284b524",
+          "code": "PM.07.07",
+          "name": "复核处置成效并动态追踪",
+          "trigger": "",
+          "outcome": "项目风险及整改记录",
+          "roles": [
+            "分支机构",
+            "项目管理部",
+            "项目经理"
+          ],
+          "inputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "outputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "ruleIds": [
+            "42538c41cc4759c6b5c62abfb3baed64"
+          ],
+          "decisions": []
+        }
+      ],
+      "routes": [
+        {
+          "id": "0a8c0b101efa5680a45f3f7137d23a79",
+          "source": "ed218f05e9c155a0a1b8714215e6a328",
+          "target": "04150f21013e5cb08e2e3d5a9284b524",
+          "kind": "advance",
+          "condition": "",
+          "expression": null
+        },
+        {
+          "id": "1281f6e2c2f1540f9ae8f947b4d4952b",
+          "source": "04150f21013e5cb08e2e3d5a9284b524",
+          "target": "fb8df7c4ecd45a72b3fa445d23c4709c",
+          "kind": "return",
+          "condition": "新证据或条件变化",
+          "expression": null
+        },
+        {
+          "id": "3d15d500dc7951debb90e1875999bdfc",
+          "source": "a74c199897635c0d9155874b7b416952",
+          "target": "fb8df7c4ecd45a72b3fa445d23c4709c",
+          "kind": "advance",
+          "condition": "",
+          "expression": null
+        },
+        {
+          "id": "557f16c6c8d259a19436ccbb400deb41",
+          "source": "df40405835f4562b8e0db01c1fe30fdd",
+          "target": "04150f21013e5cb08e2e3d5a9284b524",
+          "kind": "advance",
+          "condition": "",
+          "expression": null
+        },
+        {
+          "id": "6ed81ddc7d665e999d879387164bdc36",
+          "source": "fb8df7c4ecd45a72b3fa445d23c4709c",
+          "target": "ed218f05e9c155a0a1b8714215e6a328",
+          "kind": "branch",
+          "condition": "已核定为二级综合风险",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "risk_matrix_grade"
+            },
+            "right": {
+              "value": "二级"
+            }
+          }
+        },
+        {
+          "id": "98697f5b57ba5358895e2f697a08b61e",
+          "source": "7caa316e3beb5859a28bedf662fb8b76",
+          "target": "04150f21013e5cb08e2e3d5a9284b524",
+          "kind": "advance",
+          "condition": "",
+          "expression": null
+        },
+        {
+          "id": "aab53e8dca3f5e7492fd1550fb0eae57",
+          "source": "fb8df7c4ecd45a72b3fa445d23c4709c",
+          "target": "df40405835f4562b8e0db01c1fe30fdd",
+          "kind": "branch",
+          "condition": "已核定为一级综合风险",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "risk_matrix_grade"
+            },
+            "right": {
+              "value": "一级"
+            }
+          }
+        },
+        {
+          "id": "e35822279c00506396485a89f9fb031b",
+          "source": "16246753695c5c1fb361e93a8648fd39",
+          "target": "04150f21013e5cb08e2e3d5a9284b524",
+          "kind": "advance",
+          "condition": "",
+          "expression": null
+        },
+        {
+          "id": "f1b381737d2350458c2e43e5fbbb4ada",
+          "source": "fb8df7c4ecd45a72b3fa445d23c4709c",
+          "target": "16246753695c5c1fb361e93a8648fd39",
+          "kind": "branch",
+          "condition": "已核定为四级综合风险",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "risk_matrix_grade"
+            },
+            "right": {
+              "value": "四级"
+            }
+          }
+        },
+        {
+          "id": "f73bbb731168510ebdc5d8803076ce60",
+          "source": "fb8df7c4ecd45a72b3fa445d23c4709c",
+          "target": "7caa316e3beb5859a28bedf662fb8b76",
+          "kind": "branch",
+          "condition": "已核定为三级综合风险",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "risk_matrix_grade"
+            },
+            "right": {
+              "value": "三级"
+            }
+          }
+        }
+      ],
+      "handoffs": [
+        {
+          "source": "04150f21013e5cb08e2e3d5a9284b524",
+          "targetModelId": "555ca78c5c7b4d84a33ff30be18e82dd",
+          "artifact": "风险处置和复核记录",
+          "condition": "供决算复盘和专项关闭核查"
+        }
+      ]
+    },
+    {
+      "modelId": "718e23ff813a411a91ded276c2ebcd92",
+      "binding": {
+        "ontologyId": "b49dc598f1474027bdecd18edce07220",
+        "ontologyName": "项目管理",
+        "pinnedVersion": "v1",
+        "pinnedContentHash": "sha256:8fe0dd92b0c62c2672a4f6f4d6eb44f475205a6cdb830ceae27643539488c4ce"
+      },
+      "steps": [
+        {
+          "id": "69ff000adbe051e3a6fc7b932e9ba3e5",
+          "code": "PM.08.01",
+          "name": "检查验收条件并内部预验收",
+          "trigger": "",
+          "outcome": "项目验收记录",
+          "roles": [
+            "分支机构",
+            "项目经理",
+            "项目管理部"
+          ],
+          "inputs": [
+            "281f9e1409805f768146efde2e9af296",
+            "65952bf065d35ce39d28f3e3260511ca",
+            "56b243aae7f052ef8e5e23dc23533f2c"
+          ],
+          "outputs": [
+            "705d2d5f6c2e5b22ba79f47070dd7088"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "462bd5de295d59b49818f350b432763e",
+          "code": "PM.08.02",
+          "name": "组织客户验收并取得签认",
+          "trigger": "内验通过",
+          "outcome": "项目验收记录",
+          "roles": [
+            "客户方",
+            "项目经理"
+          ],
+          "inputs": [
+            "705d2d5f6c2e5b22ba79f47070dd7088"
+          ],
+          "outputs": [
+            "705d2d5f6c2e5b22ba79f47070dd7088"
+          ],
+          "ruleIds": [
+            "00c1253778c55742b5e46835c050f9e3"
+          ],
+          "decisions": []
+        },
+        {
+          "id": "8ccbf0cfda4e52e08f1ac3debb2c139b",
+          "code": "PM.08.03",
+          "name": "组织整改及复验准备",
+          "trigger": "客户验收未通过",
+          "outcome": "项目验收记录",
+          "roles": [
+            "项目经理"
+          ],
+          "inputs": [
+            "705d2d5f6c2e5b22ba79f47070dd7088"
+          ],
+          "outputs": [
+            "705d2d5f6c2e5b22ba79f47070dd7088"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "0296ab4c2230528ebf28695cc39171f2",
+          "code": "PM.08.04",
+          "name": "确认收入及归档验收资料",
+          "trigger": "客户验收通过",
+          "outcome": "项目收入确认记录、项目复盘与资料归档",
+          "roles": [
+            "财资部",
+            "项目经理"
+          ],
+          "inputs": [
+            "705d2d5f6c2e5b22ba79f47070dd7088"
+          ],
+          "outputs": [
+            "b25126765dec5f26a70210eec8c67027",
+            "f8d335341b7c507c9036b57ed6bce51d"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "dda9a39e43d0542db424c1ddf2461e44",
+          "code": "PM.08.05",
+          "name": "按合同节点申请过程结算",
+          "trigger": "已确认本合同节点的过程结算条件满足",
+          "outcome": "过程结算记录",
+          "roles": [
+            "客户方",
+            "项目经理"
+          ],
+          "inputs": [
+            "83964125460d5db59dab2bb4476b15a1",
+            "705d2d5f6c2e5b22ba79f47070dd7088",
+            "281f9e1409805f768146efde2e9af296"
+          ],
+          "outputs": [
+            "0adb132429375abdb13cb8d3261fd20a"
+          ],
+          "ruleIds": [
+            "099fcac608e7526bb4ab91fa0a91ea0f"
+          ],
+          "decisions": []
+        },
+        {
+          "id": "55f0459fbf015a00918d248a3ed851d4",
+          "code": "PM.08.06",
+          "name": "办理开票及记录交接凭据",
+          "trigger": "按合同约定进入开票",
+          "outcome": "项目开票及交接记录",
+          "roles": [
+            "项目经理",
+            "财资部"
+          ],
+          "inputs": [
+            "83964125460d5db59dab2bb4476b15a1",
+            "0adb132429375abdb13cb8d3261fd20a"
+          ],
+          "outputs": [
+            "f98acfed3b655c2bad43da1b0d10b998"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "407f28cdee185da39f5b8c5b364c3468",
+          "code": "PM.08.07",
+          "name": "跟踪回款并更新资金台账",
+          "trigger": "按合同约定跟进回款",
+          "outcome": "项目回款到账记录、项目合同回款节点",
+          "roles": [
+            "项目经理"
+          ],
+          "inputs": [
+            "f98acfed3b655c2bad43da1b0d10b998",
+            "83964125460d5db59dab2bb4476b15a1"
+          ],
+          "outputs": [
+            "83964125460d5db59dab2bb4476b15a1",
+            "6cd1ab038a59589e9f1928c3522e067e"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "ee420c2d9cd35903a447079df12655c6",
+          "code": "PM.08.08",
+          "name": "核定第49条回款逾期档位",
+          "trigger": "触发第49条回款逾期规则",
+          "outcome": "项目风险及整改记录",
+          "roles": [
+            "分支机构",
+            "分管领导",
+            "项目管理部",
+            "项目经理"
+          ],
+          "inputs": [
+            "83964125460d5db59dab2bb4476b15a1"
+          ],
+          "outputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "ruleIds": [
+            "d89fd07adb50596284c50bc7afaee66d"
+          ],
+          "decisions": [
+            {
+              "key": "collection_overdue_tier",
+              "label": "已核对的最高回款督办档",
+              "options": [
+                "提示预警档",
+                "分支机构重点督办档",
+                "项目管理部重点督办档",
+                "公司层面督办档",
+                "尚未触发或已收回"
+              ],
+              "roleId": "a2e80d89e825501d8c360bbc5e0a73f2"
+            }
+          ]
+        },
+        {
+          "id": "1bf0ccd587615225ba8fc246ce98be05",
+          "code": "PM.08.09",
+          "name": "财资核对到账记录",
+          "trigger": "取得到账证据",
+          "outcome": "项目回款到账记录",
+          "roles": [
+            "项目经理",
+            "财资部"
+          ],
+          "inputs": [],
+          "outputs": [
+            "6cd1ab038a59589e9f1928c3522e067e"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "d05a9eed5f325116b4ce4b2e62360e37",
+          "code": "PM.08.10",
+          "name": "核对合同约定的过程结算节点",
+          "trigger": "实施期间达到合同约定的阶段、进度或其他结算节点",
+          "outcome": "核对结果和适用的结算佐证",
+          "roles": [
+            "项目经理"
+          ],
+          "inputs": [],
+          "outputs": [],
+          "ruleIds": [
+            "099fcac608e7526bb4ab91fa0a91ea0f"
+          ],
+          "decisions": [
+            {
+              "key": "settlement_readiness",
+              "label": "合同约定的结算条件是否满足",
+              "options": [
+                "已满足",
+                "待满足"
+              ],
+              "roleId": "a2e80d89e825501d8c360bbc5e0a73f2"
+            }
+          ]
+        },
+        {
+          "id": "9f6f4b7d37475abd89066550a0adecfe",
+          "code": "PM.08.11",
+          "name": "按项目收支计划检查计划回款节点",
+          "trigger": "收支计划到期检查、收到款项或收到新的催收证据",
+          "outcome": "",
+          "roles": [
+            "项目经理"
+          ],
+          "inputs": [],
+          "outputs": [],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "6e923bbd2fca56749eaa8b9e030f3c5f",
+          "code": "PM.08.12",
+          "name": "发出逾期超1个月提示预警",
+          "trigger": "",
+          "outcome": "",
+          "roles": [
+            "项目经理",
+            "项目管理部"
+          ],
+          "inputs": [],
+          "outputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "9598774df0b157e38b133d2a7cc78f74",
+          "code": "PM.08.13",
+          "name": "逾期超3个月提交专项催收方案",
+          "trigger": "",
+          "outcome": "",
+          "roles": [
+            "分支机构",
+            "项目经理"
+          ],
+          "inputs": [],
+          "outputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "52bee165877954d396d4f117def03d9b",
+          "code": "PM.08.14",
+          "name": "逾期超6个月由项目管理部重点督办",
+          "trigger": "",
+          "outcome": "",
+          "roles": [
+            "项目管理部"
+          ],
+          "inputs": [],
+          "outputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "03af0b6463d259f499e5fa1590a9f7bf",
+          "code": "PM.08.15",
+          "name": "逾期超9个月升级公司层面督办",
+          "trigger": "",
+          "outcome": "",
+          "roles": [
+            "项目管理部",
+            "分管领导"
+          ],
+          "inputs": [],
+          "outputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        }
+      ],
+      "routes": [
+        {
+          "id": "047dc27999d05737a76b006429b4e6b0",
+          "source": "ee420c2d9cd35903a447079df12655c6",
+          "target": "03af0b6463d259f499e5fa1590a9f7bf",
+          "kind": "branch",
+          "condition": "公司层面督办档",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "collection_overdue_tier"
+            },
+            "right": {
+              "value": "公司层面督办档"
+            }
+          }
+        },
+        {
+          "id": "1ab2144d764c5631850b4065aceb6531",
+          "source": "ee420c2d9cd35903a447079df12655c6",
+          "target": "52bee165877954d396d4f117def03d9b",
+          "kind": "branch",
+          "condition": "项目管理部重点督办档",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "collection_overdue_tier"
+            },
+            "right": {
+              "value": "项目管理部重点督办档"
+            }
+          }
+        },
+        {
+          "id": "208246e5e9ab5225a99b7e2327c3f1f9",
+          "source": "ee420c2d9cd35903a447079df12655c6",
+          "target": "407f28cdee185da39f5b8c5b364c3468",
+          "kind": "return",
+          "condition": "尚未达到督办条件，或已取得到账更新，返回回款跟踪",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "collection_overdue_tier"
+            },
+            "right": {
+              "value": "尚未触发或已收回"
+            }
+          }
+        },
+        {
+          "id": "22c4539a656457f58d32dded5c764099",
+          "source": "ee420c2d9cd35903a447079df12655c6",
+          "target": "9598774df0b157e38b133d2a7cc78f74",
+          "kind": "branch",
+          "condition": "分支机构重点督办档",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "collection_overdue_tier"
+            },
+            "right": {
+              "value": "分支机构重点督办档"
+            }
+          }
+        },
+        {
+          "id": "2e0151adc1cc52838e062fb8ce3d7315",
+          "source": "462bd5de295d59b49818f350b432763e",
+          "target": "8ccbf0cfda4e52e08f1ac3debb2c139b",
+          "kind": "branch",
+          "condition": "客户验收未通过",
+          "expression": null
+        },
+        {
+          "id": "2e87f908aec95f9ebe888cfc3c118b3b",
+          "source": "03af0b6463d259f499e5fa1590a9f7bf",
+          "target": "407f28cdee185da39f5b8c5b364c3468",
+          "kind": "return",
+          "condition": "已记录本次督办动作，继续跟踪未回款及到账凭据",
+          "expression": null
+        },
+        {
+          "id": "3eb078c67a7c5ec4934d69fd7f7405ec",
+          "source": "6e923bbd2fca56749eaa8b9e030f3c5f",
+          "target": "407f28cdee185da39f5b8c5b364c3468",
+          "kind": "return",
+          "condition": "已记录本次督办动作，继续跟踪未回款及到账凭据",
+          "expression": null
+        },
+        {
+          "id": "679188e384885e31a7efb8c491d1174a",
+          "source": "d05a9eed5f325116b4ce4b2e62360e37",
+          "target": "dda9a39e43d0542db424c1ddf2461e44",
+          "kind": "branch",
+          "condition": "合同约定的结算条件已满足",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "settlement_readiness"
+            },
+            "right": {
+              "value": "已满足"
+            }
+          }
+        },
+        {
+          "id": "6adc6c5b8d03588bb9dc7f44dcc95172",
+          "source": "407f28cdee185da39f5b8c5b364c3468",
+          "target": "1bf0ccd587615225ba8fc246ce98be05",
+          "kind": "branch",
+          "condition": "取得到账证据",
+          "expression": null
+        },
+        {
+          "id": "74971e6c7fc857309734d73f0b0564ce",
+          "source": "52bee165877954d396d4f117def03d9b",
+          "target": "407f28cdee185da39f5b8c5b364c3468",
+          "kind": "return",
+          "condition": "已记录本次督办动作，继续跟踪未回款及到账凭据",
+          "expression": null
+        },
+        {
+          "id": "95c4065559715feea9f391f7ecea190c",
+          "source": "ee420c2d9cd35903a447079df12655c6",
+          "target": "6e923bbd2fca56749eaa8b9e030f3c5f",
+          "kind": "branch",
+          "condition": "提示预警档",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "collection_overdue_tier"
+            },
+            "right": {
+              "value": "提示预警档"
+            }
+          }
+        },
+        {
+          "id": "a3cbe71332e656e9ad61e49d9f061029",
+          "source": "55f0459fbf015a00918d248a3ed851d4",
+          "target": "407f28cdee185da39f5b8c5b364c3468",
+          "kind": "advance",
+          "condition": "按合同约定跟进回款",
+          "expression": null
+        },
+        {
+          "id": "a92ea76951dc5fa1957862c6fade6059",
+          "source": "407f28cdee185da39f5b8c5b364c3468",
+          "target": "ee420c2d9cd35903a447079df12655c6",
+          "kind": "branch",
+          "condition": "触发第49条回款逾期规则",
+          "expression": null
+        },
+        {
+          "id": "aa529d6cde145c358efb561358f6dcc4",
+          "source": "8ccbf0cfda4e52e08f1ac3debb2c139b",
+          "target": "462bd5de295d59b49818f350b432763e",
+          "kind": "return",
+          "condition": "整改完成，发起复验",
+          "expression": null
+        },
+        {
+          "id": "bd09cffcff1f5b8ba82327ad186d8192",
+          "source": "9f6f4b7d37475abd89066550a0adecfe",
+          "target": "407f28cdee185da39f5b8c5b364c3468",
+          "kind": "advance",
+          "condition": "计划回款节点需要更新跟踪状态",
+          "expression": null
+        },
+        {
+          "id": "d1ad87251f225b55aceca80a3680ef98",
+          "source": "dda9a39e43d0542db424c1ddf2461e44",
+          "target": "55f0459fbf015a00918d248a3ed851d4",
+          "kind": "advance",
+          "condition": "按合同约定进入开票",
+          "expression": null
+        },
+        {
+          "id": "d261be81b5af50d7bceb198082b0a65d",
+          "source": "462bd5de295d59b49818f350b432763e",
+          "target": "0296ab4c2230528ebf28695cc39171f2",
+          "kind": "branch",
+          "condition": "客户验收通过",
+          "expression": null
+        },
+        {
+          "id": "ed50bc2579ea591e8af299faabbfb48b",
+          "source": "9598774df0b157e38b133d2a7cc78f74",
+          "target": "407f28cdee185da39f5b8c5b364c3468",
+          "kind": "return",
+          "condition": "已记录本次督办动作，继续跟踪未回款及到账凭据",
+          "expression": null
+        },
+        {
+          "id": "f693d606e9b05bde95db7ae9fdd2c43d",
+          "source": "69ff000adbe051e3a6fc7b932e9ba3e5",
+          "target": "462bd5de295d59b49818f350b432763e",
+          "kind": "advance",
+          "condition": "内验通过",
+          "expression": null
+        }
+      ],
+      "handoffs": [
+        {
+          "source": "0296ab4c2230528ebf28695cc39171f2",
+          "targetModelId": "f0223682487547249c987b2c5548ada6",
+          "artifact": "客户验收确认单、过程结算单与收入台账",
+          "condition": "阶段/最终验收通过并完成收入确认与过程结算（第36、47、48条）"
+        },
+        {
+          "source": "1bf0ccd587615225ba8fc246ce98be05",
+          "targetModelId": "6fee422779e544f087969c791a3fe602",
+          "artifact": "对应合同节点的客户回款证据",
+          "condition": "分包已验收结算或有待冲抵借款"
+        },
+        {
+          "source": "ee420c2d9cd35903a447079df12655c6",
+          "targetModelId": "4cada66f7ff64db795a2794ae0cc1c01",
+          "artifact": "回款超期等级及书面证据",
+          "condition": "触发第44条综合风险矩阵"
+        },
+        {
+          "source": "1bf0ccd587615225ba8fc246ce98be05",
+          "targetModelId": "555ca78c5c7b4d84a33ff30be18e82dd",
+          "artifact": "验收、回款及财资核对证据",
+          "condition": "供决算和关闭条件核查"
+        }
+      ]
+    },
+    {
+      "modelId": "555ca78c5c7b4d84a33ff30be18e82dd",
+      "binding": {
+        "ontologyId": "b49dc598f1474027bdecd18edce07220",
+        "ontologyName": "项目管理",
+        "pinnedVersion": "v1",
+        "pinnedContentHash": "sha256:8fe0dd92b0c62c2672a4f6f4d6eb44f475205a6cdb830ceae27643539488c4ce"
+      },
+      "steps": [
+        {
+          "id": "ad1f170ef3275015b29f5964c7484f2b",
+          "code": "PM.09.01",
+          "name": "检查前提并提交决算申请",
+          "trigger": "",
+          "outcome": "项目成本决算",
+          "roles": [
+            "项目经理"
+          ],
+          "inputs": [
+            "418691b0a70450dcb13f2d4f1b44010c",
+            "705d2d5f6c2e5b22ba79f47070dd7088",
+            "6cd1ab038a59589e9f1928c3522e067e",
+            "a9160457392c5336bb5f9bc3341e7f43",
+            "281f9e1409805f768146efde2e9af296"
+          ],
+          "outputs": [
+            "7dde2f7b6fdc53af82b2c31121385a97"
+          ],
+          "ruleIds": [
+            "47ecf960fc92577cb2c4393c351d87fa"
+          ],
+          "decisions": []
+        },
+        {
+          "id": "185550dd14255efa8e5ee2e7a0ed0592",
+          "code": "PM.09.02",
+          "name": "分支机构初审决算资料",
+          "trigger": "",
+          "outcome": "项目成本决算",
+          "roles": [
+            "分支机构"
+          ],
+          "inputs": [
+            "6cd1ab038a59589e9f1928c3522e067e",
+            "a9160457392c5336bb5f9bc3341e7f43",
+            "b25126765dec5f26a70210eec8c67027",
+            "7dde2f7b6fdc53af82b2c31121385a97"
+          ],
+          "outputs": [
+            "7dde2f7b6fdc53af82b2c31121385a97"
+          ],
+          "ruleIds": [],
+          "decisions": [
+            {
+              "key": "final_branch_review",
+              "label": "本部门审核结果",
+              "options": [
+                "通过",
+                "退回补正"
+              ],
+              "roleId": "5d41ce10a8e65a36adc17dabb8966575"
+            }
+          ]
+        },
+        {
+          "id": "666a0a7e5c2556ee88fd169cdbf4fb29",
+          "code": "PM.09.03",
+          "name": "按权限批准项目决算",
+          "trigger": "部门均已审核通过",
+          "outcome": "项目成本决算",
+          "roles": [
+            "分管领导",
+            "总经理"
+          ],
+          "inputs": [
+            "7dde2f7b6fdc53af82b2c31121385a97"
+          ],
+          "outputs": [
+            "7dde2f7b6fdc53af82b2c31121385a97"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "790a01a963fe56a6a0a6d380c1de140d",
+          "code": "PM.09.04",
+          "name": "开展经营复盘",
+          "trigger": "决算完成后启动复盘",
+          "outcome": "项目复盘与资料归档",
+          "roles": [
+            "项目经理",
+            "分支机构",
+            "项目管理部",
+            "财资部"
+          ],
+          "inputs": [
+            "7dde2f7b6fdc53af82b2c31121385a97",
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "outputs": [
+            "f8d335341b7c507c9036b57ed6bce51d"
+          ],
+          "ruleIds": [
+            "9d9b8ccd66be5e899215813945b3e540"
+          ],
+          "decisions": []
+        },
+        {
+          "id": "78a4afadbc9454c18b950ea34d09e831",
+          "code": "PM.09.05",
+          "name": "汇总资料归档",
+          "trigger": "决算完成后启动汇总归档；复盘报告纳入项目档案",
+          "outcome": "项目复盘与资料归档",
+          "roles": [
+            "项目经理",
+            "办公室（保密办）"
+          ],
+          "inputs": [
+            "f8d335341b7c507c9036b57ed6bce51d",
+            "7dde2f7b6fdc53af82b2c31121385a97"
+          ],
+          "outputs": [
+            "f8d335341b7c507c9036b57ed6bce51d"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "b440bb743cbd58fe8b5923b34baa4850",
+          "code": "PM.09.06",
+          "name": "发起正常关闭",
+          "trigger": "决算完成且全部回款；已全部收回",
+          "outcome": "销售项目",
+          "roles": [
+            "项目经理"
+          ],
+          "inputs": [
+            "418691b0a70450dcb13f2d4f1b44010c",
+            "7dde2f7b6fdc53af82b2c31121385a97",
+            "6cd1ab038a59589e9f1928c3522e067e"
+          ],
+          "outputs": [
+            "418691b0a70450dcb13f2d4f1b44010c"
+          ],
+          "ruleIds": [
+            "7760c37924395e36bfedafcd52f15210"
+          ],
+          "decisions": []
+        },
+        {
+          "id": "83344e4986775bf6b6b03fa38fd4bead",
+          "code": "PM.09.07",
+          "name": "继续跟踪催收",
+          "trigger": "尚未全部回款，继续跟踪催收",
+          "outcome": "项目合同回款节点",
+          "roles": [
+            "项目经理",
+            "分支机构",
+            "项目管理部"
+          ],
+          "inputs": [
+            "418691b0a70450dcb13f2d4f1b44010c",
+            "83964125460d5db59dab2bb4476b15a1"
+          ],
+          "outputs": [
+            "83964125460d5db59dab2bb4476b15a1"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "87f49e17ccb452e8b3758d98886e75c7",
+          "code": "PM.09.08",
+          "name": "核查异常关闭专项审批权限和结果",
+          "trigger": "需要异常关闭并履行专项审批；确需异常关闭",
+          "outcome": "项目复盘与资料归档",
+          "roles": [
+            "分管领导",
+            "项目经理"
+          ],
+          "inputs": [
+            "418691b0a70450dcb13f2d4f1b44010c",
+            "6cd1ab038a59589e9f1928c3522e067e"
+          ],
+          "outputs": [
+            "f8d335341b7c507c9036b57ed6bce51d"
+          ],
+          "ruleIds": [],
+          "decisions": [
+            {
+              "key": "exception_close_review",
+              "label": "按事实和审批凭据确定异常关闭去向",
+              "options": [
+                "触发办公会审议",
+                "适用权限专项批准",
+                "未批准或证据待核"
+              ],
+              "roleId": "6680e143dca256adb7759e6199a9b39f"
+            }
+          ]
+        },
+        {
+          "id": "f376eb0042bb58d8b61e362cbfc919a4",
+          "code": "PM.09.09",
+          "name": "项目关闭后封存与人员调配",
+          "trigger": "正常关闭办结；专项审批批准",
+          "outcome": "销售项目、项目复盘与资料归档",
+          "roles": [
+            "分支机构",
+            "项目管理部",
+            "人力资源部",
+            "财资部"
+          ],
+          "inputs": [],
+          "outputs": [
+            "f8d335341b7c507c9036b57ed6bce51d",
+            "418691b0a70450dcb13f2d4f1b44010c"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "baa534fb70835e689c1cf30612ff6e21",
+          "code": "PM.09.10",
+          "name": "项目管理部复核履约及经营数据",
+          "trigger": "",
+          "outcome": "",
+          "roles": [
+            "项目管理部"
+          ],
+          "inputs": [],
+          "outputs": [
+            "7dde2f7b6fdc53af82b2c31121385a97"
+          ],
+          "ruleIds": [],
+          "decisions": [
+            {
+              "key": "final_pmo_review",
+              "label": "本部门审核结果",
+              "options": [
+                "通过",
+                "退回补正"
+              ],
+              "roleId": "37651897fe45529b8f30429f34246397"
+            }
+          ]
+        },
+        {
+          "id": "70b1598aba83597eab3a9315e39e2900",
+          "code": "PM.09.11",
+          "name": "企管法务部/经营管理部审核经营数据与绩效",
+          "trigger": "",
+          "outcome": "",
+          "roles": [
+            "企管法务部/经营管理部"
+          ],
+          "inputs": [],
+          "outputs": [
+            "7dde2f7b6fdc53af82b2c31121385a97"
+          ],
+          "ruleIds": [],
+          "decisions": [
+            {
+              "key": "final_operations_review",
+              "label": "本部门审核结果",
+              "options": [
+                "通过",
+                "退回补正"
+              ],
+              "roleId": "10ba651cb5db5282adde5912d4307492"
+            }
+          ]
+        },
+        {
+          "id": "b8d85faa88f35d9fbaf62e1d9e59e9d7",
+          "code": "PM.09.12",
+          "name": "财资部审核并形成项目决算报告",
+          "trigger": "",
+          "outcome": "",
+          "roles": [
+            "财资部"
+          ],
+          "inputs": [],
+          "outputs": [
+            "7dde2f7b6fdc53af82b2c31121385a97"
+          ],
+          "ruleIds": [],
+          "decisions": [
+            {
+              "key": "final_finance_review",
+              "label": "本部门审核结果",
+              "options": [
+                "通过",
+                "退回补正"
+              ],
+              "roleId": "4b1992ec424a57fb972d1a9343336843"
+            }
+          ]
+        },
+        {
+          "id": "28ab89ef1ab5513388f9b93443a8b725",
+          "code": "PM.09.13",
+          "name": "总经理办公会审议规定的异常关闭",
+          "trigger": "",
+          "outcome": "",
+          "roles": [
+            "总经理办公会"
+          ],
+          "inputs": [],
+          "outputs": [
+            "f8d335341b7c507c9036b57ed6bce51d"
+          ],
+          "ruleIds": [
+            "633e5ba453cf564ba3ba7ccf462dde5b"
+          ],
+          "decisions": [
+            {
+              "key": "exception_close_board_result",
+              "label": "办公会审议和适用专项审批结果",
+              "options": [
+                "已批准",
+                "未批准"
+              ],
+              "roleId": "d018cd9c4385554e9fd9129c9e0ab628"
+            }
+          ]
+        }
+      ],
+      "routes": [
+        {
+          "id": "03926d9a766a5ef78b96d15863172989",
+          "source": "185550dd14255efa8e5ee2e7a0ed0592",
+          "target": "baa534fb70835e689c1cf30612ff6e21",
+          "kind": "branch",
+          "condition": "本部门审核通过",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "final_branch_review"
+            },
+            "right": {
+              "value": "通过"
+            }
+          }
+        },
+        {
+          "id": "04d586ff396c5917867b123724880778",
+          "source": "baa534fb70835e689c1cf30612ff6e21",
+          "target": "ad1f170ef3275015b29f5964c7484f2b",
+          "kind": "return",
+          "condition": "本部门提出补正意见，退回项目经理",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "final_pmo_review"
+            },
+            "right": {
+              "value": "退回补正"
+            }
+          }
+        },
+        {
+          "id": "1cb62e8d5fe453b494505ce30ae29257",
+          "source": "87f49e17ccb452e8b3758d98886e75c7",
+          "target": "f376eb0042bb58d8b61e362cbfc919a4",
+          "kind": "branch",
+          "condition": "属于其他异常关闭情形，已按适用权限专项批准",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "exception_close_review"
+            },
+            "right": {
+              "value": "适用权限专项批准"
+            }
+          }
+        },
+        {
+          "id": "30d3e70711d65e9ea6e3806654b233b5",
+          "source": "28ab89ef1ab5513388f9b93443a8b725",
+          "target": "f376eb0042bb58d8b61e362cbfc919a4",
+          "kind": "branch",
+          "condition": "办公会审议及适用专项审批均已批准",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "exception_close_board_result"
+            },
+            "right": {
+              "value": "已批准"
+            }
+          }
+        },
+        {
+          "id": "33d1993ff5bb5aed881451117d8d2994",
+          "source": "666a0a7e5c2556ee88fd169cdbf4fb29",
+          "target": "83344e4986775bf6b6b03fa38fd4bead",
+          "kind": "branch",
+          "condition": "尚未全部回款，继续跟踪催收",
+          "expression": null
+        },
+        {
+          "id": "3b2f28b6a361545486eb51b92b513c36",
+          "source": "b8d85faa88f35d9fbaf62e1d9e59e9d7",
+          "target": "ad1f170ef3275015b29f5964c7484f2b",
+          "kind": "return",
+          "condition": "本部门提出补正意见，退回项目经理",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "final_finance_review"
+            },
+            "right": {
+              "value": "退回补正"
+            }
+          }
+        },
+        {
+          "id": "566ed883392457b38b4f4e4467a1453c",
+          "source": "b8d85faa88f35d9fbaf62e1d9e59e9d7",
+          "target": "666a0a7e5c2556ee88fd169cdbf4fb29",
+          "kind": "branch",
+          "condition": "各部门审核通过，转有权领导审批",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "final_finance_review"
+            },
+            "right": {
+              "value": "通过"
+            }
+          }
+        },
+        {
+          "id": "58bc862221345bc0b3bfdb710049290d",
+          "source": "b440bb743cbd58fe8b5923b34baa4850",
+          "target": "f376eb0042bb58d8b61e362cbfc919a4",
+          "kind": "advance",
+          "condition": "正常关闭办结",
+          "expression": null
+        },
+        {
+          "id": "6b0b04306e0650478148bbaaa275b199",
+          "source": "666a0a7e5c2556ee88fd169cdbf4fb29",
+          "target": "87f49e17ccb452e8b3758d98886e75c7",
+          "kind": "branch",
+          "condition": "需要异常关闭并履行专项审批",
+          "expression": null
+        },
+        {
+          "id": "7a78e772aaeb525c8d420f713f0c4537",
+          "source": "baa534fb70835e689c1cf30612ff6e21",
+          "target": "70b1598aba83597eab3a9315e39e2900",
+          "kind": "branch",
+          "condition": "本部门审核通过",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "final_pmo_review"
+            },
+            "right": {
+              "value": "通过"
+            }
+          }
+        },
+        {
+          "id": "7d2700fe37fc51578f2508213f4e1766",
+          "source": "70b1598aba83597eab3a9315e39e2900",
+          "target": "b8d85faa88f35d9fbaf62e1d9e59e9d7",
+          "kind": "branch",
+          "condition": "本部门审核通过",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "final_operations_review"
+            },
+            "right": {
+              "value": "通过"
+            }
+          }
+        },
+        {
+          "id": "7e53ceab2f3a5c84aa4e1e53a731a360",
+          "source": "87f49e17ccb452e8b3758d98886e75c7",
+          "target": "28ab89ef1ab5513388f9b93443a8b725",
+          "kind": "branch",
+          "condition": "已发生成本且无对应回款或应收款",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "exception_close_review"
+            },
+            "right": {
+              "value": "触发办公会审议"
+            }
+          }
+        },
+        {
+          "id": "a36c5ace17415051807055703e59bedc",
+          "source": "185550dd14255efa8e5ee2e7a0ed0592",
+          "target": "ad1f170ef3275015b29f5964c7484f2b",
+          "kind": "return",
+          "condition": "本部门提出补正意见，退回项目经理",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "final_branch_review"
+            },
+            "right": {
+              "value": "退回补正"
+            }
+          }
+        },
+        {
+          "id": "d73fe28e20c95aac8d8cf8f235bd1cda",
+          "source": "666a0a7e5c2556ee88fd169cdbf4fb29",
+          "target": "b440bb743cbd58fe8b5923b34baa4850",
+          "kind": "branch",
+          "condition": "决算完成且全部回款",
+          "expression": null
+        },
+        {
+          "id": "d753c6c097f851ecbcf741ecef8dd7d2",
+          "source": "83344e4986775bf6b6b03fa38fd4bead",
+          "target": "b440bb743cbd58fe8b5923b34baa4850",
+          "kind": "branch",
+          "condition": "已全部收回",
+          "expression": null
+        },
+        {
+          "id": "dfe283a18d4c5886957b41c4503edd4d",
+          "source": "ad1f170ef3275015b29f5964c7484f2b",
+          "target": "185550dd14255efa8e5ee2e7a0ed0592",
+          "kind": "advance",
+          "condition": "",
+          "expression": null
+        },
+        {
+          "id": "ea92f5e7a1025fbc990c8ec23e8eb6b0",
+          "source": "790a01a963fe56a6a0a6d380c1de140d",
+          "target": "78a4afadbc9454c18b950ea34d09e831",
+          "kind": "advance",
+          "condition": "复盘报告纳入项目档案",
+          "expression": null
+        },
+        {
+          "id": "ebdbca0a950753fe8933477647761a7d",
+          "source": "666a0a7e5c2556ee88fd169cdbf4fb29",
+          "target": "790a01a963fe56a6a0a6d380c1de140d",
+          "kind": "branch",
+          "condition": "决算完成后启动复盘",
+          "expression": null
+        },
+        {
+          "id": "f0e99f2bc4ce579396ad3a344ea81349",
+          "source": "83344e4986775bf6b6b03fa38fd4bead",
+          "target": "87f49e17ccb452e8b3758d98886e75c7",
+          "kind": "branch",
+          "condition": "确需异常关闭",
+          "expression": null
+        },
+        {
+          "id": "f17a089fec8451daa5a92993cf342ce8",
+          "source": "70b1598aba83597eab3a9315e39e2900",
+          "target": "ad1f170ef3275015b29f5964c7484f2b",
+          "kind": "return",
+          "condition": "本部门提出补正意见，退回项目经理",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "final_operations_review"
+            },
+            "right": {
+              "value": "退回补正"
+            }
+          }
+        },
+        {
+          "id": "fa8d8b5ebcdb5eab9d6c667bc44d9000",
+          "source": "666a0a7e5c2556ee88fd169cdbf4fb29",
+          "target": "78a4afadbc9454c18b950ea34d09e831",
+          "kind": "branch",
+          "condition": "决算完成后启动汇总归档",
+          "expression": null
+        }
+      ],
+      "handoffs": [
+        {
+          "source": "f376eb0042bb58d8b61e362cbfc919a4",
+          "targetModelId": "89863901c8784d79a8197312e1eeae7b",
+          "artifact": "经营考核及档案记录",
+          "condition": "关闭后按制度归档和考核"
+        },
+        {
+          "source": "83344e4986775bf6b6b03fa38fd4bead",
+          "targetModelId": "718e23ff813a411a91ded276c2ebcd92",
+          "artifact": "仍未结清的合同回款节点",
+          "condition": "继续催收"
+        }
+      ]
+    },
+    {
+      "modelId": "89863901c8784d79a8197312e1eeae7b",
+      "binding": {
+        "ontologyId": "b49dc598f1474027bdecd18edce07220",
+        "ontologyName": "项目管理",
+        "pinnedVersion": "v1",
+        "pinnedContentHash": "sha256:8fe0dd92b0c62c2672a4f6f4d6eb44f475205a6cdb830ceae27643539488c4ce"
+      },
+      "steps": [
+        {
+          "id": "2357206d9675571a83799e7d29e7534d",
+          "code": "PM.10.01",
+          "name": "执行项目例会、报告与监控",
+          "trigger": "",
+          "outcome": "项目复盘与资料归档",
+          "roles": [
+            "项目经理",
+            "分支机构"
+          ],
+          "inputs": [
+            "418691b0a70450dcb13f2d4f1b44010c",
+            "56b243aae7f052ef8e5e23dc23533f2c"
+          ],
+          "outputs": [
+            "f8d335341b7c507c9036b57ed6bce51d"
+          ],
+          "ruleIds": [
+            "42def3fc1046512fa1ea28e460cc2351"
+          ],
+          "decisions": []
+        },
+        {
+          "id": "022f0957fc2e58c4bf901cecf916451c",
+          "code": "PM.10.02",
+          "name": "实施项目绩效考核",
+          "trigger": "到季度或年度考核周期",
+          "outcome": "项目绩效与满意度记录",
+          "roles": [
+            "分支机构",
+            "人力资源部",
+            "项目管理部"
+          ],
+          "inputs": [
+            "418691b0a70450dcb13f2d4f1b44010c",
+            "705d2d5f6c2e5b22ba79f47070dd7088",
+            "9f381bac0bb150eaad8a1e91cbd011bf",
+            "6cd1ab038a59589e9f1928c3522e067e"
+          ],
+          "outputs": [
+            "bab6f52de12d50f8a7b471dd956ec7e5"
+          ],
+          "ruleIds": [
+            "c8b39e56d8455929ae8ce56780131f65"
+          ],
+          "decisions": []
+        },
+        {
+          "id": "e9652fd31f9c5d1d9a567a5dc19fa83d",
+          "code": "PM.10.03",
+          "name": "办理项目经理交接",
+          "trigger": "项目经理岗位变更或离职",
+          "outcome": "项目经理交接记录",
+          "roles": [
+            "人力资源部",
+            "分支机构",
+            "项目管理部",
+            "项目经理"
+          ],
+          "inputs": [
+            "65952bf065d35ce39d28f3e3260511ca",
+            "418691b0a70450dcb13f2d4f1b44010c"
+          ],
+          "outputs": [
+            "239824440cce5e4c915ad66ed420ddf0"
+          ],
+          "ruleIds": [
+            "2c7992fba0375be8be7147dc6597f862"
+          ],
+          "decisions": []
+        },
+        {
+          "id": "ebe4fb4a22ef5968839c34c8f3ba6aa7",
+          "code": "PM.10.04",
+          "name": "开展运维或租赁周期管控",
+          "trigger": "运维、租赁类项目达到周期节点",
+          "outcome": "项目里程碑及进度、项目验收记录、过程结算记录",
+          "roles": [
+            "项目经理",
+            "财资部"
+          ],
+          "inputs": [
+            "db918145728a5e3aa59deec4f961a35d",
+            "281f9e1409805f768146efde2e9af296",
+            "a9160457392c5336bb5f9bc3341e7f43"
+          ],
+          "outputs": [
+            "705d2d5f6c2e5b22ba79f47070dd7088",
+            "56b243aae7f052ef8e5e23dc23533f2c",
+            "0adb132429375abdb13cb8d3261fd20a"
+          ],
+          "ruleIds": [],
+          "decisions": []
+        },
+        {
+          "id": "95deb72a020f5542802800fa8c912e97",
+          "code": "PM.10.05",
+          "name": "检查涉密或定向外包专项要求",
+          "trigger": "涉密、定向任务或外协外包项目触发专项要求",
+          "outcome": "项目复盘与资料归档、项目风险及整改记录",
+          "roles": [
+            "办公室（保密办）",
+            "集采中心",
+            "项目经理",
+            "项目管理部"
+          ],
+          "inputs": [
+            "418691b0a70450dcb13f2d4f1b44010c",
+            "9e53864c2fb15554aa9050b54719a9a3"
+          ],
+          "outputs": [
+            "f8d335341b7c507c9036b57ed6bce51d",
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "ruleIds": [
+            "6f7eff34d8c45d228f7de6818df086f5"
+          ],
+          "decisions": []
+        },
+        {
+          "id": "e6b49c58735e5c2abb9f1b92d5dc8130",
+          "code": "PM.10.06",
+          "name": "处置并首报突发事件",
+          "trigger": "发生突发事件",
+          "outcome": "项目突发事件记录",
+          "roles": [
+            "项目经理"
+          ],
+          "inputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf",
+            "418691b0a70450dcb13f2d4f1b44010c"
+          ],
+          "outputs": [
+            "abe8cda5f5ec5425a57b1f1a3c068446"
+          ],
+          "ruleIds": [
+            "14f9050df8f357ddb377d9cfa908a34d"
+          ],
+          "decisions": []
+        },
+        {
+          "id": "231a97de014e5b37a93c7ecd268d5206",
+          "code": "PM.10.07",
+          "name": "项目管理部核实并组织突发事件响应",
+          "trigger": "收到项目经理提交的突发事件记录表",
+          "outcome": "项目突发事件记录、项目风险及整改记录",
+          "roles": [
+            "项目管理部"
+          ],
+          "inputs": [
+            "abe8cda5f5ec5425a57b1f1a3c068446"
+          ],
+          "outputs": [
+            "9f381bac0bb150eaad8a1e91cbd011bf",
+            "abe8cda5f5ec5425a57b1f1a3c068446"
+          ],
+          "ruleIds": [
+            "14f9050df8f357ddb377d9cfa908a34d"
+          ],
+          "decisions": [
+            {
+              "key": "incident_escalation",
+              "label": "是否属于须办公会决策的重大事件",
+              "options": [
+                "重大事件",
+                "其他已处置事件",
+                "仍需核实或处置"
+              ],
+              "roleId": "37651897fe45529b8f30429f34246397"
+            }
+          ]
+        },
+        {
+          "id": "0cb166b99cb05c0795ee6832b9252fcd",
+          "code": "PM.10.08",
+          "name": "总经理办公会研究重大突发事件",
+          "trigger": "",
+          "outcome": "",
+          "roles": [
+            "总经理办公会"
+          ],
+          "inputs": [
+            "abe8cda5f5ec5425a57b1f1a3c068446",
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "outputs": [
+            "abe8cda5f5ec5425a57b1f1a3c068446",
+            "9f381bac0bb150eaad8a1e91cbd011bf"
+          ],
+          "ruleIds": [],
+          "decisions": [
+            {
+              "key": "incident_resolution",
+              "label": "重大事件决策事项落实状态",
+              "options": [
+                "完成处置",
+                "继续跟踪"
+              ],
+              "roleId": "d018cd9c4385554e9fd9129c9e0ab628"
+            }
+          ]
+        }
+      ],
+      "routes": [
+        {
+          "id": "1dcf6b6c323e5424a8868d2a485e7634",
+          "source": "e6b49c58735e5c2abb9f1b92d5dc8130",
+          "target": "231a97de014e5b37a93c7ecd268d5206",
+          "kind": "advance",
+          "condition": "收到突发事件记录表",
+          "expression": null
+        },
+        {
+          "id": "2ee77ffe95145a41a9e806810e077c2f",
+          "source": "2357206d9675571a83799e7d29e7534d",
+          "target": "022f0957fc2e58c4bf901cecf916451c",
+          "kind": "branch",
+          "condition": "到季度或年度考核周期",
+          "expression": null
+        },
+        {
+          "id": "300a5a31785b5527b8e5f9ca36eadcb7",
+          "source": "231a97de014e5b37a93c7ecd268d5206",
+          "target": "0cb166b99cb05c0795ee6832b9252fcd",
+          "kind": "branch",
+          "condition": "经核定为重大突发事件",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "incident_escalation"
+            },
+            "right": {
+              "value": "重大事件"
+            }
+          }
+        },
+        {
+          "id": "34cfa376d35d52b7b38b1aa15de542fe",
+          "source": "231a97de014e5b37a93c7ecd268d5206",
+          "target": "2357206d9675571a83799e7d29e7534d",
+          "kind": "return",
+          "condition": "其他事件已处置完成并纳入持续监控",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "incident_escalation"
+            },
+            "right": {
+              "value": "其他已处置事件"
+            }
+          }
+        },
+        {
+          "id": "5d5aefffbdea50ce931e690ed6acb934",
+          "source": "2357206d9675571a83799e7d29e7534d",
+          "target": "95deb72a020f5542802800fa8c912e97",
+          "kind": "branch",
+          "condition": "涉密、定向任务或外协外包项目触发专项要求",
+          "expression": null
+        },
+        {
+          "id": "6af42c75ac1952ca80144ab4cbd5d16b",
+          "source": "2357206d9675571a83799e7d29e7534d",
+          "target": "e9652fd31f9c5d1d9a567a5dc19fa83d",
+          "kind": "branch",
+          "condition": "项目经理岗位变更或离职",
+          "expression": null
+        },
+        {
+          "id": "ab3595df06f854a0a33d0758e8aa3825",
+          "source": "2357206d9675571a83799e7d29e7534d",
+          "target": "ebe4fb4a22ef5968839c34c8f3ba6aa7",
+          "kind": "branch",
+          "condition": "运维、租赁类项目达到周期节点",
+          "expression": null
+        },
+        {
+          "id": "cf81a426501d5261b37e8ccef0a27f1a",
+          "source": "2357206d9675571a83799e7d29e7534d",
+          "target": "e6b49c58735e5c2abb9f1b92d5dc8130",
+          "kind": "branch",
+          "condition": "发生突发事件",
+          "expression": null
+        },
+        {
+          "id": "d0b0c4b952145c39a5b6e3658736836b",
+          "source": "0cb166b99cb05c0795ee6832b9252fcd",
+          "target": "231a97de014e5b37a93c7ecd268d5206",
+          "kind": "return",
+          "condition": "按办公会要求继续组织处置及跟踪",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "incident_resolution"
+            },
+            "right": {
+              "value": "继续跟踪"
+            }
+          }
+        },
+        {
+          "id": "dd3ffe34b4f15578aa0b9f680f5926ee",
+          "source": "0cb166b99cb05c0795ee6832b9252fcd",
+          "target": "2357206d9675571a83799e7d29e7534d",
+          "kind": "return",
+          "condition": "重大事件处置完成，纳入持续监控",
+          "expression": {
+            "cmp": "eq",
+            "left": {
+              "decision": "incident_resolution"
+            },
+            "right": {
+              "value": "完成处置"
+            }
+          }
+        }
+      ],
+      "handoffs": [
+        {
+          "source": "ebe4fb4a22ef5968839c34c8f3ba6aa7",
+          "targetModelId": "718e23ff813a411a91ded276c2ebcd92",
+          "artifact": "运维/租赁周期服务巡检与分期履约记录",
+          "condition": "运维或租赁类周期项目达到月度/季度分期验收与结算节点（第60条）"
+        },
+        {
+          "source": "231a97de014e5b37a93c7ecd268d5206",
+          "targetModelId": "4cada66f7ff64db795a2794ae0cc1c01",
+          "artifact": "突发事件响应与归口记录",
+          "condition": "存在需要持续管控的风险"
+        }
+      ]
+    }
+  ],
+  "handoffs": [
+    {
+      "id": "4705dd9258a947d0a916fb2e67f4cf3f",
+      "sourceModelId": "dae70fe5cfb04c0b97a1c0395f1787fb",
+      "targetModelId": "f0223682487547249c987b2c5548ada6",
+      "kind": "DATA_FLOW",
+      "payload": [
+        "投标预算及批准的项目实施策划"
+      ],
+      "condition": "立项完成，进入成本计划管理"
+    },
+    {
+      "id": "16172dfaf09b451d87117d1364154135",
+      "sourceModelId": "dae70fe5cfb04c0b97a1c0395f1787fb",
+      "targetModelId": "7c0f68a67994437d8c18d925a64bd154",
+      "kind": "DATA_FLOW",
+      "payload": [
+        "正式项目编号",
+        "已生效实施策划与里程碑"
+      ],
+      "condition": "正式立项且项目规划已批准生效"
+    },
+    {
+      "id": "4171ab0b98544824a7cb9e66a645ae13",
+      "sourceModelId": "dae70fe5cfb04c0b97a1c0395f1787fb",
+      "targetModelId": "6fee422779e544f087969c791a3fe602",
+      "kind": "DATA_FLOW",
+      "payload": [
+        "已批准项目实施策划与分包采购需求计划"
+      ],
+      "condition": "正式立项及项目规划生效，且包含第三方分包或采购需求（第7、9、24条）"
+    },
+    {
+      "id": "9c18ec28b9b34c1290ea64a4cdbdc034",
+      "sourceModelId": "dae70fe5cfb04c0b97a1c0395f1787fb",
+      "targetModelId": "c773b8c803624302984174197fd69fb4",
+      "kind": "DATA_FLOW",
+      "payload": [
+        "正式项目编号及项目组成员名单"
+      ],
+      "condition": "正式立项生成项目编号并组建项目组进入实施（第7、28条）"
+    },
+    {
+      "id": "7d72c1f281d24e1c80196ebe02835f7f",
+      "sourceModelId": "626104b5f8ed42bb982631dba230f58a",
+      "targetModelId": "f0223682487547249c987b2c5548ada6",
+      "kind": "DATA_FLOW",
+      "payload": [
+        "批准后的成本预算与计划"
+      ],
+      "condition": "变更涉及成本或收入计划"
+    },
+    {
+      "id": "c3b8a40a644843bb9b443d6eb2278d5f",
+      "sourceModelId": "626104b5f8ed42bb982631dba230f58a",
+      "targetModelId": "7c0f68a67994437d8c18d925a64bd154",
+      "kind": "DATA_FLOW",
+      "payload": [
+        "批准后的进度基线"
+      ],
+      "condition": "变更审批通过并升版"
+    },
+    {
+      "id": "f4837d33adb744a3a4053528ff21ffd9",
+      "sourceModelId": "626104b5f8ed42bb982631dba230f58a",
+      "targetModelId": "6fee422779e544f087969c791a3fe602",
+      "kind": "DATA_FLOW",
+      "payload": [
+        "升版后的项目基线与分包变更批复"
+      ],
+      "condition": "变更审批通过且涉及分包范围、进度或付款调整（第13、26条）"
+    },
+    {
+      "id": "caaa079053864619876d2948baaf7df5",
+      "sourceModelId": "626104b5f8ed42bb982631dba230f58a",
+      "targetModelId": "4cada66f7ff64db795a2794ae0cc1c01",
+      "kind": "DATA_FLOW",
+      "payload": [
+        "变更幅度及毛利变动风险评估记录"
+      ],
+      "condition": "预算/进度/人员变更幅度超过10%/20%/30%/50%或变更后毛利率下降（第44条）"
+    },
+    {
+      "id": "c99301fc03fe4cb39639ca0cc8cc95ee",
+      "sourceModelId": "7c0f68a67994437d8c18d925a64bd154",
+      "targetModelId": "89863901c8784d79a8197312e1eeae7b",
+      "kind": "DATA_FLOW",
+      "payload": [
+        "重大质量",
+        "安全事件记录"
+      ],
+      "condition": "触发突发事件管理"
+    },
+    {
+      "id": "d8ed9fccf101415a89799de429f8cafe",
+      "sourceModelId": "7c0f68a67994437d8c18d925a64bd154",
+      "targetModelId": "4cada66f7ff64db795a2794ae0cc1c01",
+      "kind": "DATA_FLOW",
+      "payload": [
+        "进度偏差和整改证据"
+      ],
+      "condition": "发现符合综合风险矩阵的延期"
+    },
+    {
+      "id": "790e2f951cd4472ca54915b941f17870",
+      "sourceModelId": "7c0f68a67994437d8c18d925a64bd154",
+      "targetModelId": "718e23ff813a411a91ded276c2ebcd92",
+      "kind": "DATA_FLOW",
+      "payload": [
+        "交付成果与整改复核证据"
+      ],
+      "condition": "满足验收前提"
+    },
+    {
+      "id": "69f751ba89e441b784aa4f8c28d5f54d",
+      "sourceModelId": "6fee422779e544f087969c791a3fe602",
+      "targetModelId": "f0223682487547249c987b2c5548ada6",
+      "kind": "DATA_FLOW",
+      "payload": [
+        "分包结算",
+        "付款或借款冲抵凭据"
+      ],
+      "condition": "完成对应记账或冲抵"
+    },
+    {
+      "id": "036270e331104e628155a7e28c54a7e6",
+      "sourceModelId": "6fee422779e544f087969c791a3fe602",
+      "targetModelId": "626104b5f8ed42bb982631dba230f58a",
+      "kind": "DATA_FLOW",
+      "payload": [
+        "分包范围",
+        "费用",
+        "工期变更申请"
+      ],
+      "condition": "分包履约过程中涉及范围、费用或工期变更，须履行项目变更审批（第26条）"
+    },
+    {
+      "id": "0b3c41e7d083431eb1ad78ca0ae2e4b0",
+      "sourceModelId": "f0223682487547249c987b2c5548ada6",
+      "targetModelId": "626104b5f8ed42bb982631dba230f58a",
+      "kind": "DATA_FLOW",
+      "payload": [
+        "预算基线",
+        "拟超计划支出或待核实的成本资料"
+      ],
+      "condition": "按第36条需要先履行成本计划变更审批"
+    },
+    {
+      "id": "f34bc89de63b42e99dc4db8bf8fb7fba",
+      "sourceModelId": "f0223682487547249c987b2c5548ada6",
+      "targetModelId": "555ca78c5c7b4d84a33ff30be18e82dd",
+      "kind": "DATA_FLOW",
+      "payload": [
+        "成本",
+        "收入与实际利润核对事实"
+      ],
+      "condition": "满足项目决算前提"
+    },
+    {
+      "id": "bffbc82ce80e4163a36ac3f5eadf8944",
+      "sourceModelId": "f0223682487547249c987b2c5548ada6",
+      "targetModelId": "4cada66f7ff64db795a2794ae0cc1c01",
+      "kind": "DATA_FLOW",
+      "payload": [
+        "成本偏差与毛利率预警记录"
+      ],
+      "condition": "单项成本超预算、总成本超预算或毛利率低于3%/0%（第37、44条）"
+    },
+    {
+      "id": "33ddf208edf244019179469090d90e33",
+      "sourceModelId": "c773b8c803624302984174197fd69fb4",
+      "targetModelId": "f0223682487547249c987b2c5548ada6",
+      "kind": "DATA_FLOW",
+      "payload": [
+        "已复核双签的人工成本"
+      ],
+      "condition": "人工成本归集后"
+    },
+    {
+      "id": "f3bb2dcd3dc24e1a9ddee465ef947d25",
+      "sourceModelId": "4cada66f7ff64db795a2794ae0cc1c01",
+      "targetModelId": "555ca78c5c7b4d84a33ff30be18e82dd",
+      "kind": "DATA_FLOW",
+      "payload": [
+        "风险处置和复核记录"
+      ],
+      "condition": "供决算复盘和专项关闭核查"
+    },
+    {
+      "id": "acec8c4014be44719ec9e7862b9c9dc5",
+      "sourceModelId": "718e23ff813a411a91ded276c2ebcd92",
+      "targetModelId": "555ca78c5c7b4d84a33ff30be18e82dd",
+      "kind": "DATA_FLOW",
+      "payload": [
+        "验收",
+        "回款及财资核对证据"
+      ],
+      "condition": "供决算和关闭条件核查"
+    },
+    {
+      "id": "6f16871717444b21a92f30320691a727",
+      "sourceModelId": "718e23ff813a411a91ded276c2ebcd92",
+      "targetModelId": "4cada66f7ff64db795a2794ae0cc1c01",
+      "kind": "DATA_FLOW",
+      "payload": [
+        "回款超期等级及书面证据"
+      ],
+      "condition": "触发第44条综合风险矩阵"
+    },
+    {
+      "id": "09bb3d93861a42ccab4e0bef4b898a6a",
+      "sourceModelId": "718e23ff813a411a91ded276c2ebcd92",
+      "targetModelId": "6fee422779e544f087969c791a3fe602",
+      "kind": "DATA_FLOW",
+      "payload": [
+        "对应合同节点的客户回款证据"
+      ],
+      "condition": "分包已验收结算或有待冲抵借款"
+    },
+    {
+      "id": "ceaf979e9c6b465e8821d2c0c4180121",
+      "sourceModelId": "718e23ff813a411a91ded276c2ebcd92",
+      "targetModelId": "f0223682487547249c987b2c5548ada6",
+      "kind": "DATA_FLOW",
+      "payload": [
+        "客户验收确认单",
+        "过程结算单与收入台账"
+      ],
+      "condition": "阶段/最终验收通过并完成收入确认与过程结算（第36、47、48条）"
+    },
+    {
+      "id": "d2b87135c72349e89a87680128f77818",
+      "sourceModelId": "555ca78c5c7b4d84a33ff30be18e82dd",
+      "targetModelId": "718e23ff813a411a91ded276c2ebcd92",
+      "kind": "DATA_FLOW",
+      "payload": [
+        "仍未结清的合同回款节点"
+      ],
+      "condition": "继续催收"
+    },
+    {
+      "id": "497acc098db44acb8011437a0ce09edc",
+      "sourceModelId": "555ca78c5c7b4d84a33ff30be18e82dd",
+      "targetModelId": "89863901c8784d79a8197312e1eeae7b",
+      "kind": "DATA_FLOW",
+      "payload": [
+        "经营考核及档案记录"
+      ],
+      "condition": "关闭后按制度归档和考核"
+    },
+    {
+      "id": "6934ce12467f4fa18844596be8da7203",
+      "sourceModelId": "89863901c8784d79a8197312e1eeae7b",
+      "targetModelId": "4cada66f7ff64db795a2794ae0cc1c01",
+      "kind": "DATA_FLOW",
+      "payload": [
+        "突发事件响应与归口记录"
+      ],
+      "condition": "存在需要持续管控的风险"
+    },
+    {
+      "id": "dae4055314c8479883bf11c325876b14",
+      "sourceModelId": "89863901c8784d79a8197312e1eeae7b",
+      "targetModelId": "718e23ff813a411a91ded276c2ebcd92",
+      "kind": "DATA_FLOW",
+      "payload": [
+        "运维",
+        "租赁周期服务巡检与分期履约记录"
+      ],
+      "condition": "运维或租赁类周期项目达到月度/季度分期验收与结算节点（第60条）"
+    }
+  ],
+  "relationships": [
+    {
+      "id": "14d10400d99d5bf7834e5578ca9f481a",
+      "source": "83964125460d5db59dab2bb4476b15a1",
+      "target": "56b243aae7f052ef8e5e23dc23533f2c",
+      "type": "RELATES_TO"
+    },
+    {
+      "id": "181770c932fb566e984a7921934ec180",
+      "source": "65952bf065d35ce39d28f3e3260511ca",
+      "target": "418691b0a70450dcb13f2d4f1b44010c",
+      "type": "BELONGS_TO"
+    },
+    {
+      "id": "2256089a4ea35d21bc22113351d59e32",
+      "source": "6cd1ab038a59589e9f1928c3522e067e",
+      "target": "281f9e1409805f768146efde2e9af296",
+      "type": "BELONGS_TO"
+    },
+    {
+      "id": "26f9922702c659f18a9b5dbf70570943",
+      "source": "b25126765dec5f26a70210eec8c67027",
+      "target": "0adb132429375abdb13cb8d3261fd20a",
+      "type": "BASED_ON"
+    },
+    {
+      "id": "27b3803d7f2150d0b8be4394d0548c02",
+      "source": "83964125460d5db59dab2bb4476b15a1",
+      "target": "0adb132429375abdb13cb8d3261fd20a",
+      "type": "RELATES_TO"
+    },
+    {
+      "id": "3bcd5078d5d35035b431274e4ccb060b",
+      "source": "5de5139dd53252ae81f7e57a99abf8f4",
+      "target": "9e53864c2fb15554aa9050b54719a9a3",
+      "type": "BELONGS_TO"
+    },
+    {
+      "id": "3f2fdb48c9cf5a80b5666a75ae814e77",
+      "source": "0adb132429375abdb13cb8d3261fd20a",
+      "target": "281f9e1409805f768146efde2e9af296",
+      "type": "BELONGS_TO"
+    },
+    {
+      "id": "421074047b3c5469bfc831aca18a41af",
+      "source": "02a0fee721125d6d9a0041f3dfa053e1",
+      "target": "418691b0a70450dcb13f2d4f1b44010c",
+      "type": "BELONGS_TO"
+    },
+    {
+      "id": "491ad9c0ddbf547485633b735dfe178b",
+      "source": "83964125460d5db59dab2bb4476b15a1",
+      "target": "281f9e1409805f768146efde2e9af296",
+      "type": "BELONGS_TO"
+    },
+    {
+      "id": "491ef4fcd38c57fa9ba1406dc610d5ad",
+      "source": "705d2d5f6c2e5b22ba79f47070dd7088",
+      "target": "418691b0a70450dcb13f2d4f1b44010c",
+      "type": "BELONGS_TO"
+    },
+    {
+      "id": "5938e35262a05cfcb8dc331847c6e089",
+      "source": "281f9e1409805f768146efde2e9af296",
+      "target": "418691b0a70450dcb13f2d4f1b44010c",
+      "type": "BELONGS_TO"
+    },
+    {
+      "id": "63d98827752750fb9a79d4fba02ff83d",
+      "source": "9f381bac0bb150eaad8a1e91cbd011bf",
+      "target": "418691b0a70450dcb13f2d4f1b44010c",
+      "type": "BELONGS_TO"
+    },
+    {
+      "id": "76575d7e6e2f558f91dcdb6b1429b1e7",
+      "source": "f98acfed3b655c2bad43da1b0d10b998",
+      "target": "83964125460d5db59dab2bb4476b15a1",
+      "type": "RELATES_TO"
+    },
+    {
+      "id": "797a3e33b25d59609736a85dacce96e0",
+      "source": "a9160457392c5336bb5f9bc3341e7f43",
+      "target": "418691b0a70450dcb13f2d4f1b44010c",
+      "type": "BELONGS_TO"
+    },
+    {
+      "id": "7b8fd5619d8856e49973d5895d7c6938",
+      "source": "7a0f65f0fc695f459ed5b44ed5dbcc87",
+      "target": "418691b0a70450dcb13f2d4f1b44010c",
+      "type": "BELONGS_TO"
+    },
+    {
+      "id": "8b291dbe908e5d83ba210fe54fadc792",
+      "source": "418691b0a70450dcb13f2d4f1b44010c",
+      "target": "83bc0515e0a5595692f91cf621ace65f",
+      "type": "BASED_ON"
+    },
+    {
+      "id": "9ada4772af1c5b84b66aa478ed113c68",
+      "source": "56b243aae7f052ef8e5e23dc23533f2c",
+      "target": "418691b0a70450dcb13f2d4f1b44010c",
+      "type": "BELONGS_TO"
+    },
+    {
+      "id": "9b17e3b8f29b57de82081eee666c94b6",
+      "source": "6cd1ab038a59589e9f1928c3522e067e",
+      "target": "83964125460d5db59dab2bb4476b15a1",
+      "type": "RELATES_TO"
+    },
+    {
+      "id": "bab2feb7a13754b4897b10272e6f4f67",
+      "source": "9f381bac0bb150eaad8a1e91cbd011bf",
+      "target": "83964125460d5db59dab2bb4476b15a1",
+      "type": "RELATES_TO"
+    },
+    {
+      "id": "cadd39cb9fb458008809ce3cb003d0fe",
+      "source": "f98acfed3b655c2bad43da1b0d10b998",
+      "target": "281f9e1409805f768146efde2e9af296",
+      "type": "BELONGS_TO"
+    },
+    {
+      "id": "cb5764e681b9535fbc344e23af90d5c8",
+      "source": "7dde2f7b6fdc53af82b2c31121385a97",
+      "target": "418691b0a70450dcb13f2d4f1b44010c",
+      "type": "BELONGS_TO"
+    },
+    {
+      "id": "fdae3e7a815957b1b796337123c691d6",
+      "source": "5de5139dd53252ae81f7e57a99abf8f4",
+      "target": "6cd1ab038a59589e9f1928c3522e067e",
+      "type": "BASED_ON"
+    }
+  ]
+}

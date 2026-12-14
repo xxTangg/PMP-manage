@@ -12,12 +12,14 @@ import {
 } from "../charts.js?v=3.9.0-pmap";
 import { renderPortfolioSection } from "./impact/portfolio.js?v=3.9.0-pmap";
 import { sendPromptToAi } from "./impact/shared.js?v=3.9.0-pmap";
+import { renderEntityGraphSection } from "./entity_graph.js?v=3.9.0-pmap";
 
 const ANALYTICS_TABS = [
   { key: "profit", label: "盈利与成本", dims: [["cost", "费用超支科目"], ["inventory", "滞留存货敞口"]] },
   { key: "cash", label: "回款与资金", dims: [["customer", "同客户逾期"]] },
   { key: "delivery", label: "交付与资源", dims: [["labor", "工时分摊异常"], ["manager", "经理负荷过载"], ["gaps", "高频缺失环节"]] },
   { key: "trend", label: "趋势与对标", dims: [] },
+  { key: "entities", label: "实体关联网络", dims: [] },
 ];
 
 export async function renderAnalyticsCenter(switchView) {
@@ -45,8 +47,13 @@ export async function renderAnalyticsCenter(switchView) {
 
   el.querySelectorAll("[data-ana-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      state.analyticsTab = btn.dataset.anaTab;
-      renderAnalyticsCenter(switchView);
+      const nextTab = btn.dataset.anaTab;
+      if (typeof switchView === "function") {
+        switchView("analytics", null, { analyticsTab: nextTab });
+      } else {
+        state.analyticsTab = nextTab;
+        renderAnalyticsCenter(switchView);
+      }
     });
   });
 
@@ -55,6 +62,10 @@ export async function renderAnalyticsCenter(switchView) {
   });
 
   const body = el.querySelector("#analytics-center-body");
+  if (activeTab.key === "entities") {
+    await renderEntityGraphSection(body, switchView);
+    return;
+  }
   const [dashData, portfolio] = await Promise.all([
     api("/api/dashboard"),
     state.impactPortfolioCache ? Promise.resolve(state.impactPortfolioCache) : api("/api/correlations/portfolio"),

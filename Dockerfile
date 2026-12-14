@@ -4,7 +4,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PMP_HOST=0.0.0.0 \
     PMP_PORT=8080 \
-    PMP_DB_PATH=/app/data/pmp_lifecycle.db
+    PMP_DB_PATH=/app/data/pmp_lifecycle.db \
+    PMP_SEED_DEMO=0
 
 WORKDIR /app
 
@@ -21,7 +22,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY --chown=pmp:pmp pmp ./pmp
 COPY --chown=pmp:pmp static ./static
-COPY --chown=pmp:pmp autoonto-bindings.json ontology_bundle.json ./
+COPY --chown=pmp:pmp 制度文件/项目管理制度梳理.md ./制度文件/项目管理制度梳理.md
 COPY --chown=pmp:pmp run.py ./run.py
 
 USER pmp

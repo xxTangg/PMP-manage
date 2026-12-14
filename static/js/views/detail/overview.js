@@ -232,8 +232,8 @@ export function renderOverviewPerspective(container, detail, forecast, projectCa
     <section class="data-panel" aria-label="六、接下来怎么办">
       <div class="data-panel-header">
         <div>
-          <h2 class="data-panel-title">六、接下来怎么办？（共 ${openCases.length} 项未办结）</h2>
-          ${topCase ? `<div class="data-panel-caption">首要问题：${esc(topCase.title)} · 主责人：<strong>${esc(topCase.owner || "待分派")}</strong> · 期限：${esc(topCase.due_date || "待设定")} · 解除条件：最新经营事实消除且经独立复核</div>` : ""}
+          <h2 class="data-panel-title">六、接下来怎么办？（共 ${openCases.length} 项未关闭）</h2>
+          ${topCase ? `<div class="data-panel-caption">首要风险：${esc(topCase.title)} · 责任人：<strong>${esc(topCase.owner || "待认领")}</strong> · 目标日：${esc(topCase.due_date || "未设定")} · 解除依据：以最新业务数据自动核验，台账或流程纠偏后即可关闭</div>` : ""}
         </div>
         <div style="display:flex; gap:8px;">
           <button type="button" class="btn btn-secondary btn-sm" data-ov-goto="issues">全部问题与整改 (${openCases.length}) →</button>
@@ -245,10 +245,10 @@ export function renderOverviewPerspective(container, detail, forecast, projectCa
             <thead>
               <tr>
                 <th scope="col" style="width:68px;">等级</th>
-                <th scope="col">优先处理问题与风险解除条件</th>
+                <th scope="col">优先处理风险与核查要点</th>
                 <th scope="col" style="width:110px;text-align:right;">经营影响</th>
-                <th scope="col" style="width:140px;">责任人 / 期限</th>
-                <th scope="col" style="width:96px;text-align:right;">下一步</th>
+                <th scope="col" style="width:140px;">责任人 / 目标日</th>
+                <th scope="col" style="width:96px;text-align:right;">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -257,15 +257,15 @@ export function renderOverviewPerspective(container, detail, forecast, projectCa
                   <td>${alertBadge(c.alert_level)}</td>
                   <td>
                     <div class="erp-warn-title"><span class="badge badge-status" style="margin-right:4px;">${esc(c.category)}</span>${esc(c.title)}</div>
-                    <div class="erp-warn-sub">措施/材料：${esc(c.action_plan || c.deliverable || c.missing_evidence)}</div>
+                    <div class="erp-warn-sub">核查要点：${esc(c.action_plan || c.deliverable || c.missing_evidence)}</div>
                   </td>
                   <td class="num" style="text-align:right;font-weight:600;color:${c.impact_amount > 0 ? "#cf1322" : "#595959"};">${esc(c.impact_label || "—")}</td>
                   <td>
-                    <div><strong>${esc(c.owner || "尚未分派")}</strong></div>
-                    <div class="muted" style="font-size:11.5px;">${esc(c.due_date || "未设期限")} · ${esc(c.case_status)}</div>
+                    <div><strong>${esc(c.owner || "待认领")}</strong></div>
+                    <div class="muted" style="font-size:11.5px;">${esc(c.due_date || "未设目标日")} · ${esc(c.case_status === "待核实" ? "待认领" : c.case_status === "处理中" ? "跟进中" : c.case_status === "风险仍存在" ? "持续关注" : c.case_status === "待复核" ? "待核销" : c.case_status)}</div>
                   </td>
                   <td style="text-align:right;">
-                    <button type="button" class="btn btn-primary btn-sm btn-xs" data-ov-case="${c.id}">${c.case_status === "待核实" ? "核查分派" : c.case_status === "待复核" ? "复核裁定" : "提交复核"}</button>
+                    <button type="button" class="btn btn-primary btn-sm btn-xs" data-ov-case="${c.id}">${c.case_status === "待核实" ? "去核实" : "查看与跟进"}</button>
                   </td>
                 </tr>
               `).join("")}
