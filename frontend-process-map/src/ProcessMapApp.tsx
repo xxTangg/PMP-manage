@@ -12,6 +12,7 @@ import {
   ReactFlow,
   ReactFlowProvider,
   getSmoothStepPath,
+  useNodesState,
   useReactFlow,
   type Edge,
   type EdgeProps,
@@ -26,9 +27,28 @@ import type {
   CatalogProcess,
   CatalogRule,
   CatalogStep,
+  GraphAttachmentItem,
+  GraphCostAttribution,
+  GraphFieldGap,
+  GraphFieldLineageItem,
+  GraphRuleAlert,
+  GraphStageState,
+  ProjectListItem,
+  ProjectSemanticEvidence,
 } from './types'
 
 type ViewMode = 'network' | 'flow' | 'objects'
+type RightTab = 'inspector' | 'ledger'
+type LedgerKind = 'all' | 'object' | 'role' | 'action' | 'event' | 'rule' | 'state'
+
+const LEDGER_META: Record<Exclude<LedgerKind, 'all'>, { label: string; color: string }> = {
+  object: { label: '业务对象', color: '#2563eb' },
+  role: { label: '业务角色', color: '#7c3aed' },
+  action: { label: '业务行为', color: '#059669' },
+  event: { label: '业务事件', color: '#d97706' },
+  rule: { label: '业务规则', color: '#dc2626' },
+  state: { label: '业务状态', color: '#0891b2' },
+}
 
 const PROCESS_COLORS = [
   '#2563eb', '#0d9488', '#4f46e5', '#d97706', '#0284c7',
@@ -71,6 +91,36 @@ function getGroupName(table?: string) {
   return (table && TABLE_GROUP_LABELS[table]) || '其他对象'
 }
 
+function formatWan(amount?: number): string {
+  const val = Number(amount || 0)
+  if (!Number.isFinite(val) || Math.abs(val) < 1) return '¥0'
+  return `¥${(val / 10000).toFixed(2)}万`
+}
+
+function getStageStatusMeta(st: GraphStageState): { label: string; tone: 'green' | 'red' | 'amber' | 'gray' } {
+  const c = (st.color || 'gray').toLowerCase()
+  if (c === 'red') {
+    return {
+      label: st.inversion_count > 0 ? '流程倒挂' : st.status || st.state || '严重阻塞',
+      tone: 'red',
+    }
+  }
+  if (c === 'orange' || c === 'yellow') {
+    return { label: st.status || st.state || '异常预警', tone: 'amber' }
+  }
+  if (c === 'green') {
+    return { label: st.status || st.state || '已完成', tone: 'green' }
+  }
+  return { label: st.status || st.state || '待前置', tone: 'gray' }
+}
+
+function normalizeAttCodes(atts?: GraphFieldLineageItem['attachments']): string[] {
+  if (!atts || !atts.length) return []
+  return atts
+    .map((a) => (typeof a === 'string' ? a : a.code || (a.no ? `附件${a.no}` : '')))
+    .filter(Boolean)
+}
+
 // ---------- Custom Node Components (AutoOnto-style cards + Start/End + Upstream/Downstream Portals) ----------
 
 type TerminalNodeData = {
@@ -85,7 +135,7 @@ function TerminalCard({ data }: NodeProps<TerminalFlowNode>) {
   const isTB = data.orientation === 'TB'
   return (
     <div
-      className={`rfpm-terminal ${data.kind === 'start' ? 'is-start' : 'is-end'}`}
+      className={`rfpm-terminal ${data.kind === 'start' ? 'is-start' : 'is-end'}${isTB ? '' : ' is-circle'}`}
       style={{ opacity: data.dim ? 0.25 : 1 }}
     >
       <Handle
@@ -94,7 +144,7 @@ function TerminalCard({ data }: NodeProps<TerminalFlowNode>) {
         position={isTB ? Position.Top : Position.Left}
         className="rfpm-handle"
       />
-      <span className="rfpm-terminal-dot" />
+      {isTB && <span className="rfpm-terminal-dot" />}
       <span>{data.label}</span>
       <Handle
         id="out"
@@ -196,68 +246,181 @@ function ProcessCard({ data, selected }: NodeProps<ProcessFlowNode>) {
 type StepNodeData = {
   step: CatalogStep
   color: string
+  rules: { id: string; name: string; executable?: boolean }[]
   handoffs: { target_model_id: string; target_name: string }[]
   onOpenProcess: (pid: string) => void
   dim?: boolean
+  runtimeStage?: GraphStageState
+  runtimeAlertCount?: number
+  runtimeOverrunAmount?: number
+  runtimeGapCount?: number
+  runtimeOverdueDays?: number
 }
 type StepFlowNode = Node<StepNodeData, 'step'>
 
+function formatObjPreview(items: { id: string; name: string }[]): string {
+  if (items.length <= 2) return items.map((o) => o.name).join('、')
+  return `${items
+    .slice(0, 2)
+    .map((o) => o.name)
+    .join('、')} +${items.length - 2}`
+}
+
+function estimateStepHeight(
+  step: CatalogStep,
+  handoffCount: number,
+  ruleCount: number,
+  hasRuntime = false
+): number {
+  const base = 50
+  const titleLines = Math.max(1, Math.ceil(step.name.length / 13))
+  const ioRows = (step.inputs.length > 0 ? 1 : 0) + (step.outputs.length > 0 ? 1 : 0)
+  const ioHeight = Math.max(1, ioRows) * 20
+  const runtimeHeight = hasRuntime ? 24 : 0
+  const ruleHeight = ruleCount > 0 ? 24 + Math.min(2, ruleCount) * 18 + (ruleCount > 2 ? 14 : 0) : 0
+  const handoffHeight = handoffCount > 0 ? 8 + handoffCount * 26 : 0
+  return Math.max(108, base + titleLines * 20 + ioHeight + runtimeHeight + ruleHeight + handoffHeight + 12)
+}
+
 function StepCard({ data, selected }: NodeProps<StepFlowNode>) {
-  const { step, color, handoffs, onOpenProcess, dim } = data
+  const {
+    step,
+    color,
+    rules,
+    handoffs,
+    onOpenProcess,
+    dim,
+    runtimeStage,
+    runtimeAlertCount,
+    runtimeOverrunAmount,
+    runtimeGapCount,
+    runtimeOverdueDays,
+  } = data
+  const hasIO = step.inputs.length > 0 || step.outputs.length > 0
+  const stageMeta = runtimeStage ? getStageStatusMeta(runtimeStage) : null
+  const hasRuntime = Boolean(
+    stageMeta ||
+      (runtimeAlertCount || 0) > 0 ||
+      (runtimeOverrunAmount || 0) > 0 ||
+      (runtimeGapCount || 0) > 0 ||
+      (runtimeOverdueDays || 0) > 0
+  )
+  const runtimeCls =
+    stageMeta?.tone === 'red' || (runtimeOverdueDays || 0) > 0
+      ? ' is-runtime-red'
+      : stageMeta?.tone === 'amber' || (runtimeGapCount || 0) > 0
+        ? ' is-runtime-amber'
+        : stageMeta?.tone === 'green'
+          ? ' is-runtime-green'
+          : ''
   return (
     <div
-      className={`rfpm-card${selected ? ' is-selected' : ''}`}
-      style={{ borderColor: color, opacity: dim ? 0.22 : 1 }}
+      className={`rfpm-card is-step${selected ? ' is-selected' : ''}${runtimeCls}`}
+      style={{ borderLeftColor: stageMeta?.tone === 'red' ? '#dc2626' : color, opacity: dim ? 0.22 : 1 }}
     >
       <Handle id="in" type="target" position={Position.Left} className="rfpm-handle" />
-      <div className="rfpm-card-head" style={{ background: color }}>
-        <span className="rfpm-card-head-left">
-          <span className="rfpm-card-pill">{step.code}</span>
-          <span title={step.primary_role}>{step.primary_role}</span>
+      <Handle id="top-in" type="target" position={Position.Top} className="rfpm-handle" />
+      <Handle id="top-out" type="source" position={Position.Top} className="rfpm-handle" />
+      <Handle id="bottom-in" type="target" position={Position.Bottom} className="rfpm-handle" />
+      <Handle id="bottom-out" type="source" position={Position.Bottom} className="rfpm-handle" />
+
+      <div className="rfpm-step-head">
+        <span className="rfpm-step-code" style={{ background: `${color}18`, color }}>
+          {step.code}
         </span>
-        {step.rule_ids.length > 0 && <span className="rfpm-card-pill">{step.rule_ids.length}规则</span>}
+        <span className="rfpm-step-badges">
+          {step.co_roles.length > 0 && (
+            <span className="rfpm-step-pill" title={`协同角色：${step.co_roles.join('、')}`}>
+              协同 {step.co_roles.length}
+            </span>
+          )}
+          {step.rule_ids.length > 0 && (
+            <span className="rfpm-step-pill is-rule">{step.rule_ids.length}规则</span>
+          )}
+        </span>
       </div>
-      <div className="rfpm-card-body">
-        <div className="rfpm-card-title" title={step.name}>
-          {step.name}
+
+      <div className="rfpm-step-title">{step.name}</div>
+
+      {hasRuntime && (
+        <div className="rfpm-step-runtime">
+          {stageMeta && <span className={`rfpm-runtime-pill is-${stageMeta.tone}`}>{stageMeta.label}</span>}
+          {(runtimeOverdueDays || 0) > 0 && (
+            <span className="rfpm-runtime-pill is-red">超时 {runtimeOverdueDays}天</span>
+          )}
+          {(runtimeGapCount || 0) > 0 && (
+            <span className="rfpm-runtime-pill is-amber">缺{runtimeGapCount}项</span>
+          )}
+          {(runtimeAlertCount || 0) > 0 && (
+            <span className="rfpm-runtime-pill is-red">{runtimeAlertCount}违规</span>
+          )}
+          {(runtimeOverrunAmount || 0) > 0 && (
+            <span className="rfpm-runtime-pill is-amber">超支 {formatWan(runtimeOverrunAmount)}</span>
+          )}
         </div>
-        <div className="rfpm-card-meta">
-          <span>
-            输入 {step.inputs.length} · 输出 {step.outputs.length}
-          </span>
-          {step.co_roles.length > 0 && <span title={step.co_roles.join('、')}>协同 {step.co_roles.length}</span>}
-        </div>
-        {handoffs.length > 0 && (
-          <div className="rfpm-card-handoffs nodrag nopan">
-            {handoffs.map((h, i) => (
-              <button
-                key={`${h.target_model_id}-${i}`}
-                type="button"
-                className="rfpm-handoff-chip nodrag nopan"
-                title={`跳转至下游流程：${h.target_name}`}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onOpenProcess(h.target_model_id)
-                }}
-              >
-                → {h.target_name}
-              </button>
-            ))}
+      )}
+
+      <div className="rfpm-step-io-list">
+        {step.inputs.length > 0 && (
+          <div className="rfpm-step-io" title={`输入：${step.inputs.map((o) => o.name).join('、')}`}>
+            <span className="rfpm-io-tag is-in">入</span>
+            <span className="rfpm-io-text">{formatObjPreview(step.inputs)}</span>
           </div>
         )}
+        {step.outputs.length > 0 && (
+          <div className="rfpm-step-io" title={`输出：${step.outputs.map((o) => o.name).join('、')}`}>
+            <span className="rfpm-io-tag is-out">出</span>
+            <span className="rfpm-io-text">{formatObjPreview(step.outputs)}</span>
+          </div>
+        )}
+        {!hasIO && <div className="rfpm-step-io is-empty">无显式输入/输出</div>}
       </div>
+
+      {rules.length > 0 && (
+        <div className="rfpm-step-rules" title={rules.map((r) => r.name).join('\n')}>
+          <div className="rfpm-step-rule-head">业务规则 ({rules.length})</div>
+          {rules.slice(0, 2).map((r) => (
+            <div key={r.id} className="rfpm-step-rule-item" title={r.name}>
+              · {r.name}
+            </div>
+          ))}
+          {rules.length > 2 && <div className="rfpm-step-rule-more">+{rules.length - 2} 条规则</div>}
+        </div>
+      )}
+
+      {handoffs.length > 0 && (
+        <div className="rfpm-card-handoffs nodrag nopan">
+          {handoffs.map((h, i) => (
+            <button
+              key={`${h.target_model_id}-${i}`}
+              type="button"
+              className="rfpm-handoff-chip nodrag nopan"
+              title={`跳转至下游流程：${h.target_name}`}
+              onClick={(e) => {
+                e.stopPropagation()
+                onOpenProcess(h.target_model_id)
+              }}
+            >
+              → {h.target_name}
+            </button>
+          ))}
+        </div>
+      )}
       <Handle id="out" type="source" position={Position.Right} className="rfpm-handle" />
     </div>
   )
 }
 
-type LaneNodeData = { label: string; alt?: boolean }
+type LaneNodeData = { label: string; color?: string; alt?: boolean }
 type LaneFlowNode = Node<LaneNodeData, 'lane'>
 
 function LaneBand({ data }: NodeProps<LaneFlowNode>) {
   return (
     <div className={`rfpm-lane-band${data.alt ? ' is-alt' : ''}`}>
-      <div className="rfpm-lane-label">{data.label}</div>
+      <div className="rfpm-lane-label">
+        {data.color && <span className="rfpm-lane-dot" style={{ background: data.color }} />}
+        <span>{data.label}</span>
+      </div>
     </div>
   )
 }
@@ -307,6 +470,9 @@ type SmartEdgeData = {
   dim?: boolean
   showLabel?: boolean
   lane?: { x: number; labelY: number }
+  detourGap?: number
+  labelOffset?: { dx: number; dy: number }
+  variant?: 'forward' | 'return' | 'up' | 'down'
 }
 type SmartEdge = Edge<SmartEdgeData, 'smart'>
 
@@ -319,24 +485,64 @@ function lanePath(sx: number, sy: number, tx: number, ty: number, x: number): st
   )
 }
 
+function detourPath(
+  sx: number,
+  sy: number,
+  tx: number,
+  ty: number,
+  corridorY: number
+): [string, number, number] {
+  const dx = tx - sx
+  if (Math.abs(dx) < 4) {
+    return [`M${sx},${sy} L${tx},${ty}`, (sx + tx) / 2, (sy + ty) / 2]
+  }
+  const dirX = dx > 0 ? 1 : -1
+  const dy1 = corridorY - sy
+  const dy2 = ty - corridorY
+  const dirY1 = dy1 >= 0 ? 1 : -1
+  const dirY2 = dy2 >= 0 ? 1 : -1
+  const r1 = Math.min(10, Math.abs(dy1), Math.abs(dx) / 2)
+  const r2 = Math.min(10, Math.abs(dy2), Math.abs(dx) / 2)
+  const path =
+    `M${sx},${sy} ` +
+    `L${sx},${corridorY - r1 * dirY1} ` +
+    `Q${sx},${corridorY} ${sx + r1 * dirX},${corridorY} ` +
+    `L${tx - r2 * dirX},${corridorY} ` +
+    `Q${tx},${corridorY} ${tx},${corridorY + r2 * dirY2} ` +
+    `L${tx},${ty}`
+  return [path, (sx + tx) / 2, corridorY]
+}
+
 function SmartFlowEdge(props: EdgeProps<SmartEdge>) {
   const { id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, selected, markerEnd } = props
   const lane = data?.lane
-  const [path, labelX, labelY] = lane
-    ? [lanePath(sourceX, sourceY, targetX, targetY, lane.x), lane.x, lane.labelY]
-    : getSmoothStepPath({
-        sourceX,
-        sourceY,
-        sourcePosition,
-        targetX,
-        targetY,
-        targetPosition,
-        borderRadius: 10,
-      })
+  const liveDetourY =
+    data?.detourGap !== undefined
+      ? data.detourGap < 0
+        ? Math.min(sourceY, targetY) + data.detourGap
+        : Math.max(sourceY, targetY) + data.detourGap
+      : undefined
+  const [path, defaultLX, defaultLY] =
+    liveDetourY !== undefined
+      ? detourPath(sourceX, sourceY, targetX, targetY, liveDetourY)
+      : lane
+        ? [lanePath(sourceX, sourceY, targetX, targetY, lane.x), lane.x, lane.labelY]
+        : getSmoothStepPath({
+            sourceX,
+            sourceY,
+            sourcePosition,
+            targetX,
+            targetY,
+            targetPosition,
+            borderRadius: 12,
+          })
 
+  const labelX = defaultLX + (data?.labelOffset?.dx ?? 0)
+  const labelY = defaultLY + (data?.labelOffset?.dy ?? 0)
   const color = data?.color || '#64748b'
   const isDim = Boolean(data?.dim)
   const showLabel = Boolean(data?.label && (data?.showLabel || selected))
+  const variantClass = data?.variant ? ` is-${data.variant}` : ''
 
   return (
     <>
@@ -346,7 +552,7 @@ function SmartFlowEdge(props: EdgeProps<SmartEdge>) {
         markerEnd={markerEnd}
         style={{
           stroke: color,
-          strokeWidth: selected ? 3 : isDim ? 1.2 : 1.9,
+          strokeWidth: selected ? 2.8 : isDim ? 1.2 : 1.8,
           strokeDasharray: data?.dashed ? '6 4' : undefined,
           opacity: isDim ? 0.16 : 1,
         }}
@@ -354,12 +560,11 @@ function SmartFlowEdge(props: EdgeProps<SmartEdge>) {
       {showLabel && (
         <EdgeLabelRenderer>
           <div
-            className={`rfpm-edge-label${selected ? ' is-selected' : ''}${isDim ? ' is-dim' : ''}`}
+            className={`rfpm-edge-label${variantClass}${selected ? ' is-selected' : ''}${isDim ? ' is-dim' : ''}`}
             style={{
               position: 'absolute',
               transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
-              borderColor: color,
-              color: selected ? color : '#334155',
+              borderColor: selected ? color : undefined,
             }}
             title={data?.label}
           >
@@ -461,17 +666,23 @@ interface CanvasStageProps {
   selectedHandoffIdx: number | null
   selectedStepCode: string | null
   selectedObjectId: string | null
+  highlightedStepCodes: string[]
   showEdgeLabels: boolean
   isZen: boolean
   inspectorOpen: boolean
+  rightTab: RightTab
   drawerOpen: boolean
+  overlayEvidence: ProjectSemanticEvidence | null
   onSelectProcess: (pid: string | null) => void
   onOpenProcessFlow: (pid: string) => void
   onSelectHandoff: (idx: number | null) => void
   onSelectStep: (code: string | null) => void
   onSelectObject: (oid: string | null) => void
+  onClearHighlight: () => void
+  onCloseInspector: () => void
   onToggleEdgeLabels: () => void
   onToggleInspector: () => void
+  onToggleLedger: () => void
   onToggleDrawer: () => void
   onToggleZen: () => void
 }
@@ -484,23 +695,34 @@ function CanvasStage(props: CanvasStageProps) {
     selectedHandoffIdx,
     selectedStepCode,
     selectedObjectId,
+    highlightedStepCodes,
     showEdgeLabels,
     isZen,
     inspectorOpen,
+    rightTab,
     drawerOpen,
+    overlayEvidence,
     onSelectProcess,
     onOpenProcessFlow,
     onSelectHandoff,
     onSelectStep,
     onSelectObject,
+    onClearHighlight,
+    onCloseInspector,
     onToggleEdgeLabels,
     onToggleInspector,
+    onToggleLedger,
     onToggleDrawer,
     onToggleZen,
   } = props
 
   const rf = useReactFlow()
   const wrapRef = useRef<HTMLDivElement>(null)
+
+  const rulesById = useMemo(
+    () => new Map<string, CatalogRule>(catalog.rules.map((r) => [r.id, r])),
+    [catalog.rules]
+  )
 
   const activeProcess = useMemo(
     () => catalog.processes.find((p) => p.id === selectedProcessId) || catalog.processes[0] || null,
@@ -701,18 +923,20 @@ function CanvasStage(props: CanvasStageProps) {
 
     // 2) 单流程泳道图（上游流程门户 → 开始 → 角色泳道活动 → 结束 → 下游流程门户）
     if (mode === 'flow' && activeProcess) {
-      const LANE_LABEL_W = 116
-      const PORTAL_W = 192
-      const PORTAL_H = 74
+      const LANE_LABEL_W = 128
+      const PORTAL_W = 216
+      const PORTAL_H = 82
       const PORTAL_GAP = 16
-      const TERM_W = 92
-      const TERM_H = 38
-      const NODE_W = 204
-      const NODE_H = 88
-      const COL_GAP = 64
-      const ROW_GAP = 26
-      const STACK_GAP = 14
-      const HANDOFF_EXTRA = 22
+      const TERM_W = 54
+      const TERM_H = 54
+      const NODE_W = 248
+      const COL_GAP = 148
+      const ROW_GAP = 0
+      const STACK_GAP = 28
+      const LANE_PAD_Y = 38
+      const PORTAL_GAP_X = 188
+      const START_GAP = 72
+      const END_GAP = 72
       const PAD_TOP = 24
 
       const incomingHandoffs = catalog.handoffs.filter((h) => h.target_model_id === activeProcess.id)
@@ -771,31 +995,122 @@ function CanvasStage(props: CanvasStageProps) {
         cellNodes.get(key)!.push(step)
       }
 
+      const runtimeByCode = new Map<
+        string,
+        { stage?: GraphStageState; alertCount: number; overrun: number; gapCount: number; maxOverdueDays: number }
+      >()
+      if (overlayEvidence) {
+        for (const st of overlayEvidence.stage_states || []) {
+          if (!st.activity_code) continue
+          const cur = runtimeByCode.get(st.activity_code) || {
+            alertCount: 0,
+            overrun: 0,
+            gapCount: 0,
+            maxOverdueDays: 0,
+          }
+          cur.stage = st
+          if (st.alert_count && st.alert_count > cur.alertCount) cur.alertCount = st.alert_count
+          runtimeByCode.set(st.activity_code, cur)
+        }
+        for (const ab of overlayEvidence.abnormal_stages || []) {
+          if (!ab.activity_code) continue
+          const cur = runtimeByCode.get(ab.activity_code) || {
+            alertCount: 0,
+            overrun: 0,
+            gapCount: 0,
+            maxOverdueDays: 0,
+          }
+          if (!cur.stage) {
+            cur.stage = {
+              activity_code: ab.activity_code,
+              state: ab.state || '',
+              status: ab.status || '',
+              color: ab.color || 'orange',
+              missing_count: Number(ab.missing_count || 0),
+              inversion_count: Number(ab.inversion_count || 0),
+              alert_count: (ab.triggered_alerts || []).length,
+            }
+          }
+          runtimeByCode.set(ab.activity_code, cur)
+        }
+        for (const al of overlayEvidence.rule_alerts || []) {
+          const code = al.activity_code || ''
+          if (!code) continue
+          const cur = runtimeByCode.get(code) || {
+            alertCount: 0,
+            overrun: 0,
+            gapCount: 0,
+            maxOverdueDays: 0,
+          }
+          cur.alertCount += 1
+          runtimeByCode.set(code, cur)
+        }
+        for (const c of overlayEvidence.cost_attributions || []) {
+          const code = c.activity_code || ''
+          if (!code || !c.is_overrun || (c.variance || 0) <= 0) continue
+          const cur = runtimeByCode.get(code) || {
+            alertCount: 0,
+            overrun: 0,
+            gapCount: 0,
+            maxOverdueDays: 0,
+          }
+          cur.overrun += Number(c.variance || 0)
+          runtimeByCode.set(code, cur)
+        }
+        for (const gp of overlayEvidence.field_gaps || []) {
+          const code = gp.activity_code || ''
+          if (!code) continue
+          const cur = runtimeByCode.get(code) || {
+            alertCount: 0,
+            overrun: 0,
+            gapCount: 0,
+            maxOverdueDays: 0,
+          }
+          cur.gapCount += 1
+          if (gp.is_overdue && gp.overdue_days > cur.maxOverdueDays) {
+            cur.maxOverdueDays = gp.overdue_days
+          }
+          runtimeByCode.set(code, cur)
+        }
+      }
+
+      const cellStackHeight = (list: CatalogStep[]) =>
+        list.reduce(
+          (sum, n, idx) => {
+            const rt = runtimeByCode.get(n.code)
+            const hasRt = Boolean(
+              rt && (rt.stage || rt.alertCount > 0 || rt.overrun > 0 || rt.gapCount > 0 || rt.maxOverdueDays > 0)
+            )
+            return (
+              sum +
+              estimateStepHeight(n, handoffsByCode.get(n.code)?.length || 0, n.rule_ids.length, hasRt) +
+              (idx > 0 ? STACK_GAP : 0)
+            )
+          },
+          0
+        )
+
       const laneHeights = activeProcess.lanes.map((_r, rowIdx) => {
-        let maxH = NODE_H
+        let maxH = 108
         for (let col = 0; col < activeProcess.column_count; col++) {
           const list = cellNodes.get(`${rowIdx}:${col}`) || []
           if (!list.length) continue
-          let total = 0
-          list.forEach((n, idx) => {
-            const extra = (handoffsByCode.get(n.code)?.length || 0) > 0 ? HANDOFF_EXTRA : 0
-            total += NODE_H + extra + (idx > 0 ? STACK_GAP : 0)
-          })
+          const total = cellStackHeight(list)
           if (total > maxH) maxH = total
         }
-        return maxH + 34
+        return maxH + LANE_PAD_Y * 2
       })
 
       const hasUpstream = upstreamByProc.size > 0
       const UP_X = 20
-      const LANE_X = hasUpstream ? UP_X + PORTAL_W + 64 : 20
-      const START_X = LANE_X + LANE_LABEL_W + 24
-      const STEPS_X = START_X + TERM_W + 54
+      const LANE_X = hasUpstream ? UP_X + PORTAL_W + PORTAL_GAP_X : 20
+      const START_X = LANE_X + LANE_LABEL_W + 28
+      const STEPS_X = START_X + TERM_W + START_GAP
       const STEPS_W =
         activeProcess.column_count * NODE_W + Math.max(0, activeProcess.column_count - 1) * COL_GAP
-      const END_X = STEPS_X + STEPS_W + 54
+      const END_X = STEPS_X + STEPS_W + END_GAP
       const LANE_W = END_X + TERM_W + 28 - LANE_X
-      const DOWN_X = LANE_X + LANE_W + 64
+      const DOWN_X = LANE_X + LANE_W + PORTAL_GAP_X
 
       const laneTops: number[] = []
       let cursorY = PAD_TOP
@@ -812,7 +1127,7 @@ function CanvasStage(props: CanvasStageProps) {
           selectable: false,
           draggable: false,
           focusable: false,
-          data: { label: role, alt: idx % 2 === 1 },
+          data: { label: role, color: ROLE_COLORS[idx % ROLE_COLORS.length], alt: idx % 2 === 1 },
         }
       })
 
@@ -821,7 +1136,8 @@ function CanvasStage(props: CanvasStageProps) {
 
       const focusSteps = new Set<string>()
       const focusEdges = new Set<string>()
-      const hasFocus = Boolean(selectedStepCode)
+      const hasHighlight = highlightedStepCodes.length > 0 && !selectedStepCode
+      const hasFocus = Boolean(selectedStepCode) || hasHighlight
       if (selectedStepCode) {
         focusSteps.add(selectedStepCode)
         activeProcess.routes.forEach((r, idx) => {
@@ -831,31 +1147,64 @@ function CanvasStage(props: CanvasStageProps) {
             focusSteps.add(r.target)
           }
         })
+      } else if (hasHighlight) {
+        highlightedStepCodes.forEach((c) => focusSteps.add(c))
+        activeProcess.routes.forEach((r, idx) => {
+          if (focusSteps.has(r.source) && focusSteps.has(r.target)) {
+            focusEdges.add(`r-${idx}`)
+          } else if (
+            highlightedStepCodes.length === 1 &&
+            (focusSteps.has(r.source) || focusSteps.has(r.target))
+          ) {
+            focusEdges.add(`r-${idx}`)
+            focusSteps.add(r.source)
+            focusSteps.add(r.target)
+          }
+        })
       }
 
+      type StepRect = { x: number; y: number; w: number; h: number; col: number; row: number }
+      const stepRects = new Map<string, StepRect>()
       const stepNodes: StepFlowNode[] = []
       const stepCenterY = new Map<string, number>()
       for (let rowIdx = 0; rowIdx < activeProcess.lanes.length; rowIdx++) {
         for (let colIdx = 0; colIdx < activeProcess.column_count; colIdx++) {
           const list = cellNodes.get(`${rowIdx}:${colIdx}`) || []
-          let y = laneTops[rowIdx] + 17
+          if (!list.length) continue
+          const stackH = cellStackHeight(list)
+          let y = laneTops[rowIdx] + (laneHeights[rowIdx] - stackH) / 2
           const x = STEPS_X + colIdx * (NODE_W + COL_GAP)
           for (const step of list) {
             const hs = handoffsByCode.get(step.code) || []
-            const h = NODE_H + (hs.length > 0 ? HANDOFF_EXTRA : 0)
+            const rt = runtimeByCode.get(step.code)
+            const hasRt = Boolean(
+              rt && (rt.stage || rt.alertCount > 0 || rt.overrun > 0 || rt.gapCount > 0 || rt.maxOverdueDays > 0)
+            )
+            const stepRules = step.rule_ids
+              .map((rid) => rulesById.get(rid))
+              .filter((r): r is CatalogRule => Boolean(r))
+              .map((r) => ({ id: r.id, name: r.name, executable: r.executable }))
+            const h = estimateStepHeight(step, hs.length, stepRules.length, hasRt)
             stepCenterY.set(step.code, y + h / 2)
+            stepRects.set(step.code, { x, y, w: NODE_W, h, col: colIdx, row: rowIdx })
             stepNodes.push({
               id: step.code,
               type: 'step',
               position: { x, y },
-              style: { width: NODE_W, height: h },
-              selected: step.code === selectedStepCode,
+              style: { width: NODE_W, minHeight: h },
+              selected: step.code === selectedStepCode || (hasHighlight && highlightedStepCodes.includes(step.code)),
               data: {
                 step,
                 color: ROLE_COLORS[rowIdx % ROLE_COLORS.length],
+                rules: stepRules,
                 handoffs: hs,
                 onOpenProcess: onOpenProcessFlow,
                 dim: hasFocus && !focusSteps.has(step.code),
+                runtimeStage: rt?.stage,
+                runtimeAlertCount: rt?.alertCount,
+                runtimeOverrunAmount: rt?.overrun,
+                runtimeGapCount: rt?.gapCount,
+                runtimeOverdueDays: rt?.maxOverdueDays,
               },
             })
             y += h + STACK_GAP
@@ -962,6 +1311,7 @@ function CanvasStage(props: CanvasStageProps) {
             dashed: true,
             dim: hasFocus,
             showLabel: Boolean(payloads && showEdgeLabels),
+            variant: 'up',
           },
         }
       })
@@ -976,21 +1326,97 @@ function CanvasStage(props: CanvasStageProps) {
         markerEnd: { type: MarkerType.ArrowClosed, color: '#059669', width: 15, height: 15 },
         data: {
           color: '#059669',
-          dim: hasFocus && selectedStepCode !== code,
+          dim: hasFocus && !focusSteps.has(code),
         },
       }))
+
+      // Smart edge routing; keep every edge label centered directly on its live edge line
+      const usedTopCorridors: { minX: number; maxX: number; y: number }[] = []
+      const usedBottomCorridors: { minX: number; maxX: number; y: number }[] = []
 
       const routeEdges: SmartEdge[] = activeProcess.routes.map((r, idx) => {
         const eid = `r-${idx}`
         const isReturn = r.kind === 'return' || r.kind === 'withdraw'
         const color = isReturn ? '#d97706' : '#2563eb'
         const isDim = hasFocus && !focusEdges.has(eid)
+        const shouldShowLabel = Boolean(r.condition && (showEdgeLabels || (hasFocus && !isDim)))
+
+        const src = stepRects.get(r.source)
+        const tgt = stepRects.get(r.target)
+        let sourceHandle = 'out'
+        let targetHandle = 'in'
+        let detourGap: number | undefined
+
+        if (src && tgt) {
+          const srcCx = src.x + src.w / 2
+          const tgtCx = tgt.x + tgt.w / 2
+          const minX = Math.min(srcCx, tgtCx)
+          const maxX = Math.max(srcCx, tgtCx)
+
+          if (isReturn || tgt.col < src.col) {
+            sourceHandle = 'top-out'
+            targetHandle = 'top-in'
+            let corridorY = Math.min(src.y, tgt.y) - 24
+            while (
+              usedTopCorridors.some(
+                (c) => c.maxX >= minX - 20 && c.minX <= maxX + 20 && Math.abs(c.y - corridorY) < 24
+              )
+            ) {
+              corridorY -= 26
+            }
+            usedTopCorridors.push({ minX, maxX, y: corridorY })
+            detourGap = corridorY - Math.min(src.y, tgt.y)
+          } else if (tgt.col === src.col) {
+            if (tgt.y >= src.y) {
+              sourceHandle = 'bottom-out'
+              targetHandle = 'top-in'
+            } else {
+              sourceHandle = 'top-out'
+              targetHandle = 'bottom-in'
+            }
+          } else {
+            let hasIntermediate = false
+            if (tgt.col - src.col > 1 && tgt.row === src.row) {
+              for (let c = src.col + 1; c < tgt.col; c++) {
+                if ((cellNodes.get(`${src.row}:${c}`)?.length || 0) > 0) {
+                  hasIntermediate = true
+                  break
+                }
+              }
+            }
+            if (hasIntermediate) {
+              sourceHandle = 'bottom-out'
+              targetHandle = 'bottom-in'
+              let maxBottom = Math.max(src.y + src.h, tgt.y + tgt.h)
+              for (let c = src.col + 1; c < tgt.col; c++) {
+                for (const midStep of cellNodes.get(`${src.row}:${c}`) || []) {
+                  const mr = stepRects.get(midStep.code)
+                  if (mr && mr.y + mr.h > maxBottom) maxBottom = mr.y + mr.h
+                }
+              }
+              let corridorY = maxBottom + 24
+              while (
+                usedBottomCorridors.some(
+                  (c) => c.maxX >= minX - 20 && c.minX <= maxX + 20 && Math.abs(c.y - corridorY) < 24
+                )
+              ) {
+                corridorY += 26
+              }
+              usedBottomCorridors.push({ minX, maxX, y: corridorY })
+              detourGap = corridorY - Math.max(src.y + src.h, tgt.y + tgt.h)
+            } else {
+              sourceHandle = 'out'
+              targetHandle = 'in'
+            }
+          }
+        }
+
         return {
           id: eid,
           source: r.source,
           target: r.target,
-          sourceHandle: 'out',
-          targetHandle: 'in',
+          sourceHandle,
+          targetHandle,
           type: 'smart',
           markerEnd: { type: MarkerType.ArrowClosed, color, width: 16, height: 16 },
           data: {
@@ -998,7 +1424,9 @@ function CanvasStage(props: CanvasStageProps) {
             color,
             dashed: isReturn,
             dim: isDim,
-            showLabel: Boolean(r.condition && (showEdgeLabels || !isDim)),
+            showLabel: shouldShowLabel,
+            detourGap,
+            variant: isReturn ? 'return' : 'forward',
           },
         }
       })
@@ -1013,7 +1441,7 @@ function CanvasStage(props: CanvasStageProps) {
         markerEnd: { type: MarkerType.ArrowClosed, color: '#334155', width: 15, height: 15 },
         data: {
           color: '#334155',
-          dim: hasFocus && selectedStepCode !== code,
+          dim: hasFocus && !focusSteps.has(code),
         },
       }))
 
@@ -1035,6 +1463,7 @@ function CanvasStage(props: CanvasStageProps) {
             dashed: true,
             dim: hasFocus && !touchedByFocus,
             showLabel: Boolean(payloads && showEdgeLabels),
+            variant: 'down',
           },
         }
       })
@@ -1107,39 +1536,62 @@ function CanvasStage(props: CanvasStageProps) {
     return { nodes: objNodes, edges: relEdges }
   }, [
     catalog,
+    rulesById,
     mode,
     activeProcess,
     selectedProcessId,
     selectedHandoffIdx,
     selectedStepCode,
+    highlightedStepCodes,
     selectedObjectId,
     showEdgeLabels,
+    overlayEvidence,
     onOpenProcessFlow,
   ])
+
+  const [layoutVersion, setLayoutVersion] = useState(0)
+  const [selectedFlowEdgeId, setSelectedFlowEdgeId] = useState<string | null>(null)
+  const [rfNodes, setRfNodes, onNodesChange] = useNodesState<Node>(nodes)
+  const layoutKey = `${mode}:${activeProcess?.id || ''}:${layoutVersion}`
+  const prevLayoutKeyRef = useRef(layoutKey)
+
+  useEffect(() => {
+    const layoutReset = prevLayoutKeyRef.current !== layoutKey
+    prevLayoutKeyRef.current = layoutKey
+    if (layoutReset) {
+      setSelectedFlowEdgeId(null)
+      setRfNodes(nodes)
+      return
+    }
+    setRfNodes((prev) => {
+      const posMap = new Map(prev.map((n) => [n.id, n.position]))
+      return nodes.map((n) => ({
+        ...n,
+        position: posMap.get(n.id) || n.position,
+      }))
+    })
+  }, [nodes, layoutKey, setRfNodes])
+
+  const displayEdges = useMemo(
+    () =>
+      mode === 'flow' && selectedFlowEdgeId
+        ? edges.map((e) => ({ ...e, selected: e.selected || e.id === selectedFlowEdgeId }))
+        : edges,
+    [edges, mode, selectedFlowEdgeId]
+  )
 
   const fitCanvas = useCallback(() => {
     rf.fitView({ padding: 0.14, duration: 280 })
   }, [rf])
 
+  const resetLayout = useCallback(() => {
+    setLayoutVersion((v) => v + 1)
+  }, [])
+
   useEffect(() => {
     const t = window.setTimeout(fitCanvas, 60)
     return () => window.clearTimeout(t)
-  }, [mode, activeProcess?.id, isZen, inspectorOpen, drawerOpen, fitCanvas])
-
-  useEffect(() => {
-    const el = wrapRef.current
-    if (!el) return
-    let t = 0
-    const ro = new ResizeObserver(() => {
-      window.clearTimeout(t)
-      t = window.setTimeout(fitCanvas, 200)
-    })
-    ro.observe(el)
-    return () => {
-      window.clearTimeout(t)
-      ro.disconnect()
-    }
-  }, [fitCanvas])
+  }, [mode, activeProcess?.id, isZen, layoutVersion, fitCanvas])
 
   const focusLabel = useMemo(() => {
     if (mode === 'network') {
@@ -1151,13 +1603,26 @@ function CanvasStage(props: CanvasStageProps) {
     } else if (mode === 'flow' && activeProcess && selectedStepCode) {
       const s = activeProcess.nodes.find((n) => n.code === selectedStepCode)
       return s ? `${s.code} ${s.name}` : null
+    } else if (mode === 'flow' && activeProcess && highlightedStepCodes.length > 0) {
+      return `要素联动 · ${highlightedStepCodes.length} 个活动`
     } else if (mode === 'objects' && selectedObjectId) {
       return catalog.objects.find((o) => o.id === selectedObjectId)?.name || null
     }
     return null
-  }, [mode, catalog, activeProcess, selectedProcessId, selectedHandoffIdx, selectedStepCode, selectedObjectId])
+  }, [
+    mode,
+    catalog,
+    activeProcess,
+    selectedProcessId,
+    selectedHandoffIdx,
+    selectedStepCode,
+    highlightedStepCodes,
+    selectedObjectId,
+  ])
 
   const clearSelection = () => {
+    setSelectedFlowEdgeId(null)
+    onClearHighlight()
     if (mode === 'network') {
       onSelectProcess(null)
       onSelectHandoff(null)
@@ -1166,17 +1631,24 @@ function CanvasStage(props: CanvasStageProps) {
     } else {
       onSelectObject(null)
     }
+    onCloseInspector()
   }
 
   return (
     <div className="rfpm-canvas-wrap" ref={wrapRef}>
       <ReactFlow
-        nodes={nodes}
-        edges={edges}
+        nodes={rfNodes}
+        edges={displayEdges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
+        onNodesChange={onNodesChange}
         onNodeClick={(_e, n) => {
-          if (n.type === 'lane' || n.type === 'terminal' || n.type === 'portal') return
+          if (n.type === 'lane') {
+            clearSelection()
+            return
+          }
+          if (n.type === 'terminal' || n.type === 'portal') return
+          setSelectedFlowEdgeId(null)
           if (mode === 'network') {
             onSelectHandoff(null)
             onSelectProcess(selectedProcessId === n.id ? null : n.id)
@@ -1196,6 +1668,8 @@ function CanvasStage(props: CanvasStageProps) {
             const idx = Number(e.id.slice(2))
             onSelectProcess(null)
             onSelectHandoff(selectedHandoffIdx === idx ? null : idx)
+          } else if (mode === 'flow') {
+            setSelectedFlowEdgeId((prev) => (prev === e.id ? null : e.id))
           }
         }}
         onPaneClick={clearSelection}
@@ -1236,6 +1710,9 @@ function CanvasStage(props: CanvasStageProps) {
                 </button>
               </span>
             )}
+            <button type="button" className="rfpm-btn is-ghost" onClick={resetLayout} title="恢复默认排版并适配画布">
+              重置排版
+            </button>
             <button type="button" className="rfpm-btn is-ghost" onClick={fitCanvas} title="适配画布">
               适配画布
             </button>
@@ -1257,10 +1734,17 @@ function CanvasStage(props: CanvasStageProps) {
             )}
             <button
               type="button"
-              className={`rfpm-btn${inspectorOpen ? ' is-active' : ' is-ghost'}`}
+              className={`rfpm-btn${inspectorOpen && rightTab === 'inspector' ? ' is-active' : ' is-ghost'}`}
               onClick={onToggleInspector}
             >
               详情
+            </button>
+            <button
+              type="button"
+              className={`rfpm-btn${inspectorOpen && rightTab === 'ledger' ? ' is-active' : ' is-ghost'}`}
+              onClick={onToggleLedger}
+            >
+              六要素台账
             </button>
             <button
               type="button"
@@ -1324,23 +1808,257 @@ function CanvasStage(props: CanvasStageProps) {
 
 // ---------- Main Workbench App ----------
 
-export function ProcessMapApp({ catalog }: { catalog: CatalogData }) {
-  const [mode, setMode] = useState<ViewMode>('network')
-  const [leftOpen, setLeftOpen] = useState(true)
+export interface ProcessMapAppProps {
+  catalog: CatalogData
+  embeddedProjectId?: number | null
+  focusActivityCode?: string | null
+  initialMode?: ViewMode
+  compactHeight?: number
+}
+
+export function ProcessMapApp({
+  catalog,
+  embeddedProjectId = null,
+  focusActivityCode = null,
+  initialMode,
+  compactHeight,
+}: ProcessMapAppProps) {
+  const isEmbedded = embeddedProjectId !== null && embeddedProjectId !== undefined
+  const [mode, setMode] = useState<ViewMode>('flow')
+  const [leftOpen, setLeftOpen] = useState(!isEmbedded)
   const [inspectorOpen, setInspectorOpen] = useState(false)
+  const [rightTab, setRightTab] = useState<RightTab>('inspector')
+  const [ledgerKind, setLedgerKind] = useState<LedgerKind>('all')
+  const [ledgerScope, setLedgerScope] = useState<'current' | 'all'>('current')
+  const [ledgerQuery, setLedgerQuery] = useState('')
+  const [highlightedStepCodes, setHighlightedStepCodes] = useState<string[]>([])
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [isZen, setIsZen] = useState(false)
-  const [showEdgeLabels, setShowEdgeLabels] = useState(false)
+  const [showEdgeLabels, setShowEdgeLabels] = useState(true)
   const [showObjsSidebar, setShowObjsSidebar] = useState(false)
   const [query, setQuery] = useState('')
   const [handoffFilter, setHandoffFilter] = useState<'all' | 'bound' | 'unbound'>('all')
 
-  const [selectedProcessId, setSelectedProcessId] = useState<string | null>(null)
+  const [selectedProcessId, setSelectedProcessId] = useState<string | null>(
+    catalog.processes[0] ? catalog.processes[0].id : null
+  )
   const [selectedHandoffIdx, setSelectedHandoffIdx] = useState<number | null>(null)
-  const [selectedStepCode, setSelectedStepCode] = useState<string | null>(null)
+  const [selectedStepCode, setSelectedStepCode] = useState<string | null>(focusActivityCode || null)
   const [selectedObjectId, setSelectedObjectId] = useState<string | null>(null)
 
+  const [projects, setProjects] = useState<ProjectListItem[]>([])
+  const [overlayProjectId, setOverlayProjectId] = useState<number | null>(
+    isEmbedded ? Number(embeddedProjectId) : null
+  )
+  const [overlayEvidence, setOverlayEvidence] = useState<ProjectSemanticEvidence | null>(null)
+  const [overlayLoading, setOverlayLoading] = useState(false)
+  const [overlayError, setOverlayError] = useState('')
+  const [overlaySyncing, setOverlaySyncing] = useState(false)
+  const [gapDrawerOpen, setGapDrawerOpen] = useState(false)
+  const [attachmentsCatalog, setAttachmentsCatalog] = useState<GraphAttachmentItem[]>([])
+  const [fieldLineageItems, setFieldLineageItems] = useState<GraphFieldLineageItem[]>([])
+
   const rulesById = useMemo(() => new Map<string, CatalogRule>(catalog.rules.map((r) => [r.id, r])), [catalog.rules])
+  const objectsById = useMemo(
+    () => new Map<string, CatalogObject>(catalog.objects.map((o) => [o.id, o])),
+    [catalog.objects]
+  )
+  const activityToProcessId = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const p of catalog.processes) {
+      for (const n of p.nodes) {
+        map.set(n.code, p.id)
+      }
+    }
+    return map
+  }, [catalog.processes])
+
+  const jumpToEntry = useCallback((entryHash?: string) => {
+    if (!entryHash) return
+    setIsZen(false)
+    window.location.hash = entryHash
+  }, [])
+
+  const fetchLineageCatalog = useCallback(async () => {
+    try {
+      const [attRes, fldRes] = await Promise.all([
+        fetch('/api/graph/lineage/attachments'),
+        fetch('/api/graph/lineage/fields?limit=100'),
+      ])
+      if (attRes.ok) {
+        const attJson = await attRes.json()
+        setAttachmentsCatalog(Array.isArray(attJson.attachments) ? attJson.attachments : [])
+      }
+      if (fldRes.ok) {
+        const fldJson = await fldRes.json()
+        setFieldLineageItems(Array.isArray(fldJson.fields) ? fldJson.fields : [])
+      }
+    } catch {
+      // Neo4j 未启动时静默退化为本地设计态目录
+    }
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    if (!isEmbedded) {
+      fetch('/api/projects')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (cancelled || !d || !Array.isArray(d.items)) return
+          const mapped: ProjectListItem[] = d.items
+            .map((item: any) => {
+              const p = item?.project || item
+              if (!p || typeof p.id !== 'number') return null
+              return {
+                id: p.id,
+                project_code: String(p.project_code || ''),
+                name: String(p.name || ''),
+                branch: String(p.branch || ''),
+                project_manager: String(p.project_manager || ''),
+                status: String(p.status || ''),
+                overall_alert_level: item?.metrics?.overall_alert_level || '',
+                eac_overrun_pct: item?.metrics?.eac_overrun_pct,
+              }
+            })
+            .filter(Boolean)
+          setProjects(mapped)
+        })
+        .catch(() => {})
+    }
+    fetchLineageCatalog()
+    return () => {
+      cancelled = true
+    }
+  }, [fetchLineageCatalog, isEmbedded])
+
+  useEffect(() => {
+    if (isEmbedded) {
+      setOverlayProjectId(Number(embeddedProjectId))
+    }
+  }, [isEmbedded, embeddedProjectId])
+
+  useEffect(() => {
+    if (!focusActivityCode) return
+    const pid = activityToProcessId.get(focusActivityCode)
+    if (!pid) return
+    setMode('flow')
+    setSelectedProcessId(pid)
+    setSelectedObjectId(null)
+    setSelectedStepCode(focusActivityCode)
+    setHighlightedStepCodes([])
+    setRightTab('inspector')
+    setInspectorOpen(true)
+  }, [focusActivityCode, activityToProcessId])
+
+  useEffect(() => {
+    if (!isEmbedded || !overlayEvidence || focusActivityCode || selectedStepCode) return
+    const prefCode =
+      overlayEvidence.field_gaps?.find((g) => g.is_overdue)?.activity_code ||
+      overlayEvidence.abnormal_stages?.[0]?.activity_code ||
+      overlayEvidence.field_gaps?.[0]?.activity_code ||
+      ''
+    if (!prefCode) return
+    const pid = activityToProcessId.get(prefCode)
+    if (pid) {
+      setSelectedProcessId(pid)
+      setSelectedStepCode(prefCode)
+    }
+  }, [isEmbedded, overlayEvidence, focusActivityCode, selectedStepCode, activityToProcessId])
+
+  const loadProjectEvidence = useCallback(async (pid: number) => {
+    setOverlayLoading(true)
+    setOverlayError('')
+    try {
+      const res = await fetch(`/api/graph/projects/${pid}/evidence`)
+      if (!res.ok) {
+        const txt = await res.text()
+        throw new Error(txt || `HTTP ${res.status}`)
+      }
+      const data: ProjectSemanticEvidence = await res.json()
+      setOverlayEvidence(data)
+    } catch (err: any) {
+      setOverlayEvidence(null)
+      setOverlayError(err?.message || '图谱运行态加载失败')
+    } finally {
+      setOverlayLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (overlayProjectId === null) {
+      setOverlayEvidence(null)
+      setOverlayError('')
+      setOverlayLoading(false)
+      return
+    }
+    loadProjectEvidence(overlayProjectId)
+  }, [overlayProjectId, loadProjectEvidence])
+
+  const handleSyncGraph = useCallback(async () => {
+    setOverlaySyncing(true)
+    setOverlayError('')
+    try {
+      const url = overlayProjectId !== null ? `/api/graph/sync/${overlayProjectId}` : '/api/graph/sync'
+      const res = await fetch(url, { method: 'POST' })
+      if (!res.ok) {
+        const txt = await res.text()
+        throw new Error(txt || `HTTP ${res.status}`)
+      }
+      if (overlayProjectId !== null) {
+        await loadProjectEvidence(overlayProjectId)
+      } else {
+        await fetchLineageCatalog()
+      }
+    } catch (err: any) {
+      setOverlayError(err?.message || '同步失败')
+    } finally {
+      setOverlaySyncing(false)
+    }
+  }, [overlayProjectId, loadProjectEvidence, fetchLineageCatalog])
+
+  const attachmentsByObjectName = useMemo(() => {
+    const map = new Map<string, GraphAttachmentItem[]>()
+    for (const att of attachmentsCatalog) {
+      for (const name of att.object_names || []) {
+        const list = map.get(name) || []
+        list.push(att)
+        map.set(name, list)
+      }
+    }
+    return map
+  }, [attachmentsCatalog])
+
+  const fieldsByObjectId = useMemo(() => {
+    const map = new Map<string, GraphFieldLineageItem[]>()
+    for (const f of fieldLineageItems) {
+      if (!f.object_id) continue
+      const list = map.get(f.object_id) || []
+      list.push(f)
+      map.set(f.object_id, list)
+    }
+    return map
+  }, [fieldLineageItems])
+
+  const stageStateByCode = useMemo(() => {
+    const map = new Map<string, GraphStageState>()
+    for (const st of overlayEvidence?.stage_states || []) {
+      if (st.activity_code) map.set(st.activity_code, st)
+    }
+    for (const ab of overlayEvidence?.abnormal_stages || []) {
+      if (ab.activity_code && !map.has(ab.activity_code)) {
+        map.set(ab.activity_code, {
+          activity_code: ab.activity_code,
+          state: ab.state || '',
+          status: ab.status || '',
+          color: ab.color || 'orange',
+          missing_count: Number(ab.missing_count || 0),
+          inversion_count: Number(ab.inversion_count || 0),
+          alert_count: (ab.triggered_alerts || []).length,
+        })
+      }
+    }
+    return map
+  }, [overlayEvidence])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1352,15 +2070,24 @@ export function ProcessMapApp({ catalog }: { catalog: CatalogData }) {
 
   const openProcessFlow = useCallback((pid: string, stepCode?: string) => {
     setSelectedProcessId(pid)
+    setSelectedObjectId(null)
     setSelectedStepCode(stepCode || null)
+    setHighlightedStepCodes([])
     setSelectedHandoffIdx(null)
     setMode('flow')
-    setInspectorOpen(Boolean(stepCode))
-  }, [])
+    if (stepCode) {
+      setRightTab('inspector')
+      setInspectorOpen(true)
+    } else if (rightTab === 'inspector') {
+      setInspectorOpen(false)
+    }
+  }, [rightTab])
 
   const openObject = useCallback((oid: string) => {
+    setSelectedStepCode(null)
     setSelectedObjectId(oid)
-    setMode('objects')
+    setHighlightedStepCodes([])
+    setRightTab('inspector')
     setInspectorOpen(true)
   }, [])
 
@@ -1411,6 +2138,292 @@ export function ProcessMapApp({ catalog }: { catalog: CatalogData }) {
   const activeHandoff: CatalogHandoff | null =
     selectedHandoffIdx !== null ? catalog.handoffs[selectedHandoffIdx] || null : null
   const activeObj = catalog.objects.find((o) => o.id === selectedObjectId) || null
+
+  const ledgerData = useMemo(() => {
+    const useCurrentFlow = mode === 'flow' && ledgerScope === 'current' && Boolean(flowProc)
+    const scopeProcs = useCurrentFlow && flowProc ? [flowProc] : catalog.processes
+    const scopeHandoffs =
+      useCurrentFlow && flowProc
+        ? catalog.handoffs.filter(
+            (h) => h.source_model_id === flowProc.id || h.target_model_id === flowProc.id
+          )
+        : catalog.handoffs
+
+    interface LedgerItem {
+      id: string
+      kind: Exclude<LedgerKind, 'all'>
+      title: string
+      badge: string
+      meta: string
+      stepCodes: string[]
+      processId?: string
+      objectId?: string
+      attachments?: string[]
+      tables?: string[]
+      runtimeTag?: { label: string; tone: 'green' | 'red' | 'amber' | 'gray' }
+    }
+
+    const items: LedgerItem[] = []
+
+    // 1) 业务对象
+    const objUsage = new Map<
+      string,
+      { produced: boolean; consumed: boolean; codes: Set<string>; procId?: string }
+    >()
+    for (const p of scopeProcs) {
+      for (const n of p.nodes) {
+        for (const inp of n.inputs) {
+          const u = objUsage.get(inp.id) || { produced: false, consumed: false, codes: new Set() }
+          u.consumed = true
+          u.codes.add(n.code)
+          if (!u.procId) u.procId = p.id
+          objUsage.set(inp.id, u)
+        }
+        for (const out of n.outputs) {
+          const u = objUsage.get(out.id) || { produced: false, consumed: false, codes: new Set() }
+          u.produced = true
+          u.codes.add(n.code)
+          if (!u.procId) u.procId = p.id
+          objUsage.set(out.id, u)
+        }
+      }
+    }
+    const objPool = useCurrentFlow
+      ? [...objUsage.keys()]
+          .map((oid) => objectsById.get(oid))
+          .filter((o): o is CatalogObject => Boolean(o))
+      : catalog.objects
+    for (const obj of objPool) {
+      const u = objUsage.get(obj.id)
+      const badge =
+        u?.produced && u?.consumed ? '产/用' : u?.produced ? '产出' : u?.consumed ? '引用' : '定义'
+      const stepCodes = u ? [...u.codes] : []
+      const atts = (attachmentsByObjectName.get(obj.name) || []).map((a) => a.code || `附件${a.no}`)
+      const objFields = fieldsByObjectId.get(obj.id) || []
+      const tables = [
+        ...new Set([
+          ...obj.tables.map((t) => t.table),
+          ...objFields.map((f) => f.table),
+        ].filter(Boolean)),
+      ]
+      items.push({
+        id: `obj-${obj.id}`,
+        kind: 'object',
+        title: obj.name,
+        badge,
+        meta: `${obj.fields.length} 字段 · ${obj.rule_ids.length} 规则${stepCodes.length ? ` · 涉及 ${stepCodes.length} 步` : ''}`,
+        stepCodes,
+        processId: u?.procId,
+        objectId: obj.id,
+        attachments: atts,
+        tables,
+      })
+    }
+
+    // 2) 业务角色
+    const roleMap = new Map<
+      string,
+      { leadCodes: Set<string>; coCodes: Set<string>; procId: string }
+    >()
+    for (const p of scopeProcs) {
+      for (const n of p.nodes) {
+        if (n.primary_role) {
+          const r = roleMap.get(n.primary_role) || {
+            leadCodes: new Set(),
+            coCodes: new Set(),
+            procId: p.id,
+          }
+          r.leadCodes.add(n.code)
+          roleMap.set(n.primary_role, r)
+        }
+        for (const cr of n.co_roles) {
+          const r = roleMap.get(cr) || { leadCodes: new Set(), coCodes: new Set(), procId: p.id }
+          r.coCodes.add(n.code)
+          roleMap.set(cr, r)
+        }
+      }
+    }
+    for (const [roleName, r] of roleMap.entries()) {
+      const allCodes = [...new Set([...r.leadCodes, ...r.coCodes])]
+      items.push({
+        id: `role-${roleName}`,
+        kind: 'role',
+        title: roleName,
+        badge: r.leadCodes.size > 0 ? '主责' : '协同',
+        meta: `主责 ${r.leadCodes.size} 步 · 协同 ${r.coCodes.size} 步`,
+        stepCodes: allCodes,
+        processId: r.procId,
+      })
+    }
+
+    // 3) 业务行为
+    for (const p of scopeProcs) {
+      for (const n of p.nodes) {
+        const st = stageStateByCode.get(n.code)
+        const stMeta = st ? getStageStatusMeta(st) : undefined
+        items.push({
+          id: `act-${n.code}`,
+          kind: 'action',
+          title: `${n.code} ${n.name}`,
+          badge: n.primary_role,
+          meta: `输入 ${n.inputs.length} · 输出 ${n.outputs.length}${n.rule_ids.length ? ` · ${n.rule_ids.length} 规则` : ''}`,
+          stepCodes: [n.code],
+          processId: p.id,
+          runtimeTag: stMeta,
+        })
+      }
+    }
+
+    // 4) 业务事件 (跨流程交接 + 步骤触发事件)
+    scopeHandoffs.forEach((h, i) => {
+      const isUp = useCurrentFlow && flowProc && h.target_model_id === flowProc.id
+      const isDown = useCurrentFlow && flowProc && h.source_model_id === flowProc.id
+      const relatedActs =
+        isDown && flowProc
+          ? (flowProc.external_handoffs || [])
+              .filter((eh) => eh.target_model_id === h.target_model_id && eh.activity)
+              .map((eh) => eh.activity as string)
+          : []
+      items.push({
+        id: `evt-h-${i}`,
+        kind: 'event',
+        title: isUp
+          ? `${h.source_name} → 本流程`
+          : isDown
+            ? `本流程 → ${h.target_name}`
+            : `${h.source_name} → ${h.target_name}`,
+        badge: isUp ? '上游触发' : isDown ? '下游交接' : '跨流程交接',
+        meta: h.payload?.length ? h.payload.join('、') : h.condition || h.kind,
+        stepCodes: [...new Set(relatedActs)],
+        processId: isUp ? h.source_model_id : h.target_model_id,
+      })
+    })
+    const triggerGroups = new Map<string, { codes: Set<string>; procId: string }>()
+    for (const p of scopeProcs) {
+      for (const n of p.nodes) {
+        const trg = (n.trigger || '').trim()
+        if (!trg) continue
+        const g = triggerGroups.get(trg) || { codes: new Set(), procId: p.id }
+        g.codes.add(n.code)
+        triggerGroups.set(trg, g)
+      }
+    }
+    for (const [trg, g] of triggerGroups.entries()) {
+      const codes = [...g.codes]
+      items.push({
+        id: `evt-t-${trg}`,
+        kind: 'event',
+        title: trg,
+        badge: '步骤触发',
+        meta: `触发活动：${codes.join('、')}`,
+        stepCodes: codes,
+        processId: g.procId,
+      })
+    }
+
+    // 5) 业务规则
+    const ruleSteps = new Map<string, { codes: Set<string>; procId?: string }>()
+    for (const p of scopeProcs) {
+      for (const n of p.nodes) {
+        for (const rid of n.rule_ids) {
+          const rs = ruleSteps.get(rid) || { codes: new Set(), procId: p.id }
+          rs.codes.add(n.code)
+          ruleSteps.set(rid, rs)
+        }
+      }
+    }
+    const rulePool = useCurrentFlow
+      ? [
+          ...new Set([
+            ...ruleSteps.keys(),
+            ...objPool.flatMap((o) => o.rule_ids),
+          ]),
+        ]
+          .map((rid) => rulesById.get(rid))
+          .filter((r): r is CatalogRule => Boolean(r))
+      : catalog.rules
+    for (const r of rulePool) {
+      const rs = ruleSteps.get(r.id)
+      const codes = rs ? [...rs.codes] : []
+      items.push({
+        id: `rule-${r.id}`,
+        kind: 'rule',
+        title: r.name,
+        badge: r.executable ? '原生可执行' : '文本条款',
+        meta: r.expression || (codes.length ? `绑定活动：${codes.join('、')}` : '制度约束条款'),
+        stepCodes: codes,
+        processId: rs?.procId,
+      })
+    }
+
+    // 6) 业务状态 (决策选项 + 路由流转条件)
+    for (const p of scopeProcs) {
+      for (const n of p.nodes) {
+        for (const d of n.decisions || []) {
+          items.push({
+            id: `state-d-${n.code}-${d.key}`,
+            kind: 'state',
+            title: d.label || d.key,
+            badge: '决策状态',
+            meta: `${n.code}${d.options?.length ? ` · ${d.options.join(' / ')}` : ''}`,
+            stepCodes: [n.code],
+            processId: p.id,
+          })
+        }
+      }
+    }
+    const condGroups = new Map<string, { isReturn: boolean; codes: Set<string>; procId: string }>()
+    for (const p of scopeProcs) {
+      for (const r of p.routes) {
+        const cond = (r.condition || '').trim()
+        if (!cond) continue
+        const isReturn = r.kind === 'return' || r.kind === 'withdraw'
+        const g = condGroups.get(cond) || { isReturn, codes: new Set(), procId: p.id }
+        g.codes.add(r.source)
+        g.codes.add(r.target)
+        condGroups.set(cond, g)
+      }
+    }
+    for (const [cond, g] of condGroups.entries()) {
+      const codes = [...g.codes]
+      items.push({
+        id: `state-c-${cond}`,
+        kind: 'state',
+        title: cond,
+        badge: g.isReturn ? '退回条件' : '流转状态',
+        meta: `关联活动：${codes.slice(0, 4).join('、')}${codes.length > 4 ? ` +${codes.length - 4}` : ''}`,
+        stepCodes: codes,
+        processId: g.procId,
+      })
+    }
+
+    const counts: Record<LedgerKind, number> = {
+      all: items.length,
+      object: 0,
+      role: 0,
+      action: 0,
+      event: 0,
+      rule: 0,
+      state: 0,
+    }
+    for (const it of items) {
+      counts[it.kind] += 1
+    }
+    return { items, counts }
+  }, [catalog, mode, ledgerScope, flowProc, objectsById, rulesById, attachmentsByObjectName, fieldsByObjectId, stageStateByCode])
+
+  const filteredLedgerItems = useMemo(() => {
+    const lq = ledgerQuery.trim().toLowerCase()
+    return ledgerData.items.filter((it) => {
+      if (ledgerKind !== 'all' && it.kind !== ledgerKind) return false
+      if (!lq) return true
+      return (
+        it.title.toLowerCase().includes(lq) ||
+        it.meta.toLowerCase().includes(lq) ||
+        it.badge.toLowerCase().includes(lq)
+      )
+    })
+  }, [ledgerData.items, ledgerKind, ledgerQuery])
 
   const flowUpstreamPeers = useMemo(() => {
     if (!flowProc) return []
@@ -1622,7 +2635,7 @@ export function ProcessMapApp({ catalog }: { catalog: CatalogData }) {
       }
     }
 
-    if (mode === 'flow') {
+    if (mode === 'flow' && !(selectedObjectId && !selectedStepCode)) {
       if (!activeStep || !flowProc) {
         return {
           title: flowProc?.name || '流程活动详情',
@@ -1632,11 +2645,159 @@ export function ProcessMapApp({ catalog }: { catalog: CatalogData }) {
       }
       const stepRules = activeStep.rule_ids.map((rid) => rulesById.get(rid)).filter(Boolean) as CatalogRule[]
       const stepHandoffs = (flowProc.external_handoffs || []).filter((h) => h.activity === activeStep.code)
+      const stepStageState = stageStateByCode.get(activeStep.code)
+      const stepAlerts: GraphRuleAlert[] = (overlayEvidence?.rule_alerts || []).filter(
+        (a) => a.activity_code === activeStep.code
+      )
+      const stepCosts: GraphCostAttribution[] = (overlayEvidence?.cost_attributions || []).filter(
+        (c) => c.activity_code === activeStep.code
+      )
+      const stepEvents = (overlayEvidence?.change_risk_events || []).filter(
+        (e) => e.activity_code === activeStep.code
+      )
+      const stepGaps: GraphFieldGap[] = (overlayEvidence?.field_gaps || []).filter(
+        (gp) => gp.activity_code === activeStep.code
+      )
+      const stepStageMeta = stepStageState ? getStageStatusMeta(stepStageState) : null
+
+      // Combine full Neo4j field lineage (producer/consumer) + project-evidence field lineage for activeStep
+      const stepFieldMap = new Map<string, GraphFieldLineageItem>()
+      for (const fl of fieldLineageItems) {
+        const matched =
+          (fl.producer_activities || []).some((a) => a.code === activeStep.code) ||
+          (fl.consumer_activities || []).some((a) => a.code === activeStep.code)
+        if (matched) {
+          stepFieldMap.set(`${fl.table}.${fl.column}`, fl)
+        }
+      }
+      for (const fl of overlayEvidence?.related_field_lineage || []) {
+        if (fl.activity_code === activeStep.code) {
+          const key = `${fl.table}.${fl.column}`
+          if (!stepFieldMap.has(key)) stepFieldMap.set(key, fl)
+        }
+      }
+      const stepFields = [...stepFieldMap.values()]
+
       return {
         title: `${activeStep.code} · ${activeStep.name}`,
         badge: activeStep.primary_role,
         content: (
           <>
+            {overlayEvidence && (
+              <div className="rfpm-runtime-box">
+                <div className="rfpm-runtime-box-head">
+                  <strong>Neo4j 实景诊断 · {overlayEvidence.project?.name || `#${overlayProjectId}`}</strong>
+                  {stepStageMeta && (
+                    <span className={`rfpm-runtime-pill is-${stepStageMeta.tone}`}>{stepStageMeta.label}</span>
+                  )}
+                </div>
+                {stepStageState && (
+                  <div style={{ fontSize: 11.5, color: '#475569' }}>
+                    环节状态：<strong>{stepStageState.status || stepStageState.state || '—'}</strong>
+                    {stepStageState.missing_count > 0 && ` · 缺失项 ${stepStageState.missing_count}`}
+                    {stepStageState.inversion_count > 0 && ` · 倒挂项 ${stepStageState.inversion_count}`}
+                  </div>
+                )}
+                {stepCosts.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    {stepCosts.map((c, idx) => (
+                      <div key={idx} className="rfpm-runtime-row">
+                        <span>
+                          <strong>{c.category || c.group}</strong>（预算 {formatWan(c.budget)} / 实际{' '}
+                          {formatWan(c.actual)}）
+                        </span>
+                        <span className={`rfpm-runtime-pill ${c.is_overrun ? 'is-amber' : 'is-green'}`}>
+                          {c.is_overrun ? `超支 ${formatWan(c.variance)}` : '未超支'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {stepAlerts.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    {stepAlerts.map((al, idx) => (
+                      <div key={idx} className="rfpm-runtime-alert">
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+                          <strong>{al.rule_name || al.title}</strong>
+                          <span className="rfpm-runtime-pill is-red">{al.alert_level || '违规'}</span>
+                        </div>
+                        {al.fact && <div style={{ color: '#475569', marginTop: 2 }}>{al.fact}</div>}
+                        {(al.rule_citation || al.policy_clause) && (
+                          <div style={{ color: '#b91c1c', marginTop: 2 }}>
+                            依据：{al.rule_citation || al.policy_clause}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {stepEvents.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    {stepEvents.map((ev, idx) => (
+                      <div key={idx} className="rfpm-runtime-alert">
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+                          <strong>
+                            {ev.record_type || '事件'} · {ev.title}
+                          </strong>
+                          {ev.alert_level && <span className="rfpm-runtime-pill is-amber">{ev.alert_level}</span>}
+                        </div>
+                        {ev.description && <div style={{ color: '#475569', marginTop: 2 }}>{ev.description}</div>}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {stepGaps.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    <div style={{ fontSize: 11.5, fontWeight: 600, color: '#991b1b' }}>
+                      超时未填与字段缺口（{stepGaps.length}）
+                    </div>
+                    {stepGaps.map((gp) => (
+                      <div key={gp.uid} className={`rfpm-runtime-gap${gp.is_overdue ? ' is-overdue' : ''}`}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, alignItems: 'center' }}>
+                          <strong style={{ fontSize: 11.5 }}>{gp.title}</strong>
+                          <span className={`rfpm-runtime-pill ${gp.is_overdue ? 'is-red' : 'is-amber'}`}>
+                            {gp.is_overdue
+                              ? `超时 ${gp.overdue_days} 天`
+                              : gp.gap_type === 'empty_required_field'
+                                ? '必填空值'
+                                : '缺报'}
+                          </span>
+                        </div>
+                        {gp.fact && <div style={{ color: '#475569', marginTop: 2 }}>{gp.fact}</div>}
+                        <div className="rfpm-runtime-gap-meta">
+                          <span>
+                            {gp.table ? <code>{gp.table}{gp.column ? `.${gp.column}` : ''}</code> : '—'}
+                            {gp.owner_role ? ` · 主责：${gp.owner_role}` : ''}
+                          </span>
+                          <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
+                            {(gp.attachments || []).map((att) => (
+                              <span key={att.no ?? att.code} className="rfpm-badge is-blue">
+                                {att.code || `附件${att.no}`}
+                              </span>
+                            ))}
+                            {gp.entry_hash && (
+                              <button
+                                type="button"
+                                className="rfpm-link-btn"
+                                style={{ fontSize: 11.5, fontWeight: 600 }}
+                                onClick={() => jumpToEntry(gp.entry_hash)}
+                                title={gp.entry_label || '跳转去补录'}
+                              >
+                                去补录 →
+                              </button>
+                            )}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {!stepStageState && !stepCosts.length && !stepAlerts.length && !stepEvents.length && !stepGaps.length && (
+                  <div style={{ fontSize: 11.5, color: '#64748b' }}>该项目在本节点暂无运行态异常记录。</div>
+                )}
+              </div>
+            )}
+
             <div className="rfpm-kv">
               <strong>主责角色：</strong>
               {activeStep.primary_role}
@@ -1711,6 +2872,9 @@ export function ProcessMapApp({ catalog }: { catalog: CatalogData }) {
                           {r.executable ? '原生可执行' : '文本条款'}
                         </span>
                       </div>
+                      {r.citation && (
+                        <div style={{ fontSize: 11, color: '#2563eb', marginTop: 2 }}>制度出处：{r.citation}</div>
+                      )}
                       <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 3, lineHeight: 1.5 }}>
                         {r.expression || '—'}
                       </div>
@@ -1721,6 +2885,53 @@ export function ProcessMapApp({ catalog }: { catalog: CatalogData }) {
                 <div style={{ fontSize: 12, color: '#64748b' }}>未直接绑定校验规则。</div>
               )}
             </div>
+            <details className="rfpm-lineage-collapse">
+              <summary className="rfpm-lineage-summary">
+                <span>关联数据表与字段血缘（Neo4j · {stepFields.length}）</span>
+                <span className="rfpm-lineage-hint">展开查看 ▸</span>
+              </summary>
+              <div className="rfpm-lineage-body">
+                {stepFields.length ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {stepFields.slice(0, 14).map((fl) => {
+                      const atts = normalizeAttCodes(fl.attachments)
+                      return (
+                        <div key={`${fl.table}.${fl.column}`} className="rfpm-subcard">
+                          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, alignItems: 'center' }}>
+                            <code style={{ fontSize: 11.5 }}>
+                              {fl.table}.{fl.column}
+                            </code>
+                            <span style={{ display: 'inline-flex', gap: 4, flexWrap: 'wrap' }}>
+                              {fl.required && <span className="rfpm-badge is-amber">必填</span>}
+                              {atts.map((ac) => (
+                                <span key={ac} className="rfpm-badge is-blue">
+                                  {ac}
+                                </span>
+                              ))}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: 11.5, color: '#475569', marginTop: 2 }}>
+                            {fl.semantic_field}
+                            {fl.object_name ? ` · 对象：${fl.object_name}` : ''}
+                          </div>
+                        </div>
+                      )
+                    })}
+                    {stepFields.length > 14 && (
+                      <div style={{ fontSize: 11, color: '#64748b' }}>
+                        仅展示前 14 条字段血缘，共 {stepFields.length} 个关联字段。
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 12, color: '#64748b' }}>
+                    {fieldLineageItems.length
+                      ? '该节点暂无显式 DBTable 字段映射。'
+                      : '未检测到图谱字段血缘缓存，可点击右上角「同步图谱」刷新。'}
+                  </div>
+                )}
+              </div>
+            </details>
           </>
         ),
       }
@@ -1736,6 +2947,8 @@ export function ProcessMapApp({ catalog }: { catalog: CatalogData }) {
     const objRules = activeObj.rule_ids.map((rid) => rulesById.get(rid)).filter(Boolean) as CatalogRule[]
     const outRels = catalog.relationships.filter((r) => r.source === activeObj.id)
     const inRels = catalog.relationships.filter((r) => r.target === activeObj.id)
+    const objAtts = attachmentsByObjectName.get(activeObj.name) || []
+    const objLineageFields = fieldsByObjectId.get(activeObj.id) || []
     return {
       title: activeObj.name,
       badge: `${activeObj.fields.length} 字段`,
@@ -1747,7 +2960,37 @@ export function ProcessMapApp({ catalog }: { catalog: CatalogData }) {
             <br />
             <strong>本地映射表：</strong>
             {activeObj.tables.length ? activeObj.tables.map((t) => t.table).join('、') : '未映射'}
+            {objAtts.length > 0 && (
+              <>
+                <br />
+                <strong>对应制度附件：</strong>
+                <span className="rfpm-chip-row" style={{ display: 'inline-flex', marginLeft: 4 }}>
+                  {objAtts.map((att) => (
+                    <span key={att.no} className="rfpm-badge is-blue" title={att.name}>
+                      {att.code} · {att.name}
+                    </span>
+                  ))}
+                </span>
+              </>
+            )}
           </div>
+          {objLineageFields.length > 0 && (
+            <details className="rfpm-lineage-collapse">
+              <summary className="rfpm-lineage-summary">
+                <span>Neo4j 字段血缘绑定（{objLineageFields.length}）</span>
+                <span className="rfpm-lineage-hint">展开查看 ▸</span>
+              </summary>
+              <div className="rfpm-lineage-body">
+                <div className="rfpm-chip-row">
+                  {objLineageFields.slice(0, 12).map((fl) => (
+                    <span key={`${fl.table}.${fl.column}`} className="rfpm-badge">
+                      {fl.table}.{fl.column} → {fl.semantic_field}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </details>
+          )}
           <div>
             <div className="rfpm-sec-title">属性字段（{activeObj.fields.length}）</div>
             <div style={{ maxHeight: 200, overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: 6 }}>
@@ -1837,7 +3080,10 @@ export function ProcessMapApp({ catalog }: { catalog: CatalogData }) {
   const expandObjs = showObjsSidebar || Boolean(q) || mode === 'objects'
 
   return (
-    <div className={`rfpm-shell${isZen ? ' is-zen' : ''}`}>
+    <div
+      className={`rfpm-shell${isEmbedded ? ' is-embedded' : ''}${isZen ? ' is-zen' : ''}`}
+      style={isEmbedded && !isZen && compactHeight ? { height: `${compactHeight}px` } : undefined}
+    >
       <div className="rfpm-topbar">
         <div className="rfpm-topbar-group">
           <button
@@ -1848,27 +3094,9 @@ export function ProcessMapApp({ catalog }: { catalog: CatalogData }) {
             {leftOpen ? '◧ 目录' : '☰ 目录'}
           </button>
           <div className="rfpm-tabs" role="tablist">
-            {(
-              [
-                ['network', '流程交互网络'],
-                ['flow', '单流程泳道图'],
-                ['objects', '领域对象图谱'],
-              ] as [ViewMode, string][]
-            ).map(([m, label]) => (
-              <button
-                key={m}
-                type="button"
-                className={`rfpm-tab${mode === m ? ' is-active' : ''}`}
-                onClick={() => {
-                  setMode(m)
-                  if (m === 'flow' && !selectedProcessId && catalog.processes[0]) {
-                    setSelectedProcessId(catalog.processes[0].id)
-                  }
-                }}
-              >
-                {label}
-              </button>
-            ))}
+            <span className="rfpm-tab is-active" role="tab" aria-selected={true}>
+              业务泳道图
+            </span>
           </div>
           <span className="rfpm-kpi-pill">
             {catalog.summary.process_count} 流程 · {catalog.summary.step_count} 活动 · {catalog.summary.handoff_count} 交接 ·{' '}
@@ -1877,8 +3105,76 @@ export function ProcessMapApp({ catalog }: { catalog: CatalogData }) {
         </div>
 
         <div className="rfpm-topbar-group">
+          {isEmbedded ? (
+            <span className="rfpm-badge is-blue">
+              当前项目实景{overlayEvidence?.project?.project_code ? ` · ${overlayEvidence.project.project_code}` : ''}
+            </span>
+          ) : (
+            <select
+              className="rfpm-project-select"
+              aria-label="运行态项目图谱视角切换"
+              value={overlayProjectId === null ? '' : String(overlayProjectId)}
+              onChange={(e) => {
+                const val = e.target.value
+                setOverlayProjectId(val ? Number(val) : null)
+              }}
+            >
+              <option value="">视角：制度设计态（110活动）</option>
+              {projects.map((p) => {
+                const alertMark =
+                  p.overall_alert_level && ['红', '橙'].includes(p.overall_alert_level)
+                    ? ` [${p.overall_alert_level}]`
+                    : ''
+                return (
+                  <option key={p.id} value={String(p.id)}>
+                    {p.project_code} · {p.name}
+                    {alertMark}
+                  </option>
+                )
+              })}
+            </select>
+          )}
+          {overlayProjectId !== null && (
+            <button
+              type="button"
+              className={`rfpm-kpi-pill is-clickable${overlayError ? ' is-error' : gapDrawerOpen ? ' is-active' : ''}`}
+              onClick={() => {
+                if (overlayEvidence && !overlayLoading && !overlayError) {
+                  setGapDrawerOpen((v) => !v)
+                }
+              }}
+              title={overlayError || '点击展开/收起「超时未填与字段缺口督办清单」'}
+            >
+              {overlayLoading
+                ? '图谱加载中...'
+                : overlayError
+                  ? '图谱异常'
+                  : overlayEvidence
+                    ? `实景：${overlayEvidence.abnormal_stages.length}异常 · ${overlayEvidence.rule_alerts.length}违规 · 缺${
+                        overlayEvidence.field_gap_summary?.total_gaps ?? overlayEvidence.field_gaps?.length ?? 0
+                      }项${
+                        (overlayEvidence.field_gap_summary?.overdue_count || 0) > 0
+                          ? `（超时${overlayEvidence.field_gap_summary?.overdue_count}）`
+                          : ''
+                      }${
+                        (overlayEvidence.project?.eac_overrun_amount || 0) > 0
+                          ? ` · 超支 ${formatWan(overlayEvidence.project?.eac_overrun_amount)}`
+                          : ''
+                      }`
+                    : '未同步'}
+            </button>
+          )}
+          <button
+            type="button"
+            className="rfpm-btn"
+            disabled={overlaySyncing}
+            onClick={handleSyncGraph}
+            title={overlayProjectId !== null ? '增量同步当前项目到 Neo4j' : '全量同步制度与数据血缘到 Neo4j'}
+          >
+            {overlaySyncing ? '同步中...' : '同步图谱'}
+          </button>
           <span style={{ fontSize: 12, color: '#64748b' }}>
-            {catalog.summary.domain_name}（{catalog.summary.version} · 本地自包含）
+            {catalog.summary.domain_name}（{catalog.summary.version}）
           </span>
         </div>
       </div>
@@ -1895,60 +3191,24 @@ export function ProcessMapApp({ catalog }: { catalog: CatalogData }) {
               />
             </div>
             <div className="rfpm-left-scroll">
-              <button
-                type="button"
-                className={`rfpm-nav-item${mode === 'network' && !selectedProcessId ? ' is-active' : ''}`}
-                onClick={() => {
-                  setMode('network')
-                  setSelectedProcessId(null)
-                  setSelectedHandoffIdx(null)
-                  setInspectorOpen(false)
-                }}
-              >
-                <span className="rfpm-nav-name">全景交互网络</span>
-                <span className="rfpm-nav-meta">
-                  {catalog.summary.process_count}流·{catalog.summary.handoff_count}交接
-                </span>
-              </button>
-
               <div className="rfpm-group-label">
                 <span>项目管理 · {matchedProcs.length} 条流程</span>
               </div>
               {matchedProcs.map((p) => {
                 const idx = catalog.processes.findIndex((item) => item.id === p.id) + 1
-                const isActive = (mode === 'network' || mode === 'flow') && selectedProcessId === p.id
+                const isActive = selectedProcessId === p.id
                 return (
                   <div key={p.id} className="rfpm-nav-row">
                     <button
                       type="button"
                       className={`rfpm-nav-item${isActive ? ' is-active' : ''}`}
-                      title={`${p.name}（双击进入泳道图）`}
-                      onClick={() => {
-                        if (mode === 'flow') {
-                          setSelectedProcessId(p.id)
-                          setSelectedStepCode(null)
-                        } else {
-                          setMode('network')
-                          const next = selectedProcessId === p.id ? null : p.id
-                          setSelectedProcessId(next)
-                          setSelectedHandoffIdx(null)
-                          setInspectorOpen(Boolean(next))
-                        }
-                      }}
-                      onDoubleClick={() => openProcessFlow(p.id)}
+                      title={p.name}
+                      onClick={() => openProcessFlow(p.id)}
                     >
                       <span className="rfpm-nav-name">
                         {idx}. {p.name}
                       </span>
                       <span className="rfpm-nav-meta">{p.step_count}步</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="rfpm-nav-lane-btn"
-                      title="打开角色泳道图"
-                      onClick={() => openProcessFlow(p.id)}
-                    >
-                      泳道
                     </button>
                   </div>
                 )
@@ -2026,29 +3286,62 @@ export function ProcessMapApp({ catalog }: { catalog: CatalogData }) {
               selectedHandoffIdx={selectedHandoffIdx}
               selectedStepCode={selectedStepCode}
               selectedObjectId={selectedObjectId}
+              highlightedStepCodes={highlightedStepCodes}
               showEdgeLabels={showEdgeLabels}
               isZen={isZen}
               inspectorOpen={inspectorOpen}
+              rightTab={rightTab}
               drawerOpen={drawerOpen}
+              overlayEvidence={overlayEvidence}
               onSelectProcess={(pid) => {
                 setSelectedProcessId(pid)
+                setHighlightedStepCodes([])
+                setRightTab('inspector')
                 setInspectorOpen(Boolean(pid))
               }}
               onOpenProcessFlow={(pid) => openProcessFlow(pid)}
               onSelectHandoff={(idx) => {
                 setSelectedHandoffIdx(idx)
+                setHighlightedStepCodes([])
+                setRightTab('inspector')
                 setInspectorOpen(idx !== null)
               }}
               onSelectStep={(code) => {
+                setSelectedObjectId(null)
                 setSelectedStepCode(code)
+                setHighlightedStepCodes([])
+                setRightTab('inspector')
                 setInspectorOpen(Boolean(code))
               }}
               onSelectObject={(oid) => {
                 setSelectedObjectId(oid)
+                setHighlightedStepCodes([])
+                setRightTab('inspector')
                 setInspectorOpen(Boolean(oid))
               }}
+              onClearHighlight={() => setHighlightedStepCodes([])}
+              onCloseInspector={() => setInspectorOpen(false)}
               onToggleEdgeLabels={() => setShowEdgeLabels((v) => !v)}
-              onToggleInspector={() => setInspectorOpen((v) => !v)}
+              onToggleInspector={() => {
+                if (!inspectorOpen) {
+                  setRightTab('inspector')
+                  setInspectorOpen(true)
+                } else if (rightTab !== 'inspector') {
+                  setRightTab('inspector')
+                } else {
+                  setInspectorOpen(false)
+                }
+              }}
+              onToggleLedger={() => {
+                if (!inspectorOpen) {
+                  setRightTab('ledger')
+                  setInspectorOpen(true)
+                } else if (rightTab !== 'ledger') {
+                  setRightTab('ledger')
+                } else {
+                  setInspectorOpen(false)
+                }
+              }}
               onToggleDrawer={() => setDrawerOpen((v) => !v)}
               onToggleZen={() => setIsZen((v) => !v)}
             />
@@ -2134,28 +3427,321 @@ export function ProcessMapApp({ catalog }: { catalog: CatalogData }) {
               </div>
             </div>
           )}
+
+          {overlayEvidence && gapDrawerOpen && (
+            <div className="rfpm-drawer">
+              <div className="rfpm-drawer-head">
+                <strong style={{ fontSize: 12.5 }}>
+                  超时未填与字段缺口督办清单 · {overlayEvidence.project?.name || `#${overlayProjectId}`}（共{' '}
+                  {overlayEvidence.field_gaps?.length || 0} 项
+                  {(overlayEvidence.field_gap_summary?.overdue_count || 0) > 0
+                    ? ` · 超时 ${overlayEvidence.field_gap_summary?.overdue_count} 项`
+                    : ''}
+                  ）
+                </strong>
+                <button type="button" className="rfpm-btn is-ghost" onClick={() => setGapDrawerOpen(false)}>
+                  收起
+                </button>
+              </div>
+              <div className="rfpm-drawer-body">
+                {overlayEvidence.field_gaps && overlayEvidence.field_gaps.length > 0 ? (
+                  <table className="rfpm-table">
+                    <thead>
+                      <tr>
+                        <th>流程节点</th>
+                        <th>缺口类型 / 时限</th>
+                        <th>库表字段与制度附件</th>
+                        <th>主责角色</th>
+                        <th>缺失 / 超期事实</th>
+                        <th>操作</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {overlayEvidence.field_gaps.map((gp) => (
+                        <tr key={gp.uid}>
+                          <td>
+                            {gp.activity_code ? (
+                              <button
+                                type="button"
+                                className="rfpm-link-btn"
+                                onClick={() => {
+                                  const pid = activityToProcessId.get(gp.activity_code)
+                                  if (pid) openProcessFlow(pid, gp.activity_code)
+                                }}
+                              >
+                                {gp.activity_code} {gp.activity_name || ''}
+                              </button>
+                            ) : (
+                              '—'
+                            )}
+                          </td>
+                          <td>
+                            <span className={`rfpm-runtime-pill ${gp.is_overdue ? 'is-red' : 'is-amber'}`}>
+                              {gp.is_overdue
+                                ? `超时 ${gp.overdue_days} 天`
+                                : gp.gap_type === 'empty_required_field'
+                                  ? '必填空值'
+                                  : '记录缺报'}
+                            </span>
+                          </td>
+                          <td>
+                            {gp.table ? (
+                              <code>
+                                {gp.table}
+                                {gp.column ? `.${gp.column}` : ''}
+                              </code>
+                            ) : (
+                              '—'
+                            )}
+                            {gp.attachments && gp.attachments.length > 0 && (
+                              <span style={{ marginLeft: 6, display: 'inline-flex', gap: 3 }}>
+                                {gp.attachments.map((att) => (
+                                  <span key={att.no ?? att.code} className="rfpm-badge is-blue">
+                                    {att.code || `附件${att.no}`}
+                                  </span>
+                                ))}
+                              </span>
+                            )}
+                          </td>
+                          <td>{gp.owner_role || '—'}</td>
+                          <td style={{ color: '#475569' }}>
+                            <strong>{gp.title}</strong>
+                            {gp.fact ? `：${gp.fact}` : ''}
+                          </td>
+                          <td>
+                            {gp.entry_hash ? (
+                              <button
+                                type="button"
+                                className="rfpm-btn is-primary"
+                                style={{ padding: '2px 8px', fontSize: 11 }}
+                                onClick={() => jumpToEntry(gp.entry_hash)}
+                                title={gp.entry_label || '前往补录'}
+                              >
+                                去补录 →
+                              </button>
+                            ) : (
+                              '—'
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                ) : (
+                  <div style={{ fontSize: 12, color: '#059669', padding: '12px 4px' }}>
+                    当前项目已无超时未填或字段缺口记录。
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         {inspectorOpen && (
-          <aside className="rfpm-right" aria-label="检视器详情">
-            <div className="rfpm-inspector-head">
-              <span className="rfpm-inspector-title" title={inspector.title}>
-                {inspector.title}
-              </span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-                <span className="rfpm-badge is-blue">{inspector.badge}</span>
+          <aside className="rfpm-right" aria-label={rightTab === 'ledger' ? '六要素台账' : '检视器详情'}>
+            <div className="rfpm-right-tabs">
+              <div className="rfpm-right-tab-group" role="tablist">
                 <button
                   type="button"
-                  className="rfpm-btn is-ghost"
-                  style={{ padding: '2px 6px' }}
-                  onClick={() => setInspectorOpen(false)}
-                  title="收起详情"
+                  role="tab"
+                  aria-selected={rightTab === 'inspector'}
+                  className={`rfpm-right-tab${rightTab === 'inspector' ? ' is-active' : ''}`}
+                  onClick={() => setRightTab('inspector')}
                 >
-                  ✕
+                  详情检视
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={rightTab === 'ledger'}
+                  className={`rfpm-right-tab${rightTab === 'ledger' ? ' is-active' : ''}`}
+                  onClick={() => setRightTab('ledger')}
+                >
+                  六要素台账
                 </button>
               </div>
+              <button
+                type="button"
+                className="rfpm-btn is-ghost"
+                style={{ padding: '2px 6px' }}
+                onClick={() => setInspectorOpen(false)}
+                title="收起面板"
+              >
+                ✕
+              </button>
             </div>
-            <div className="rfpm-inspector-body">{inspector.content}</div>
+
+            {rightTab === 'inspector' ? (
+              <>
+                <div className="rfpm-inspector-head">
+                  <span className="rfpm-inspector-title" title={inspector.title}>
+                    {inspector.title}
+                  </span>
+                  <span className="rfpm-badge is-blue">{inspector.badge}</span>
+                </div>
+                <div className="rfpm-inspector-body">{inspector.content}</div>
+              </>
+            ) : (
+              <div className="rfpm-ledger-wrap">
+                <div className="rfpm-ledger-top">
+                  <div className="rfpm-ledger-title-row">
+                    <div>
+                      <div className="rfpm-ledger-heading">
+                        {ledgerKind === 'all' ? '六要素语义台账' : LEDGER_META[ledgerKind].label}
+                      </div>
+                      <div className="rfpm-ledger-sub">
+                        {mode === 'flow' && ledgerScope === 'current' && flowProc
+                          ? `当前流程：${flowProc.name}`
+                          : `全局域：${catalog.summary.domain_name}`}
+                      </div>
+                    </div>
+                    {mode === 'flow' && (
+                      <div className="rfpm-tabs" style={{ padding: 2 }}>
+                        <button
+                          type="button"
+                          className={`rfpm-tab${ledgerScope === 'current' ? ' is-active' : ''}`}
+                          style={{ padding: '3px 7px', fontSize: 11 }}
+                          onClick={() => setLedgerScope('current')}
+                        >
+                          本流程
+                        </button>
+                        <button
+                          type="button"
+                          className={`rfpm-tab${ledgerScope === 'all' ? ' is-active' : ''}`}
+                          style={{ padding: '3px 7px', fontSize: 11 }}
+                          onClick={() => setLedgerScope('all')}
+                        >
+                          全局
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="rfpm-ledger-search">
+                    <input
+                      type="search"
+                      value={ledgerQuery}
+                      onChange={(e) => setLedgerQuery(e.target.value)}
+                      placeholder="搜索概念名称 / 规则 / 状态..."
+                    />
+                  </div>
+
+                  <div className="rfpm-ledger-pills">
+                    <button
+                      type="button"
+                      className={`rfpm-ledger-pill${ledgerKind === 'all' ? ' is-active' : ''}`}
+                      onClick={() => setLedgerKind('all')}
+                    >
+                      全部 <span>{ledgerData.counts.all}</span>
+                    </button>
+                    {(Object.keys(LEDGER_META) as Exclude<LedgerKind, 'all'>[]).map((k) => {
+                      const m = LEDGER_META[k]
+                      return (
+                        <button
+                          key={k}
+                          type="button"
+                          className={`rfpm-ledger-pill${ledgerKind === k ? ' is-active' : ''}`}
+                          onClick={() => setLedgerKind(k)}
+                        >
+                          <i className="rfpm-ledger-dot" style={{ background: m.color }} />
+                          {m.label} <span>{ledgerData.counts[k]}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                <div className="rfpm-ledger-list">
+                  {filteredLedgerItems.length ? (
+                    filteredLedgerItems.map((it) => {
+                      const meta = LEDGER_META[it.kind]
+                      return (
+                        <div
+                          key={it.id}
+                          className="rfpm-ledger-card"
+                          style={{ borderLeftColor: meta.color }}
+                          onClick={() => {
+                            if (it.kind === 'action' && it.stepCodes[0]) {
+                              if (it.processId && (mode !== 'flow' || flowProc?.id !== it.processId)) {
+                                openProcessFlow(it.processId, it.stepCodes[0])
+                              } else {
+                                setSelectedObjectId(null)
+                                setSelectedStepCode(it.stepCodes[0])
+                                setHighlightedStepCodes([])
+                                setRightTab('inspector')
+                              }
+                              return
+                            }
+                            if (mode === 'flow' && it.stepCodes.length > 0) {
+                              setSelectedStepCode(null)
+                              setHighlightedStepCodes(it.stepCodes)
+                            } else if (it.kind === 'object' && it.objectId) {
+                              openObject(it.objectId)
+                            } else if (it.processId) {
+                              openProcessFlow(it.processId, it.stepCodes[0])
+                            }
+                          }}
+                        >
+                          <div className="rfpm-ledger-card-top">
+                            <span className="rfpm-ledger-card-title">{it.title}</span>
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                              {it.runtimeTag && (
+                                <span className={`rfpm-runtime-pill is-${it.runtimeTag.tone}`}>
+                                  {it.runtimeTag.label}
+                                </span>
+                              )}
+                              <span
+                                className="rfpm-ledger-tag"
+                                style={{ background: `${meta.color}16`, color: meta.color }}
+                              >
+                                {it.badge}
+                              </span>
+                            </span>
+                          </div>
+                          <div className="rfpm-ledger-card-meta">
+                            <span style={{ color: meta.color, fontWeight: 600 }}>{meta.label}</span>
+                            <span>{it.meta}</span>
+                          </div>
+                          {it.kind === 'object' && ((it.attachments && it.attachments.length > 0) || (it.tables && it.tables.length > 0)) && (
+                            <div className="rfpm-ledger-lineage">
+                              {it.attachments?.map((ac) => (
+                                <span key={ac} className="rfpm-badge is-blue">
+                                  {ac}
+                                </span>
+                              ))}
+                              {it.tables?.map((tbl) => (
+                                <span key={tbl} className="rfpm-badge">
+                                  {tbl}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          {it.kind === 'object' && it.objectId && (
+                            <div className="rfpm-ledger-card-actions">
+                              <button
+                                type="button"
+                                className="rfpm-link-btn"
+                                style={{ fontSize: 11.5 }}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  openObject(it.objectId!)
+                                }}
+                              >
+                                查看对象图谱与字段 →
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })
+                  ) : (
+                    <div style={{ fontSize: 12, color: '#64748b', padding: '16px 4px', textAlign: 'center' }}>
+                      未找到匹配的要素条目
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
           </aside>
         )}
       </div>

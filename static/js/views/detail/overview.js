@@ -96,44 +96,147 @@ export function renderOverviewPerspective(container, detail, forecast, projectCa
   const openCases = (projectCases || []).filter((c) => c.case_status !== "已办结");
   const top3Cases = openCases.slice(0, 3);
   const latestChange = detail.latest_change || null;
-  const milestones = m.schedule?.milestones || [];
+  const sch = m.schedule || {};
+  const rec = m.receivable || {};
+  const cf = m.commercial_funnel || {};
+  const dc = detail.data_completeness || {};
+  const margins = m.five_margin_views || {};
+  const pAttr = m.profit_attribution || {};
+  const milestones = sch.milestones || [];
   const nextMilestone = milestones.find((ms) => ms.status !== "已完成") || milestones[milestones.length - 1] || null;
-  const wl = forecast?.waterline || null;
+  const delayedMs = milestones.filter((ms) => ms.is_delayed);
+  const unverifiedMs = milestones.filter((ms) => ms.completion_evidence_missing);
+  const recvRootCauses = (detail.attribution?.receivable_and_invoice?.five_level_root_causes) || [];
+  const findings = detail.findings || [];
+  const correlations = detail.correlations || [];
+  const topCorr = correlations[0] || null;
+  const topCase = openCases[0] || null;
+
+  const fmtOptMoney = (val) => (val == null ? "数据不足" : fmtMoney(val));
+  const estProfit = margins.estimated_eac?.profit ?? (m.estimated_gross_profit_reliable ? m.estimated_gross_profit : null);
+  const origProfit = margins.original_target?.profit;
+  const estLoss = estProfit != null && origProfit != null ? Math.max(0, origProfit - estProfit) : null;
 
   container.innerHTML = `
-    <!-- 1. 四项核心经营指标条（点击直接穿透到经营账） -->
-    <section class="erp-doc-header" aria-label="核心经营指标">
-      <dl class="erp-kpi-strip">
-        <div class="erp-kpi-cell">
-          <dt>合同金额</dt>
-          <dd class="erp-kpi-val"><button type="button" class="erp-drill-btn" data-ov-goto="ledger">${m.has_contract ? fmtMoney(m.contract_amount) : "待补录"}</button></dd>
-          <dd class="erp-kpi-sub">累计确收 ${fmtMoney(m.recognized_revenue)}</dd>
+    <!-- 1. 第一问：项目现在怎么样？ -->
+    <section class="data-panel" aria-label="一、项目现在怎么样">
+      <div class="data-panel-header">
+        <div>
+          <h2 class="data-panel-title">一、项目现在怎么样？</h2>
+          <div class="data-panel-caption">${esc(p.business_type)} · ${esc(p.scale_level)}规模 · ${esc(p.decision_type)} · 当前环节：<strong>${esc(detail.process_lifecycle?.current_stage ? `${detail.process_lifecycle.current_stage.key} ${detail.process_lifecycle.current_stage.name}` : p.status)}</strong></div>
         </div>
-        <div class="erp-kpi-cell">
-          <dt>预计毛利率</dt>
-          <dd class="erp-kpi-val ${m.margin_alert ? "text-red" : ""}"><button type="button" class="erp-drill-btn ${m.margin_alert ? "text-red" : ""}" data-ov-goto="ledger">${m.estimated_margin_reliable ? m.estimated_margin_rate + "%" : "待评估"}</button></dd>
-          <dd class="erp-kpi-sub">控制线 ${m.target_margin_rate}%</dd>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-ov-completeness">数据可信度：${esc(dc.credibility_grade || "部分可信")}（${dc.credibility_score ?? 0}分）</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-ov-goto="process">流程与进度 →</button>
         </div>
-        <div class="erp-kpi-cell">
-          <dt>满月逾期回款</dt>
-          <dd class="erp-kpi-val ${m.receivable?.total_overdue_amount > 0 ? "text-red" : ""}"><button type="button" class="erp-drill-btn ${m.receivable?.total_overdue_amount > 0 ? "text-red" : ""}" data-ov-goto="ledger">${m.receivable?.assessment_status === "data_missing" ? "待评估" : fmtMoney(m.receivable?.total_overdue_amount || 0)}</button></dd>
-          <dd class="erp-kpi-sub">净现金流 ${fmtMoney(m.net_cash_flow || 0)}</dd>
-        </div>
-        <div class="erp-kpi-cell">
-          <dt>实际成本 / 预计完工</dt>
-          <dd class="erp-kpi-val"><button type="button" class="erp-drill-btn" data-ov-goto="ledger">${fmtMoney(m.actual_cost || 0)}</button></dd>
-          <dd class="erp-kpi-sub">预计完工 ${m.eac_reliable ? fmtMoney(m.eac_cost) : "待估算"}</dd>
-        </div>
-      </dl>
+      </div>
+      <div class="detail-panel-body">
+        <dl class="erp-kpi-strip">
+          <div class="erp-kpi-cell">
+            <dt>综合经营判断</dt>
+            <dd class="erp-kpi-val">${alertBadge(m.overall_alert_level)}</dd>
+            <dd class="erp-kpi-sub">${(m.alert_reasons || []).length ? esc(m.alert_reasons.slice(0, 3).join(" · ")) : "暂无红橙黄预警"}</dd>
+          </div>
+          <div class="erp-kpi-cell">
+            <dt>待办经营问题</dt>
+            <dd class="erp-kpi-val ${openCases.length ? "text-red" : ""}"><button type="button" class="erp-drill-btn ${openCases.length ? "text-red" : ""}" data-ov-goto="issues">${openCases.length} 项未办结</button></dd>
+            <dd class="erp-kpi-sub">待核实 ${openCases.filter((c) => c.case_status === "待核实").length} · 风险仍存在 ${openCases.filter((c) => c.case_status === "风险仍存在").length}</dd>
+          </div>
+          <div class="erp-kpi-cell">
+            <dt>数据完整度（18维）</dt>
+            <dd class="erp-kpi-val"><button type="button" class="erp-drill-btn" id="btn-ov-completeness-2">已确认 ${dc.confirmed_count ?? 0}/${dc.applicable_count ?? 0}</button></dd>
+            <dd class="erp-kpi-sub">缺失 ${dc.missing_count ?? 0} 项 · 冲突 ${dc.conflict_count ?? 0} 项 · 待确认 ${dc.unconfirmed_count ?? 0} 项</dd>
+          </div>
+          <div class="erp-kpi-cell">
+            <dt>相比上期趋势</dt>
+            <dd class="erp-kpi-val" style="font-size:15px;">${esc(latestChange ? latestChange.overall_trend : "单期数据")}</dd>
+            <dd class="erp-kpi-sub">${latestChange ? `对照 ${esc(latestChange.prev_date)} → ${esc(latestChange.curr_date)}` : "导入新期快照后自动对比"}</dd>
+          </div>
+        </dl>
+      </div>
     </section>
 
-    <!-- 2. 三个最重要经营事项（不铺满整页，点击直接打开统一问题抽屉） -->
-    <section class="data-panel">
+    <!-- 二、项目还能赚多少钱？ + 三、项目能否按期交付？ -->
+    <div class="grid-2">
+      <section class="data-panel" aria-label="二、项目还能赚多少钱">
+        <div class="data-panel-header">
+          <h2 class="data-panel-title">二、项目还能赚多少钱？</h2>
+          <button type="button" class="link-action" data-ov-goto="ledger">穿透四算与利润桥 →</button>
+        </div>
+        <div class="detail-panel-body">
+          <ul class="detail-list" style="margin:0;">
+            <li>原始目标利润：<strong>${fmtOptMoney(origProfit)}</strong>（${margins.original_target?.margin_rate_pct != null ? margins.original_target.margin_rate_pct + "%" : "—"}） · 当前目标利润：<strong>${fmtOptMoney(margins.current_target?.profit)}</strong></li>
+            <li>预计完工利润：<strong>${fmtOptMoney(estProfit)}</strong>（${m.estimated_margin_reliable ? m.estimated_margin_rate + "%" : esc(m.margin_status || "缺ETC无法可靠预测")}）</li>
+            <li>财务账面利润：<strong>${fmtOptMoney(margins.financial_booked?.profit)}</strong> · 最终决算利润：<strong>${fmtOptMoney(margins.final_settlement?.profit)}</strong></li>
+            <li>较原始目标利润变化：<strong class="${estLoss > 0 ? "text-red" : ""}">${pAttr.vs_original_profit_delta == null ? "缺ETC待核算" : (pAttr.vs_original_profit_delta >= 0 ? "+" : "") + fmtMoney(pAttr.vs_original_profit_delta)}</strong>${m.baseline_adjusted ? `（含批准预算调整 ${fmtMoney(m.baseline_cost_adjustment)}）` : ""}</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="data-panel" aria-label="三、项目能否按期交付">
+        <div class="data-panel-header">
+          <h2 class="data-panel-title">三、项目能否按期交付？</h2>
+          <button type="button" class="link-action" data-ov-goto="process">查看里程碑与凭据 →</button>
+        </div>
+        <div class="detail-panel-body">
+          <ul class="detail-list" style="margin:0;">
+            <li>进度综合判断：${alertBadge(sch.alert_level || "未评估")} <strong>${esc(sch.label || "数据不足")}</strong></li>
+            <li>工期消耗：已耗 <strong>${sch.actual_elapsed_days ?? 0}</strong> 天 / 计划 <strong>${sch.planned_duration_days ?? 0}</strong> 天（偏差 ${sch.delay_ratio_reliable ? `${sch.delay_days >= 0 ? "+" : ""}${sch.delay_days}天` : "缺计划"}）</li>
+            <li>关键节点：延期 <strong>${delayedMs.length}</strong> 个（最长 ${sch.max_milestone_delay_days || 0} 天） · 缺完成日期/凭据 <strong class="${unverifiedMs.length ? "text-orange" : ""}">${unverifiedMs.length}</strong> 个</li>
+            <li>下一重点节点：${nextMilestone ? `<strong>${esc(nextMilestone.name)}</strong>（计划 ${esc(nextMilestone.planned_end || "—")} · ${esc(nextMilestone.status)}）` : "暂未维护里程碑"}</li>
+          </ul>
+        </div>
+      </section>
+    </div>
+
+    <!-- 四、还有多少钱没收回来？ + 五、问题为什么发生？ -->
+    <div class="grid-2">
+      <section class="data-panel" aria-label="四、还有多少钱没收回来">
+        <div class="data-panel-header">
+          <h2 class="data-panel-title">四、还有多少钱没收回来？</h2>
+          <button type="button" class="link-action" data-ov-goto="ledger">查看节点核销与资金账 →</button>
+        </div>
+        <div class="detail-panel-body">
+          <ul class="detail-list" style="margin:0;">
+            <li>合同应收总额：<strong>${fmtMoney(rec.contract_receivable_total ?? m.contract_amount)}</strong> · 已确收 <strong>${fmtMoney(m.recognized_revenue)}</strong> · 已开票 <strong>${m.has_invoice_records ? fmtMoney(m.invoiced_amount) : "数据不足"}</strong> · 实收 <strong>${fmtMoney(m.received_amount)}</strong></li>
+            <li>到期未收：<strong class="${(rec.due_unpaid_amount || 0) > 0 ? "text-red" : ""}">${rec.assessment_status === "data_missing" ? "数据不足" : fmtMoney(rec.due_unpaid_amount || 0)}</strong>（满月督办 ${fmtMoney(rec.total_overdue_amount || 0)} · 未满月 ${fmtMoney(rec.overdue_under_1m_amount || 0)}）</li>
+            <li>督办与责任：<strong>${esc(rec.supervision_level || "数据不足")}</strong>（责任主体：${esc(rec.current_owner_role || "—")}）</li>
+            <li>原因分析：${recvRootCauses.length ? esc(recvRootCauses.slice(0, 2).map((x) => `${x.payment_node}: ${x.root_cause_level}`).join("；")) : esc(rec.advisory_message || "暂无逾期节点")}</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="data-panel" aria-label="五、问题为什么发生">
+        <div class="data-panel-header">
+          <h2 class="data-panel-title">五、问题为什么发生？</h2>
+          <button type="button" class="link-action" data-ov-goto="process">查看因果与证据链 →</button>
+        </div>
+        <div class="detail-panel-body">
+          ${topCorr ? `
+            <ul class="detail-list" style="margin:0;">
+              <li>关联结论（<strong>${esc(topCorr.certainty_level || topCorr.certainty)}</strong>）：${esc(topCorr.confirmed_facts)}</li>
+              <li>可能原因与验证方向：${esc(topCorr.hypothesis_to_verify || topCorr.verify_direction)}</li>
+              <li>制度依据：<strong>${esc(topCorr.policy_clause || "《销售项目管理办法》")}</strong> · 涉及金额 ${fmtMoney(topCorr.impact_amount || 0)}</li>
+            </ul>
+          ` : findings.length ? `
+            <ul class="detail-list" style="margin:0;">
+              <li>已确认异常：${esc(findings[0].fact)}</li>
+              <li>影响与依据：${esc(findings[0].impact)}（${esc(findings[0].policy_clause)}）</li>
+            </ul>
+          ` : `<p class="muted detail-flush">当前未检测到跨维度风险关联，请关注数据完整性检查。</p>`}
+        </div>
+      </section>
+    </div>
+
+    <!-- 六、接下来怎么办？ -->
+    <section class="data-panel" aria-label="六、接下来怎么办">
       <div class="data-panel-header">
-        <h2 class="data-panel-title">当前最需关注的事项（显示前 3 项，共 ${openCases.length} 项未办结）</h2>
+        <div>
+          <h2 class="data-panel-title">六、接下来怎么办？（共 ${openCases.length} 项未办结）</h2>
+          ${topCase ? `<div class="data-panel-caption">首要问题：${esc(topCase.title)} · 主责人：<strong>${esc(topCase.owner || "待分派")}</strong> · 期限：${esc(topCase.due_date || "待设定")} · 解除条件：最新经营事实消除且经独立复核</div>` : ""}
+        </div>
         <div style="display:flex; gap:8px;">
           <button type="button" class="btn btn-secondary btn-sm" data-ov-goto="issues">全部问题与整改 (${openCases.length}) →</button>
-          <button type="button" class="btn btn-secondary btn-sm" data-ov-goto="process">查看流程与卡点</button>
         </div>
       </div>
       ${top3Cases.length ? `
@@ -142,9 +245,9 @@ export function renderOverviewPerspective(container, detail, forecast, projectCa
             <thead>
               <tr>
                 <th scope="col" style="width:68px;">等级</th>
-                <th scope="col">核心问题与事实依据</th>
+                <th scope="col">优先处理问题与风险解除条件</th>
                 <th scope="col" style="width:110px;text-align:right;">经营影响</th>
-                <th scope="col" style="width:130px;">状态 / 经办</th>
+                <th scope="col" style="width:140px;">责任人 / 期限</th>
                 <th scope="col" style="width:96px;text-align:right;">下一步</th>
               </tr>
             </thead>
@@ -154,12 +257,12 @@ export function renderOverviewPerspective(container, detail, forecast, projectCa
                   <td>${alertBadge(c.alert_level)}</td>
                   <td>
                     <div class="erp-warn-title"><span class="badge badge-status" style="margin-right:4px;">${esc(c.category)}</span>${esc(c.title)}</div>
-                    <div class="erp-warn-sub">${esc(c.confirmed_fact)}</div>
+                    <div class="erp-warn-sub">措施/材料：${esc(c.action_plan || c.deliverable || c.missing_evidence)}</div>
                   </td>
                   <td class="num" style="text-align:right;font-weight:600;color:${c.impact_amount > 0 ? "#cf1322" : "#595959"};">${esc(c.impact_label || "—")}</td>
                   <td>
-                    <span class="badge ${c.case_status === "待复核" ? "badge-橙" : c.case_status === "待核实" ? "badge-红" : "badge-蓝"}">${esc(c.case_status)}</span>
-                    <div class="muted" style="font-size:11.5px;margin-top:2px;">${esc(c.owner || "尚未分派")}</div>
+                    <div><strong>${esc(c.owner || "尚未分派")}</strong></div>
+                    <div class="muted" style="font-size:11.5px;">${esc(c.due_date || "未设期限")} · ${esc(c.case_status)}</div>
                   </td>
                   <td style="text-align:right;">
                     <button type="button" class="btn btn-primary btn-sm btn-xs" data-ov-case="${c.id}">${c.case_status === "待核实" ? "核查分派" : c.case_status === "待复核" ? "复核裁定" : "提交复核"}</button>
@@ -172,48 +275,37 @@ export function renderOverviewPerspective(container, detail, forecast, projectCa
       ` : `<div class="detail-panel-body"><p class="muted detail-flush">当前项目无未办结经营问题。</p></div>`}
     </section>
 
-    <!-- 3. 相比上期变化 + 下一里程碑 + 预算水位 -->
-    <div class="grid-2">
-      <section class="data-panel">
-        <div class="data-panel-header"><h2 class="data-panel-title">相比上期变化</h2></div>
-        <div class="detail-panel-body">
-          ${latestChange ? `
-            <div style="margin-bottom:6px;"><strong>整体趋势：</strong>${esc(latestChange.overall_trend || "平稳")}</div>
-            ${(latestChange.risk_changes || []).length ? `
-              <ul class="detail-list">
-                ${latestChange.risk_changes.slice(0, 3).map((rc) => `<li><span class="badge badge-status">${esc(rc.status)}</span> ${esc(rc.title || rc.finding_key)}</li>`).join("")}
-              </ul>
-            ` : `<p class="muted detail-flush">本期与上期快照无显著风险项变动。</p>`}
-          ` : `<p class="muted detail-flush">当前仅有单期数据快照，导入新周期月报后将自动对比变化。</p>`}
-        </div>
-      </section>
-
-      <section class="data-panel">
-        <div class="data-panel-header">
-          <h2 class="data-panel-title">下一里程碑与预算水位</h2>
-          <button type="button" class="link-action" data-ov-goto="process">查看完整进度 →</button>
-        </div>
-        <div class="detail-panel-body">
-          ${nextMilestone ? `
-            <div style="margin-bottom:8px;">
-              <strong>${esc(nextMilestone.name || "下一阶段节点")}</strong>
-              <span class="badge badge-status" style="margin-left:6px;">${esc(nextMilestone.status || "进行中")}</span>
-              <div class="muted" style="font-size:12px;margin-top:2px;">计划完成日：${esc(nextMilestone.planned_end || nextMilestone.planned_date || "—")}${nextMilestone.delay_days > 0 ? ` · <span class="text-red">已延期 ${nextMilestone.delay_days} 天</span>` : ""}</div>
-            </div>
-          ` : `<p class="muted" style="margin:0 0 8px;">暂未维护里程碑计划。</p>`}
-          ${wl ? `
-            <div class="erp-compare-kv">
-              预算已消耗 <strong>${wl.budget_waterline_pct ?? 0}%</strong>（${esc(wl.waterline_tier || "正常")}） ·
-              趋势 <strong>${esc(forecast.trajectory_verdict)}（${forecast.slippage_score}分）</strong>
-            </div>
-          ` : ""}
-        </div>
-      </section>
-    </div>
-
     <div id="ai-triage-panel" hidden></div>
     <div id="ai-diagnosis" class="detail-ai-panel" hidden></div>
   `;
+
+  const openCompletenessDrawer = () => {
+    const items = dc.items || [];
+    openVizDrawer({
+      title: `18 维经营数据完整性与可信度检查`,
+      subtitle: `${p.name} · 综合评分 ${dc.credibility_score ?? 0}分（${dc.credibility_grade || "部分可信"}）`,
+      badgeHtml: `<span class="badge badge-status">截至 ${esc(dc.as_of_date || m.as_of_date)}</span>`,
+      bodyHtml: `
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>资料维度</th><th>数据状态</th><th>责任部门</th><th>影响判断 / 补充方式</th></tr></thead>
+            <tbody>
+              ${items.map((it) => `
+                <tr>
+                  <td><strong>${esc(it.name)}</strong><div class="muted" style="font-size:11px;">来源：${esc(it.data_source)} · 更新：${esc(it.last_updated_at)}</div></td>
+                  <td><span class="badge ${it.status === "已确认" ? "badge-ok" : it.status === "数据不足" || it.status === "数据冲突" ? "badge-红" : it.status === "不适用" ? "badge-status" : "badge-橙"}">${esc(it.status)}</span></td>
+                  <td>${esc(it.responsible_dept)}</td>
+                  <td><div style="font-size:12px;">${esc((it.affected_judgments || []).join("、"))}</div><div class="muted" style="font-size:11px;">${esc(it.remediation_hint)}</div></td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+      `,
+    });
+  };
+  container.querySelector("#btn-ov-completeness")?.addEventListener("click", openCompletenessDrawer);
+  container.querySelector("#btn-ov-completeness-2")?.addEventListener("click", openCompletenessDrawer);
 
   container.querySelectorAll("[data-ov-goto]").forEach((btn) => {
     btn.addEventListener("click", () => {

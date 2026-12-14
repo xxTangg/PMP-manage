@@ -65,7 +65,7 @@ export function renderSettlementTab(container, detail, bl, reload, switchView) {
 
   const allReasons = state.meta.profit_variance_reasons || ["成本超支", "收入减少", "资金成本", "分摊调整", "管理因素"];
   const selectedReasons = new Set(s.profit_variance_reasons || []);
-
+  const chk = detail.closeout_check || {};
   const stages = ["已立项执行", "验收中", "决算中", "已关闭"];
   const curIdx = stages.indexOf(p.status);
 
@@ -78,6 +78,7 @@ export function renderSettlementTab(container, detail, bl, reload, switchView) {
             <div class="data-panel-caption">当前状态：<strong>${esc(p.status)}</strong> · 进入决算封口后将锁定新增变更与成本录入</div>
           </div>
           <div class="row-actions">
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-settle-goto-datacenter">核查数据全景</button>
             ${p.status === "已立项执行" ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-settle-to-accept">进入验收阶段</button>` : ""}
             ${(p.status === "已立项执行" || p.status === "验收中") ? `<button type="button" class="btn btn-danger btn-sm" id="btn-seal-settlement">进入决算封口</button>` : ""}
             ${p.status === "决算中" ? `<button type="button" class="btn btn-primary btn-sm" id="btn-close-project">执行项目关闭</button>` : ""}
@@ -96,11 +97,41 @@ export function renderSettlementTab(container, detail, bl, reload, switchView) {
       </section>
 
       <div class="kpi-grid kpi-grid-flush">
-        <div class="kpi-card"><span class="kpi-label">合同金额 / 已确收</span><strong class="kpi-value">${fmtMoney(m.contract_amount)}</strong><span class="kpi-sub">已确认收入 ${fmtMoney(m.recognized_revenue)}</span></div>
+        <div class="kpi-card"><span class="kpi-label">有效合同应收 / 已确收</span><strong class="kpi-value">${fmtMoney(chk.effective_contract_amount ?? m.contract_amount)}</strong><span class="kpi-sub">已确认收入 ${fmtMoney(m.recognized_revenue)}</span></div>
         <div class="kpi-card"><span class="kpi-label">累计实际成本</span><strong class="kpi-value">${fmtMoney(m.actual_cost)}</strong><span class="kpi-sub">目标成本 ${fmtMoney(m.target_cost)}</span></div>
-        <div class="kpi-card"><span class="kpi-label">已回款 / 未收余额</span><strong class="kpi-value ${m.uncollected_amount > 0 ? "text-orange" : ""}">${fmtMoney(m.received_amount)}</strong><span class="kpi-sub">未收 ${fmtMoney(m.uncollected_amount)}（回款率 ${m.collection_rate_pct}%）</span></div>
-        <div class="kpi-card"><span class="kpi-label">决算利润 / 决算毛利率</span><strong class="kpi-value">${fmtMoney(s.final_profit)}</strong><span class="kpi-sub">决算毛利率 ${s.final_margin_rate}%</span></div>
+        <div class="kpi-card"><span class="kpi-label">实际到账 / 未收余额</span><strong class="kpi-value ${(chk.uncollected_amount ?? m.uncollected_amount) > 0 ? "text-red" : ""}">${fmtMoney(chk.actual_received ?? m.received_amount)}</strong><span class="kpi-sub">未收 ${fmtMoney(chk.uncollected_amount ?? m.uncollected_amount)}（待核销 ${fmtMoney(chk.unreconciled_received || 0)}）</span></div>
+        <div class="kpi-card"><span class="kpi-label">决算利润 / 未结风险</span><strong class="kpi-value">${fmtMoney(s.final_profit)}</strong><span class="kpi-sub">决算毛利率 ${s.final_margin_rate}% · 未办结风险 ${chk.unresolved_risk_count ?? 0} 项</span></div>
       </div>
+
+      ${chk.has_reconciliation_diff ? `
+        <div class="banner banner-red">
+          <strong>财务确认与系统流水存在差异（¥${Number(chk.reconciliation_diff_amount || 0).toLocaleString("zh-CN", {minimumFractionDigits: 2})}）：</strong>
+          已勾选“确认回款已结清/财务确认已结清”，但系统实际回款流水仍存在未收余额。已阻止无依据正常关闭并转入差异核对；请核对银行回单或按第 10 条办理异常关闭审批。
+        </div>
+      ` : ""}
+
+      ${(chk.checks || []).length ? `
+        <section class="data-panel" aria-label="第51条关闭条件核验">
+          <div class="data-panel-header">
+            <h2 class="data-panel-title">项目正常关闭合规核验（第 51 条）</h2>
+            <span class="badge ${chk.can_normal_close ? "badge-ok" : "badge-红"}">${chk.can_normal_close ? "满足正常关闭条件" : "暂不满足正常关闭"}</span>
+          </div>
+          <div class="table-wrap">
+            <table class="erp-warn-table">
+              <thead><tr><th>核验项</th><th>结论</th><th>事实依据</th></tr></thead>
+              <tbody>
+                ${chk.checks.map((c) => `
+                  <tr>
+                    <td><strong>${esc(c.label)}</strong></td>
+                    <td><span class="badge ${c.passed ? "badge-ok" : "badge-红"}">${esc(c.status)}</span></td>
+                    <td class="muted">${esc(c.detail)}</td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ` : ""}
 
       <section class="data-panel form-panel" aria-label="决算核算与归档">
         <div class="data-panel-header">
@@ -125,7 +156,10 @@ export function renderSettlementTab(container, detail, bl, reload, switchView) {
               </div>
               <div class="form-field"><label>决算最终收入（元）</label><input name="final_revenue" type="number" step="0.01" value="${s.final_revenue || m.recognized_revenue || m.contract_amount}" /></div>
               <div class="form-field"><label>决算最终成本（元）</label><input name="final_cost" type="number" step="0.01" value="${s.final_cost || m.actual_cost}" /></div>
-              <div class="form-field form-field-check"><label><input type="checkbox" name="receivable_cleared" ${s.receivable_cleared ? "checked" : ""} /> 确认回款已结清</label></div>
+              <div class="form-field form-field-check"><label><input type="checkbox" name="receivable_cleared" ${s.receivable_cleared ? "checked" : ""} /> 人工确认回款已结清（不得覆盖系统流水，若冲突将进入差异核对）</label></div>
+              <div class="form-field form-field-check"><label><input type="checkbox" name="finance_confirmed_cleared" ${s.finance_confirmed_cleared ? "checked" : ""} /> 财资部已核对结清</label></div>
+              <div class="form-field"><label>财务确认人与差异核对说明</label><input name="reconciliation_diff_reason" value="${esc(s.reconciliation_diff_reason || "")}" placeholder="若存在财务确认与系统流水差异，写明原因与凭证号" /></div>
+              <div class="form-field"><label>差异核对凭据号</label><input name="reconciliation_diff_evidence" value="${esc(s.reconciliation_diff_evidence || "")}" placeholder="例如：银行回单 / 抹账审批号" /></div>
             </div>
 
             <h3 class="form-section-title">利润偏差归因</h3>
@@ -155,13 +189,16 @@ export function renderSettlementTab(container, detail, bl, reload, switchView) {
               </div>
             </div>
 
-            <details class="compact-disclosure">
-              <summary class="muted">异常关闭专项审批通道（未满足正常关闭条件时使用）</summary>
+            <details class="compact-disclosure" ${s.abnormal_close_approved ? "open" : ""}>
+              <summary class="muted">异常关闭专项审批通道（第 10 条 · 保留未收款与剩余经营风险）</summary>
               <div class="sub-panel" style="margin-top:8px;">
                 <div class="form-grid">
                   <div class="form-field form-field-check"><label><input type="checkbox" name="abnormal_close_approved" ${s.abnormal_close_approved ? "checked" : ""} /> 已获公司专项 / 总经理办公会异常关闭审批</label></div>
+                  <div class="form-field"><label>审批责任人</label><input name="abnormal_close_approver" value="${esc(s.abnormal_close_approver || "")}" placeholder="例如：分管领导 / 总经理办公会" /></div>
                   <div class="form-field"><label>异常关闭审批依据</label><input name="abnormal_close_reason" value="${esc(s.abnormal_close_reason)}" placeholder="例如：经总经理办公会纪要批准转法务追偿并异常关闭" /></div>
+                  <div class="form-field"><label>后续处理与追偿措施</label><input name="abnormal_close_followup" value="${esc(s.abnormal_close_followup || "")}" placeholder="例如：法务部每双周跟进诉讼与保全进度" /></div>
                 </div>
+                ${(chk.unresolved_risk_count || 0) > 0 ? `<p class="text-red" style="font-size:12px;margin:6px 0 0;">注意：当前尚有 ${chk.unresolved_risk_count} 项未解决经营风险，异常关闭后系统将完整保留这些风险并继续留痕。</p>` : ""}
               </div>
             </details>
 
@@ -173,6 +210,16 @@ export function renderSettlementTab(container, detail, bl, reload, switchView) {
   `;
 
   bindSettlementHandlers(container, p, s, reload);
+  container.querySelector("#btn-settle-goto-datacenter")?.addEventListener("click", () => {
+    state.importTargetProject = { id: p.id, project_code: p.project_code, name: p.name };
+    switchView("imports", p.id, {
+      importsSubTab: "overview",
+      fromView: "detail",
+      fromProjectId: p.id,
+      fromDetailTab: "settlement",
+      fromLabel: `「${p.name}」`,
+    });
+  });
 }
 
 function bindOpportunityHandlers(container, p, bl, reload, switchView) {
@@ -418,12 +465,17 @@ function bindSettlementHandlers(container, p, s, reload) {
           final_revenue: Number(fd.get("final_revenue")),
           final_cost: Number(fd.get("final_cost")),
           receivable_cleared: Boolean(fd.get("receivable_cleared")),
+          finance_confirmed_cleared: Boolean(fd.get("finance_confirmed_cleared")),
+          reconciliation_diff_reason: fd.get("reconciliation_diff_reason"),
+          reconciliation_diff_evidence: fd.get("reconciliation_diff_evidence"),
           profit_variance_reasons: checkedReasons,
           archive_checklist: updatedChecklist,
           retrospective_notes: fd.get("retrospective_notes"),
           typical_project: Boolean(fd.get("typical_project")),
           abnormal_close_approved: Boolean(fd.get("abnormal_close_approved")),
+          abnormal_close_approver: fd.get("abnormal_close_approver"),
           abnormal_close_reason: fd.get("abnormal_close_reason"),
+          abnormal_close_followup: fd.get("abnormal_close_followup"),
           operator: getOperator(),
         }),
       });

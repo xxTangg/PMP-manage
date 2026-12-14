@@ -194,28 +194,60 @@ def evaluate_receivable_and_invoice_attribution(
         if float(node.get("unpaid_amount", 0.0) or 0.0) <= 0:
             continue
         ms_invs = inv_by_ms.get(node["id"], []) if node.get("id") else []
+        confirmed_reasons: List[str] = []
+        likely_reasons: List[str] = []
+        unknown_reasons: List[str] = []
+
+        pre_status = node.get("precondition_status") or ""
         if business_reported_unreconciled > 0 and any(
             u.get("payment_node_id") and u["payment_node_id"] == node.get("id") for u in unreconciled_items
         ):
             stage_cause = "业务已到账待财务核销"
+            confirmed_reasons.append("资金已到账但财务尚未完成ERP认款核销")
         elif any(i["_kind"] == "卡在客户内部流转" for i in ms_invs):
             stage_cause = "卡在客户内部流转"
+            confirmed_reasons.append("发票已开具但停滞在客户内部审批/入账流程")
         elif any(i["_kind"] == "开票去向黑盒" for i in ms_invs):
             stage_cause = "开票去向黑盒"
-        elif node.get("precondition_status") == "确认未完成":
+            likely_reasons.append("发票已开具但尚未明确客户接收人或流转状态")
+        elif pre_status == "确认未完成":
             stage_cause = "前置条件未达成"
-        elif node.get("precondition_status") in ("缺少证据待核实", "匹配待核对"):
+            if node.get("precondition_activity") == "PM.08.02" or "验收" in (node.get("precondition_milestone") or ""):
+                confirmed_reasons.append("客户尚未完成对应节点正式验收")
+            else:
+                confirmed_reasons.append("前置交付未完成")
+            confirmed_reasons.append("合同付款条件尚未满足")
+        elif pre_status in ("缺少证据待核实", "匹配待核对"):
             stage_cause = "付款前置条件待核实"
+            unknown_reasons.append("缺少验收或前置里程碑完成证据，原因待核实")
         elif node.get("invoiced_amount") is not None and float(node.get("invoiced_amount") or 0.0) < float(node.get("planned_amount") or 0.0):
             stage_cause = "已达条件但未开票"
+            confirmed_reasons.append("发票尚未开具或未足额开具")
+        elif not invoices and not active_invoices and float(cost_eval.get("invoiced_amount") or 0.0) <= 0:
+            stage_cause = "缺少开票与结算证据，原因待核实"
+            if int(node.get("overdue_days") or 0) > 0:
+                likely_reasons.append("客户付款延期（或结算/开票尚未完备）")
+            unknown_reasons.append("缺少发票与过程结算记录，无法确定具体阻塞环节")
         else:
             stage_cause = node.get("overdue_root_cause") or "已开票待回款"
+            if int(node.get("overdue_days") or 0) > 0:
+                confirmed_reasons.append("已过计划收款日，客户付款延期")
+            else:
+                confirmed_reasons.append("尚未到达计划收款日或合同付款条件尚未满足")
+
+        if cost_eval.get("commercial_funnel", {}).get("settlement_count", 0) == 0 and int(node.get("overdue_days") or 0) > 0:
+            likely_reasons.append("过程结算尚未确认或未录入")
+
         five_level_root_causes.append({
             "payment_node": node["name"],
             "payment_node_id": node.get("id"),
             "contract_no": node.get("contract_no"),
             "unpaid_amount": node["unpaid_amount"],
+            "overdue_days": node.get("overdue_days", 0),
             "root_cause_level": stage_cause,
+            "confirmed_reasons": confirmed_reasons,
+            "likely_reasons": likely_reasons,
+            "unknown_reasons": unknown_reasons,
             "stalled_invoices": ms_invs,
         })
 

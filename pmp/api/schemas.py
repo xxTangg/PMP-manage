@@ -146,6 +146,9 @@ class LedgerCreateRequest(BaseModel):
     payment_milestone: str = ""
     service_period: str = ""
     reconciliation_status: str = ""
+    counterparty: str = ""
+    voucher_no: str = ""
+    allow_reversal: bool = False
     description: str = ""
     operator: Optional[str] = None
 
@@ -244,6 +247,13 @@ class SettlementUpdateRequest(BaseModel):
     typical_project: Optional[bool] = None
     abnormal_close_approved: Optional[bool] = None
     abnormal_close_reason: Optional[str] = None
+    abnormal_close_approver: Optional[str] = None
+    abnormal_close_approved_at: Optional[str] = None
+    abnormal_close_followup: Optional[str] = None
+    finance_confirmed_cleared: Optional[bool] = None
+    finance_confirmed_by: Optional[str] = None
+    reconciliation_diff_reason: Optional[str] = None
+    reconciliation_diff_evidence: Optional[str] = None
     operator: Optional[str] = None
     reason: Optional[str] = None
 

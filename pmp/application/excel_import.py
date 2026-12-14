@@ -124,11 +124,12 @@ class ExcelImportService:
             raise ValueError("所有工作表均为空，请先填写或粘贴有效数据。")
         return cleaned
 
-    def get_template_grid(self, include_sample: bool = False) -> Dict[str, List[List[Any]]]:
-        """返回内置在线表格编辑器使用的标准 4 Sheet 模板（支持空白表或样例数据）。"""
+    def get_template_grid(self, include_sample: bool = False, scope: str = "full") -> Dict[str, List[List[Any]]]:
+        """返回内置在线表格编辑器使用的标准模板（core=核心4表 / full=全套9表，支持空白或样例数据）。"""
         today_str = date.today().isoformat()
+        month_str = today_str[:7]
         if include_sample:
-            return {
+            sheets: Dict[str, List[List[Any]]] = {
                 "项目经营总表": [
                     ["项目编号", "项目名称", "甲方单位", "业务类型", "所属分支机构", "项目经理", "合同金额(元)", "目标毛利率(%)", "目标成本(元)", "计划工期(天)", "实际已耗工期(天)", "剩余完工成本(ETC)", "累计确认收入", "累计现金支出", "统计日期"],
                     ["XM-2026-DEMO", "智慧能源管控平台建设项目", "某能源科技公司", "系统集成类项目", "华东分公司", "陈志远", 5000000, 20, 4000000, 180, 120, 1200000, 2500000, 2600000, today_str],
@@ -152,7 +153,32 @@ class ExcelImportService:
                     ["XM-2026-DEMO", "终验尾款(30%)", "2026-09-30", 1500000, 0, ""],
                 ],
             }
-        return {
+            if scope == "full":
+                sheets.update({
+                    "合同与补充协议": [
+                        ["项目编号", "合同编号", "合同类型", "合同名称", "对方单位", "合同金额(元)", "签署日期", "生效日期", "合同状态", "付款条件"],
+                        ["XM-2026-DEMO", "HT-2026-DEMO-01", "主合同", "智慧能源管控平台主合同", "某能源科技公司", 5000000, "2026-01-15", "2026-01-20", "已生效", "30%首付/40%验收/30%终验"],
+                    ],
+                    "人工成本分摊": [
+                        ["项目编号", "人员姓名", "岗位", "人员类别", "分摊年月", "投入工时", "分摊比例%", "分摊金额", "双签状态", "报送日期"],
+                        ["XM-2026-DEMO", "陈志远", "项目经理", "自有人员", month_str, 160, 100, 28000, "是", today_str],
+                    ],
+                    "发票流转台账": [
+                        ["项目编号", "发票号", "对应回款节点", "开票日期", "开票金额(元)", "客户接收人", "客户流转状态", "跟进人", "备注"],
+                        ["XM-2026-DEMO", "INV-2026-001", "联调验收款(40%)", "2026-04-20", 2000000, "客户财务李主管", "客户审批中", "陈志远", "已递交客户财务待入账"],
+                    ],
+                    "过程结算台账": [
+                        ["项目编号", "结算阶段", "结算期间", "申报结算金额", "审核确认金额", "审减金额", "结算日期", "备注"],
+                        ["XM-2026-DEMO", "阶段初验过程结算", month_str, 2500000, 2500000, 0, today_str, "初验工作量已核定"],
+                    ],
+                    "收支明细流水": [
+                        ["项目编号", "台账类型", "成本科目", "金额(元)", "发生日期", "业务归属期", "入账状态", "核销状态", "对应回款节点", "摘要"],
+                        ["XM-2026-DEMO", "实际成本", "外协服务费", 350000, today_str, month_str, "财务已入账", "", "", "一期接口开发外协结算"],
+                    ],
+                })
+            return sheets
+
+        sheets = {
             "项目经营总表": [
                 ["项目编号", "项目名称", "甲方单位", "业务类型", "所属分支机构", "项目经理", "合同金额(元)", "目标毛利率(%)", "目标成本(元)", "计划工期(天)", "实际已耗工期(天)", "剩余完工成本(ETC)", "累计确认收入", "累计现金支出", "统计日期"],
                 ["", "", "", "", "", "", "", "", "", "", "", "", "", "", today_str],
@@ -172,9 +198,28 @@ class ExcelImportService:
                 ["", "", "", "", "", ""],
             ],
         }
+        if scope == "full":
+            sheets.update({
+                "合同与补充协议": [
+                    ["项目编号", "合同编号", "合同类型", "合同名称", "对方单位", "合同金额(元)", "签署日期", "生效日期", "合同状态", "付款条件"],
+                ],
+                "人工成本分摊": [
+                    ["项目编号", "人员姓名", "岗位", "人员类别", "分摊年月", "投入工时", "分摊比例%", "分摊金额", "双签状态", "报送日期"],
+                ],
+                "发票流转台账": [
+                    ["项目编号", "发票号", "对应回款节点", "开票日期", "开票金额(元)", "客户接收人", "客户流转状态", "跟进人", "备注"],
+                ],
+                "过程结算台账": [
+                    ["项目编号", "结算阶段", "结算期间", "申报结算金额", "审核确认金额", "审减金额", "结算日期", "备注"],
+                ],
+                "收支明细流水": [
+                    ["项目编号", "台账类型", "成本科目", "金额(元)", "发生日期", "业务归属期", "入账状态", "核销状态", "对应回款节点", "摘要"],
+                ],
+            })
+        return sheets
 
-    def get_project_grid(self, project_id: int) -> Dict[str, Any]:
-        """将已有项目的当前经营数据导出为标准 4 Sheet 二维数组，供在线表格快速微调更新。"""
+    def get_project_grid(self, project_id: int, scope: str = "full") -> Dict[str, Any]:
+        """将已有项目的当前经营数据导出为标准 4 表或全套 9 表二维数组，供在线表格快速微调更新。"""
         detail = self.queries.get_project_detail(project_id)
         p = detail["project"]
         m = detail["metrics"]
@@ -237,17 +282,113 @@ class ExcelImportService:
         if len(pay_rows) == 1:
             pay_rows.append([code, "", "", "", "", ""])
 
+        sheets: Dict[str, List[List[Any]]] = {
+            "项目经营总表": summary_rows,
+            "成本预算与实际": budget_rows,
+            "关键里程碑计划": ms_rows,
+            "回款计划与实收": pay_rows,
+        }
+
+        if scope == "full":
+            contract_rows: List[List[Any]] = [
+                ["项目编号", "合同编号", "合同类型", "合同名称", "对方单位", "合同金额(元)", "签署日期", "生效日期", "合同状态", "付款条件"]
+            ]
+            for c in (detail.get("contracts") or []):
+                contract_rows.append([
+                    code,
+                    c.get("contract_no", ""),
+                    c.get("contract_type", "主合同"),
+                    c.get("title", ""),
+                    c.get("counterparty", ""),
+                    c.get("amount", 0),
+                    c.get("signed_date", ""),
+                    c.get("effective_date", ""),
+                    c.get("status", "已生效"),
+                    c.get("payment_terms_summary", ""),
+                ])
+
+            labor_rows: List[List[Any]] = [
+                ["项目编号", "人员姓名", "岗位", "人员类别", "分摊年月", "投入工时", "分摊比例%", "分摊金额", "双签状态", "报送日期"]
+            ]
+            for la in (detail.get("labor_allocations") or []):
+                dual_str = "是" if (la.get("project_department_signed") and la.get("operations_signed")) else "否"
+                labor_rows.append([
+                    code,
+                    la.get("employee_name", ""),
+                    la.get("role_name", ""),
+                    la.get("staff_type", ""),
+                    la.get("allocation_month", ""),
+                    la.get("hours", 0),
+                    la.get("allocation_ratio_pct", 0),
+                    la.get("allocated_amount", 0),
+                    dual_str,
+                    la.get("submission_date", ""),
+                ])
+
+            invoice_rows: List[List[Any]] = [
+                ["项目编号", "发票号", "对应回款节点", "开票日期", "开票金额(元)", "客户接收人", "客户流转状态", "跟进人", "备注"]
+            ]
+            for inv in (detail.get("invoices") or []):
+                invoice_rows.append([
+                    code,
+                    inv.get("invoice_no", ""),
+                    inv.get("payment_milestone", ""),
+                    inv.get("invoice_date", ""),
+                    inv.get("amount", 0),
+                    inv.get("customer_recipient", ""),
+                    inv.get("customer_flow_status", ""),
+                    inv.get("follow_up_owner", ""),
+                    inv.get("note", ""),
+                ])
+
+            sett_rows: List[List[Any]] = [
+                ["项目编号", "结算阶段", "结算期间", "申报结算金额", "审核确认金额", "审减金额", "结算日期", "备注"]
+            ]
+            for ps in (detail.get("process_settlements") or []):
+                sett_rows.append([
+                    code,
+                    ps.get("stage_name", ""),
+                    ps.get("settlement_period", ""),
+                    ps.get("submitted_amount", 0),
+                    ps.get("approved_amount", 0),
+                    ps.get("deducted_amount", 0),
+                    ps.get("settlement_date", ""),
+                    ps.get("remark", ""),
+                ])
+
+            ledger_rows: List[List[Any]] = [
+                ["项目编号", "台账类型", "成本科目", "金额(元)", "发生日期", "业务归属期", "入账状态", "核销状态", "对应回款节点", "摘要"]
+            ]
+            for lg in (detail.get("ledgers") or []):
+                if lg.get("is_voided"):
+                    continue
+                ledger_rows.append([
+                    code,
+                    lg.get("entry_type", ""),
+                    lg.get("category", ""),
+                    lg.get("amount", 0),
+                    lg.get("occurred_date", ""),
+                    lg.get("service_period", ""),
+                    lg.get("accounting_status", ""),
+                    lg.get("reconciliation_status", ""),
+                    lg.get("payment_milestone", ""),
+                    lg.get("description", ""),
+                ])
+
+            sheets.update({
+                "合同与补充协议": contract_rows,
+                "人工成本分摊": labor_rows,
+                "发票流转台账": invoice_rows,
+                "过程结算台账": sett_rows,
+                "收支明细流水": ledger_rows,
+            })
+
         return {
             "project_id": p["id"],
             "project_code": code,
             "project_name": p.get("name", ""),
             "filename": f"{code or '项目'}_{p.get('name', '在线更新')}_{today_str}.xlsx",
-            "sheets": {
-                "项目经营总表": summary_rows,
-                "成本预算与实际": budget_rows,
-                "关键里程碑计划": ms_rows,
-                "回款计划与实收": pay_rows,
-            },
+            "sheets": sheets,
         }
 
     def parse_grid(
@@ -259,15 +400,21 @@ class ExcelImportService:
     ) -> Dict[str, Any]:
         """将在线表格编辑/粘贴的二维数组序列化为标准 .xlsx 并复用 parse_workbook 全链路。"""
         cleaned = self._clean_grid_sheets(sheets)
+        non_empty_sheets = {
+            k: v for k, v in cleaned.items()
+            if len(v) >= 2 and any(any(str(c).strip() != "" for c in row) for row in v[1:])
+        }
+        if non_empty_sheets:
+            cleaned = non_empty_sheets
         safe_fname = (filename or "").strip() or f"在线表格录入_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
         if not safe_fname.lower().endswith(".xlsx"):
             safe_fname += ".xlsx"
         xlsx_bytes = write_xlsx_bytes(cleaned)
         return self.parse_workbook(filename=safe_fname, content_bytes=xlsx_bytes, operator=operator)
 
-    def build_sample_template_bytes(self) -> bytes:
+    def build_sample_template_bytes(self, scope: str = "full") -> bytes:
         """生成符合《销售项目管理办法》附件口径的标准经营台账样例 .xlsx。"""
-        return write_xlsx_bytes(self.get_template_grid(include_sample=True))
+        return write_xlsx_bytes(self.get_template_grid(include_sample=True, scope=scope))
 
     def parse_workbook(
         self,

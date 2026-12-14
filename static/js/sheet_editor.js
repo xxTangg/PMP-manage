@@ -105,7 +105,7 @@ export function mountSheetEditor(container, options = {}) {
   });
 
   let sheetNames = Object.keys(sheets);
-  let activeSheet = sheetNames[0] || "Sheet1";
+  let activeSheet = options.initialSheet && sheets[options.initialSheet] ? options.initialSheet : (sheetNames[0] || "Sheet1");
   let selRow = 1;
   let selCol = 0;
   let undoStack = [];

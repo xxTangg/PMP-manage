@@ -96,6 +96,11 @@ def get_project_profit_bridge(request: Request, project_id: int):
     return request.app.state.container.queries.get_project_profit_bridge(project_id)
 
 
+@router.get("/projects/{project_id}/cost-trace")
+def get_project_cost_trace(request: Request, project_id: int, as_of: date | None = None):
+    return request.app.state.container.queries.get_project_cost_trace(project_id, as_of=as_of)
+
+
 @router.get("/projects/{project_id}/impact-graph")
 def get_project_impact_graph(request: Request, project_id: int, as_of: date | None = None):
     return request.app.state.container.queries.get_project_impact_graph(project_id, as_of=as_of)
@@ -217,6 +222,11 @@ def handle_change_or_risk(request: Request, record_id: int, body: ChangeRiskHand
 @router.post("/changes/{record_id}/void")
 def void_change_or_risk(request: Request, record_id: int, operator: str = "项目经理", reason: str = "作废误录备忘"):
     return request.app.state.container.commands.void_change_or_risk(record_id, operator=operator, reason=reason)
+
+
+@router.get("/projects/{project_id}/closeout-check")
+def get_project_closeout_check(request: Request, project_id: int, as_of: date | None = None):
+    return request.app.state.container.queries.get_project_closeout_check(project_id, as_of=as_of)
 
 
 @router.put("/projects/{project_id}/settlement")

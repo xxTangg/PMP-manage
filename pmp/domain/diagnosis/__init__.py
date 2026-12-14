@@ -5,6 +5,9 @@ from pmp.domain.diagnosis.common import (
     _collect_ledger_sources,
     _extract_owners,
 )
+from pmp.domain.diagnosis.completeness import (
+    evaluate_data_completeness,
+)
 from pmp.domain.diagnosis.data_gaps import (
     collect_data_gaps,
 )
@@ -32,4 +35,5 @@ __all__ = [
     "build_structured_findings",
     "collect_data_gaps",
     "compare_snapshots",
+    "evaluate_data_completeness",
 ]

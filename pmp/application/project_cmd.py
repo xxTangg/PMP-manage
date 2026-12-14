@@ -42,6 +42,8 @@ from pmp.domain.rules import (
     determine_scale_level,
     validate_not_sealed,
     validate_project_initiated,
+    evaluate_closeout_readiness,
+    validate_closeout_conditions,
     validate_status_transition,
 )
 from pmp.infra.database import Database, now_iso
@@ -147,7 +149,7 @@ class ProjectCommands:
             project_code=project_code,
             opportunity_code=str(payload.get("opportunity_code") or ""),
             contract_no=str(payload.get("contract_no") or ""),
-            initiation_basis=str(payload.get("initiation_basis") or ("生效合同" if desired_status == "已立项执行" else "")),
+            initiation_basis=str(payload.get("initiation_basis") or ""),
             name=name,
             customer_name=str(payload.get("customer_name") or ""),
             source=str(payload.get("source") or "集团外项目"),
@@ -191,6 +193,8 @@ class ProjectCommands:
                 raise KeyError(f"项目 ID {project_id} 不存在")
             operator = str(payload.get("operator") or existing.project_manager or "项目经理")
             updates = dict(payload)
+            if "status" in updates and updates["status"] and updates["status"] != existing.status:
+                raise RuleViolationError("RULE_STATE_TRANSITION", "请通过项目状态流转接口变更项目阶段/关闭状态，禁止绕过校验直接修改状态。")
             if "contract_amount" in updates and updates["contract_amount"] is not None:
                 amt = float(updates["contract_amount"])
                 updates["scale_level"] = determine_scale_level(amt)
@@ -233,7 +237,14 @@ class ProjectCommands:
             settlement = SettlementRepo.get(conn, project_id)
             ledgers = LedgerRepo.list_by_project(conn, project_id)
             scoped, _ = filter_ledgers_as_of(ledgers, date.today())
-            received = sum(row.amount for row in effective_ledgers_for_type(scoped, "回款到账")[0])
+            receipt_rows = effective_ledgers_for_type(scoped, "回款到账")[0]
+            received = round(sum(row.amount for row in receipt_rows), 2)
+            unreconciled = round(
+                sum(row.amount for row in receipt_rows if (row.reconciliation_status or "").strip() == "业务已到账待核销"),
+                2,
+            )
+            contracts = ContractRepo.list_by_project(conn, project_id)
+            evidences = EvidenceRepo.list_by_project(conn, project_id)
 
             validate_status_transition(
                 project=project,
@@ -242,6 +253,9 @@ class ProjectCommands:
                 has_baseline=baseline is not None,
                 settlement=settlement,
                 actual_received=received,
+                contracts=contracts,
+                unreconciled_received=unreconciled,
+                evidences=evidences,
             )
 
             updates: Dict[str, Any] = {"status": target_status}
@@ -257,7 +271,41 @@ class ProjectCommands:
                 action=f"TRANSITION_TO_{target_status}",
             )
             if target_status == "已关闭":
-                SettlementRepo.upsert(conn, project_id, {"closed_at": now_iso()}, operator=operator or "管理员", reason="完成项目关闭封口")
+                open_cases = [
+                    dict(r) for r in conn.execute(
+                        "SELECT id, case_no, title, category, alert_level, impact_amount, risk_status, owner FROM risk_cases WHERE project_id = ? AND case_status != '已办结'",
+                        (project_id,),
+                    ).fetchall()
+                ]
+                readiness = evaluate_closeout_readiness(
+                    project,
+                    settlement,
+                    received,
+                    contracts=contracts,
+                    unreconciled_received=unreconciled,
+                    open_cases=open_cases,
+                    evidences=evidences,
+                )
+                close_updates: Dict[str, Any] = {"closed_at": now_iso()}
+                if not readiness["can_normal_close"] and readiness["can_abnormal_close"]:
+                    close_updates.update({
+                        "abnormal_close_approver": (settlement.abnormal_close_approver if settlement and settlement.abnormal_close_approver else (operator or "专项审批人")),
+                        "abnormal_close_approved_at": (settlement.abnormal_close_approved_at if settlement and settlement.abnormal_close_approved_at else now_iso()),
+                        "abnormal_close_uncollected": readiness["uncollected_amount"],
+                        "abnormal_close_risk_snapshot": {
+                            "unresolved_risk_count": readiness["unresolved_risk_count"],
+                            "unresolved_risks": readiness["unresolved_risks"],
+                            "uncollected_amount": readiness["uncollected_amount"],
+                            "closed_by": operator or "管理员",
+                        },
+                    })
+                SettlementRepo.upsert(
+                    conn,
+                    project_id,
+                    close_updates,
+                    operator=operator or "管理员",
+                    reason="完成项目关闭封口（异常关闭保留未结风险与未收台账）" if (not readiness["can_normal_close"] and readiness["can_abnormal_close"]) else "完成项目关闭封口",
+                )
 
         return self.queries.get_project_detail(project_id)
 
@@ -469,8 +517,13 @@ class ProjectCommands:
                 f"台账类型「{entry_type}」不允许使用科目「{category}」（允许科目：{'、'.join(allowed_cats)}）。",
             )
         amount = float(payload.get("amount") or 0.0)
-        if amount <= 0:
+        allow_reversal = bool(payload.get("allow_reversal", False)) or (entry_type == "回款到账" and category == "退款/冲销")
+        if entry_type == "回款到账" and category == "退款/冲销" and amount > 0:
+            amount = -amount
+        if not allow_reversal and amount <= 0:
             raise RuleViolationError("RULE_INVALID_AMOUNT", "台账金额必须大于 0。")
+        if allow_reversal and amount == 0:
+            raise RuleViolationError("RULE_INVALID_AMOUNT", "退款/冲销金额不能为 0。")
 
         with self.db.transaction() as conn:
             project = ProjectRepo.get(conn, project_id)
@@ -507,6 +560,8 @@ class ProjectCommands:
                     operator=operator,
                     service_period=str(payload.get("service_period") or "").strip(),
                     reconciliation_status=recon_status,
+                    counterparty=str(payload.get("counterparty") or "").strip(),
+                    voucher_no=str(payload.get("voucher_no") or "").strip(),
                 ),
                 operator=operator,
             )
@@ -705,6 +760,31 @@ class ProjectCommands:
                 updates["final_revenue"] = recognized if recognized > 0 else project.contract_amount
             if "final_cost" not in updates or updates["final_cost"] is None:
                 updates["final_cost"] = sum(row.amount for row in effective_ledgers_for_type(scoped, "实际成本")[0])
+            receipt_rows = effective_ledgers_for_type(scoped, "回款到账")[0]
+            received_now = round(sum(row.amount for row in receipt_rows), 2)
+            contracts = ContractRepo.list_by_project(conn, project_id)
+            active_sum = round(
+                sum(float(c.amount or 0.0) for c in contracts if c.contract_type in ("主合同", "补充协议") and c.status != "已终止"),
+                2,
+            )
+            eff_contract = active_sum if active_sum > 0 else round(float(project.contract_amount or 0.0), 2)
+            uncollected_now = round(max(0.0, eff_contract - received_now), 2)
+            existing_s = SettlementRepo.get(conn, project_id)
+            claimed_cleared = bool(
+                updates.get("receivable_cleared", existing_s.receivable_cleared if existing_s else False)
+                or updates.get("finance_confirmed_cleared", getattr(existing_s, "finance_confirmed_cleared", False) if existing_s else False)
+            )
+            updates["reconciliation_diff_amount"] = uncollected_now if (claimed_cleared and uncollected_now > 0.01) else 0.0
+            if updates.get("finance_confirmed_cleared") and not updates.get("finance_confirmed_at"):
+                updates["finance_confirmed_at"] = now_iso()
+            if updates.get("finance_confirmed_cleared") and not updates.get("finance_confirmed_by"):
+                updates["finance_confirmed_by"] = operator
+            if updates.get("abnormal_close_approved") and not updates.get("abnormal_close_approved_at"):
+                updates["abnormal_close_approved_at"] = now_iso()
+            if updates.get("abnormal_close_approved") and not updates.get("abnormal_close_approver"):
+                updates["abnormal_close_approver"] = operator
+            if updates.get("abnormal_close_approved"):
+                updates["abnormal_close_uncollected"] = uncollected_now
 
             SettlementRepo.upsert(conn, project_id, updates, operator=operator, reason=str(updates.get("reason") or "更新验收、决算与归档信息"))
         return self.queries.get_project_detail(project_id)

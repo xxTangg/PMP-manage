@@ -18,12 +18,12 @@ export async function renderProjectsList(switchView) {
   if (!q.toString()) state.projectsCache = rawItems;
 
   const activePreset = state.projectsPreset || "all";
-  const presetCounts = {
-    all: rawItems.length,
-    high_risk: rawItems.filter((x) => ["红", "橙"].includes(x.metrics.overall_alert_level)).length,
-    margin_alert: rawItems.filter((x) => Boolean(x.metrics.margin_alert)).length,
-    overdue: rawItems.filter((x) => Number((x.metrics.receivable && x.metrics.receivable.total_overdue_amount) || 0) > 0).length,
-    data_gap: rawItems.filter((x) => (x.data_gaps || []).length > 0 || x.metrics.overall_alert_level === "未评估").length,
+  const presetLabels = {
+    all: "全部项目",
+    high_risk: "红橙高风险",
+    margin_alert: "毛利异常",
+    overdue: "有逾期回款",
+    data_gap: "数据待补",
   };
 
   const filteredItems = rawItems.filter((x) => {
@@ -47,19 +47,6 @@ export async function renderProjectsList(switchView) {
   el.innerHTML = `
     <div class="page-stack projects-page">
       <section class="filter-panel" aria-label="项目台账筛选">
-        <div class="filter-bar filter-bar-spread" style="margin-bottom:10px;">
-          <div class="preset-chips" role="group" aria-label="快捷筛选">
-            ${[
-              ["all", `全部 (${presetCounts.all})`],
-              ["high_risk", `红橙高风险 (${presetCounts.high_risk})`],
-              ["margin_alert", `毛利异常 (${presetCounts.margin_alert})`],
-              ["overdue", `有逾期回款 (${presetCounts.overdue})`],
-              ["data_gap", `数据待补 (${presetCounts.data_gap})`],
-            ].map(([key, label]) => `<button type="button" class="preset-chip ${activePreset === key ? "active" : ""}" data-proj-preset="${key}" aria-pressed="${activePreset === key}">${label}</button>`).join("")}
-          </div>
-          <button type="button" class="btn btn-primary btn-sm" id="btn-projects-new">+ 新建项目</button>
-        </div>
-
         <div class="filter-grid">
           <div class="filter-field filter-field-wide">
             <label for="flt-keyword">项目关键词</label>
@@ -98,8 +85,11 @@ export async function renderProjectsList(switchView) {
 
       <section class="data-panel" aria-label="项目台账数据">
         <div class="data-panel-header">
-          <div class="data-panel-title">项目台账 <span class="count-badge">${totalItems}</span></div>
-          <div class="data-panel-caption">点击项目行进入项目体检工作区</div>
+          <div class="data-panel-title">项目台账 · ${esc(presetLabels[activePreset] || "全部项目")} <span class="count-badge">${totalItems}</span></div>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span class="data-panel-caption">点击项目行进入项目体检工作区</span>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-projects-new">+ 新建项目</button>
+          </div>
         </div>
         <div class="table-wrap">
           <table class="data-table projects-table" aria-label="项目台账列表">
@@ -155,6 +145,7 @@ export async function renderProjectsList(switchView) {
                     <td>
                       <div class="row-actions">
                         <button type="button" class="link-action" data-proj-anom="${p.id}">快览</button>
+                        ${gaps.length ? `<button type="button" class="link-action" data-proj-datacenter="${p.id}">补数</button>` : ""}
                       </div>
                     </td>
                   </tr>`;
@@ -178,23 +169,13 @@ export async function renderProjectsList(switchView) {
     if (typeof window.__pmpOpenNewProject === "function") window.__pmpOpenNewProject();
   });
 
-  el.querySelectorAll("[data-proj-preset]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.projectsPreset = btn.dataset.projPreset;
-      // 与风险等级下拉框互斥同步，避免产生无意义的空结果组合
-      if (state.projectsPreset === "high_risk" && state.filters.alert_level) {
-        state.filters.alert_level = "";
-      }
-      projectsPage = 1;
-      renderProjectsList(switchView);
-    });
-  });
-
   const bind = (id, key) => {
     document.getElementById(id).addEventListener("change", (e) => {
       state.filters[key] = e.target.value;
       if (key === "alert_level" && e.target.value && state.projectsPreset === "high_risk") {
-        state.projectsPreset = "all";
+        projectsPage = 1;
+        switchView("projects", null, { projectsPreset: "all" });
+        return;
       }
       projectsPage = 1;
       renderProjectsList(switchView);
@@ -233,10 +214,9 @@ export async function renderProjectsList(switchView) {
     if (projectsPage < totalPages) { projectsPage += 1; renderProjectsList(switchView); }
   });
   document.getElementById("btn-reset-filters").addEventListener("click", () => {
-    state.projectsPreset = "all";
     state.filters = { business_type: "", scale_level: "", status: "", alert_level: "", branch: "", keyword: "" };
     projectsPage = 1;
-    renderProjectsList(switchView);
+    switchView("projects", null, { projectsPreset: "all" });
   });
   document.getElementById("btn-print-projects").addEventListener("click", () => window.print());
   document.getElementById("btn-export-projects-csv").addEventListener("click", () => {
@@ -275,6 +255,21 @@ export async function renderProjectsList(switchView) {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       openAnomalyDrawer(btn.dataset.projAnom);
+    });
+  });
+  el.querySelectorAll("[data-proj-datacenter]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const pid = Number(btn.dataset.projDatacenter);
+      const hit = rawItems.find((x) => Number(x.project.id) === pid);
+      if (hit) {
+        state.importTargetProject = { id: pid, project_code: hit.project.project_code, name: hit.project.name };
+      }
+      switchView("imports", pid, {
+        importsSubTab: "overview",
+        fromView: "projects",
+        fromLabel: "项目台账",
+      });
     });
   });
 }

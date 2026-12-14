@@ -186,39 +186,206 @@ def validate_not_sealed(project: Project, action_name: str, settlement: Optional
             f"依据第50条：项目「{project.name}」已进入「{project.status}」封口状态，禁止执行「{action_name}」（如需补录决算日前历史业务，请先登记实际决算完成日）。",
         )
 
+def evaluate_closeout_readiness(
+    project: Project,
+    settlement: Optional[SettlementAndCloseout],
+    actual_received: float,
+    *,
+    contracts: Optional[List[Any]] = None,
+    unreconciled_received: float = 0.0,
+    open_cases: Optional[List[Dict[str, Any]]] = None,
+    evidences: Optional[List[EvidenceItem]] = None,
+) -> Dict[str, Any]:
+    """第10、50、51条：确定性项目关闭核验，严禁人工勾选直接覆盖流水事实。"""
+    active_income_contracts = [
+        c for c in (contracts or [])
+        if getattr(c, "contract_type", "") in ("主合同", "补充协议") and getattr(c, "status", "已生效") != "已终止"
+    ]
+    contract_sum = round(sum(float(getattr(c, "amount", 0.0) or 0.0) for c in active_income_contracts), 2)
+    effective_contract_amount = contract_sum if contract_sum > 0 else round(float(project.contract_amount or 0.0), 2)
+    received_val = round(float(actual_received or 0.0), 2)
+    uncollected_amount = round(max(0.0, effective_contract_amount - received_val), 2)
+    unreconciled_val = round(float(unreconciled_received or 0.0), 2)
+
+    if settlement is None:
+        return {
+            "can_normal_close": False,
+            "can_abnormal_close": False,
+            "effective_contract_amount": effective_contract_amount,
+            "actual_received": received_val,
+            "uncollected_amount": uncollected_amount,
+            "unreconciled_received": unreconciled_val,
+            "has_reconciliation_diff": False,
+            "reconciliation_diff_amount": 0.0,
+            "missing_items": ["缺少验收与决算单"],
+            "checks": [],
+            "unresolved_risks": list(open_cases or []),
+            "unresolved_risk_count": len(open_cases or []),
+            "policy_clause": "《销售项目管理办法》第10条、第50条、第51条",
+        }
+
+    # 验收核验（结合终验状态、日期与验收凭据）
+    final_acc_ok = (
+        settlement.final_acceptance_status == "已通过"
+        and _parse_date(settlement.final_acceptance_date) is not None
+    )
+    acc_evidences = [
+        e for e in (evidences or [])
+        if getattr(e, "check_key", "") == "final_acceptance" or "终验" in (getattr(e, "evidence_type", "") or "")
+    ]
+    acc_blocked_ev = [e for e in acc_evidences if getattr(e, "verification_status", "") == "确认未完成"]
+    if acc_blocked_ev:
+        final_acc_ok = False
+
+    settlement_ok = (
+        settlement.settlement_status == "已完成"
+        and _parse_date(settlement.settlement_completed_date) is not None
+    )
+
+    # 回款核验：绝不允许人工勾选 receivable_cleared 或 finance_confirmed_cleared 直接覆盖真实未收余额
+    claimed_cleared = bool(settlement.receivable_cleared or getattr(settlement, "finance_confirmed_cleared", False))
+    receivable_fact_ok = (effective_contract_amount <= 0 and received_val >= 0) or (
+        effective_contract_amount > 0 and received_val >= effective_contract_amount - 0.01
+    )
+    has_reconciliation_diff = bool(claimed_cleared and uncollected_amount > 0.01)
+    reconciliation_diff_amount = uncollected_amount if has_reconciliation_diff else 0.0
+    receivable_ok = receivable_fact_ok and unreconciled_val <= 0.01
+    archive_ok = bool(settlement.archive_completed)
+
+    missing_items: List[str] = []
+    if not final_acc_ok:
+        if acc_blocked_ev:
+            missing_items.append("客户正式验收凭据核验为未完成")
+        elif settlement.final_acceptance_status != "已通过":
+            missing_items.append("客户正式验收未通过")
+        else:
+            missing_items.append("缺少客户正式验收实际完成日期")
+    if not settlement_ok:
+        missing_items.append("缺项目决算报告或实际完成日")
+    if not receivable_fact_ok:
+        diff_hint = "（存在人工勾选已结清与系统流水差异，已进入差异核对）" if has_reconciliation_diff else ""
+        missing_items.append(
+            f"合同回款尚未结清（有效应收 {effective_contract_amount:,.2f}，实际到账 {received_val:,.2f}，未收余额 {uncollected_amount:,.2f}）{diff_hint}"
+        )
+    elif unreconciled_val > 0.01:
+        missing_items.append(f"存在业务已到账待核销金额 {unreconciled_val:,.2f}，请先完成财务核销")
+    if not archive_ok:
+        missing_items.append("决算归档清单未全部勾选完成")
+
+    checks = [
+        {
+            "key": "final_acceptance",
+            "label": "客户正式验收",
+            "passed": final_acc_ok,
+            "status": "已通过" if final_acc_ok else ("确认未完成" if acc_blocked_ev else settlement.final_acceptance_status),
+            "detail": f"终验日：{settlement.final_acceptance_date or '未登记'}",
+        },
+        {
+            "key": "settlement_report",
+            "label": "项目决算报告",
+            "passed": settlement_ok,
+            "status": "已完成" if settlement_ok else settlement.settlement_status,
+            "detail": f"决算日：{settlement.settlement_completed_date or '未登记'}",
+        },
+        {
+            "key": "receivable_cleared",
+            "label": "合同回款与财务核销",
+            "passed": receivable_ok,
+            "status": "差异待核对" if has_reconciliation_diff else ("已结清" if receivable_ok else "未收清"),
+            "detail": (
+                f"有效应收 {effective_contract_amount:,.2f} / 实收 {received_val:,.2f} / 未收 {uncollected_amount:,.2f}"
+                + (f" / 待核销 {unreconciled_val:,.2f}" if unreconciled_val > 0.01 else "")
+            ),
+        },
+        {
+            "key": "archive_completed",
+            "label": "决算资料归档",
+            "passed": archive_ok,
+            "status": "已完成" if archive_ok else "未完成",
+            "detail": f"归档日：{settlement.archive_completed_date or '未登记'}",
+        },
+    ]
+
+    unresolved = [c for c in (open_cases or []) if c.get("case_status") != "已办结"]
+    abnormal_ok = bool(settlement.abnormal_close_approved and (settlement.abnormal_close_reason or "").strip())
+    return {
+        "can_normal_close": len(missing_items) == 0,
+        "can_abnormal_close": abnormal_ok,
+        "effective_contract_amount": effective_contract_amount,
+        "actual_received": received_val,
+        "uncollected_amount": uncollected_amount,
+        "unreconciled_received": unreconciled_val,
+        "claimed_cleared": claimed_cleared,
+        "has_reconciliation_diff": has_reconciliation_diff,
+        "reconciliation_diff_amount": reconciliation_diff_amount,
+        "reconciliation_diff_reason": getattr(settlement, "reconciliation_diff_reason", ""),
+        "reconciliation_diff_evidence": getattr(settlement, "reconciliation_diff_evidence", ""),
+        "missing_items": missing_items,
+        "checks": checks,
+        "unresolved_risks": [
+            {
+                "id": c.get("id"),
+                "case_no": c.get("case_no"),
+                "title": c.get("title"),
+                "category": c.get("category"),
+                "alert_level": c.get("alert_level"),
+                "impact_amount": c.get("impact_amount"),
+                "risk_status": c.get("risk_status", "经营风险仍存在"),
+                "owner": c.get("owner"),
+            }
+            for c in unresolved
+        ],
+        "unresolved_risk_count": len(unresolved),
+        "abnormal_close": {
+            "approved": bool(settlement.abnormal_close_approved),
+            "reason": settlement.abnormal_close_reason,
+            "approver": getattr(settlement, "abnormal_close_approver", ""),
+            "approved_at": getattr(settlement, "abnormal_close_approved_at", ""),
+            "followup": getattr(settlement, "abnormal_close_followup", ""),
+            "uncollected_recorded": float(getattr(settlement, "abnormal_close_uncollected", 0.0) or uncollected_amount),
+        },
+        "policy_clause": "《销售项目管理办法》第10条、第50条、第51条",
+    }
+
+
 def validate_closeout_conditions(
     project: Project,
     settlement: Optional[SettlementAndCloseout],
     actual_received: float,
-) -> None:
+    *,
+    contracts: Optional[List[Any]] = None,
+    unreconciled_received: float = 0.0,
+    evidences: Optional[List[EvidenceItem]] = None,
+) -> Dict[str, Any]:
     """第五十一条 & 第十条：决算完成并全部回款方可正常关闭；异常关闭须履行专项/总经理办公会审批。"""
     if settlement is None:
         raise RuleViolationError("RULE_5_CLOSEOUT_MISSING", "缺少验收与决算单，无法执行项目关闭。")
 
-    receivable_ok = settlement.receivable_cleared or (
-        project.contract_amount > 0 and actual_received >= project.contract_amount - 0.01
+    readiness = evaluate_closeout_readiness(
+        project,
+        settlement,
+        actual_received,
+        contracts=contracts,
+        unreconciled_received=unreconciled_received,
+        evidences=evidences,
     )
-    missing_items: List[str] = []
-    if settlement.final_acceptance_status != "已通过":
-        missing_items.append("客户正式验收未通过")
-    if settlement.settlement_status != "已完成" or not _parse_date(settlement.settlement_completed_date):
-        missing_items.append("缺项目决算报告或实际完成日")
-    if not receivable_ok:
-        missing_items.append(
-            f"合同回款尚未结清（已回款 {actual_received:,.2f} / 合同额 {project.contract_amount:,.2f}）"
-        )
-    if not settlement.archive_completed:
-        missing_items.append("决算归档清单未全部勾选完成")
-
-    if missing_items:
-        if settlement.abnormal_close_approved and settlement.abnormal_close_reason.strip():
-            return
+    if not readiness["can_normal_close"]:
+        if readiness["can_abnormal_close"]:
+            return readiness
+        if readiness["has_reconciliation_diff"]:
+            raise RuleViolationError(
+                "RULE_5_RECEIVABLE_RECONCILIATION_DIFF",
+                f"财务/人工确认已结清但系统流水仍有未收余额 ¥{readiness['reconciliation_diff_amount']:,.2f}"
+                f"（有效合同应收 ¥{readiness['effective_contract_amount']:,.2f}，实际到账 ¥{readiness['actual_received']:,.2f}），"
+                "已拦截正常关闭并转入差异核对；请补齐回款流水/核销凭据，或按第10条履行异常关闭审批。",
+            )
         raise RuleViolationError(
             "RULE_5_CLOSEOUT_BLOCKED",
             "依据第51条，项目不满足正常关闭条件："
-            + "；".join(missing_items)
+            + "；".join(readiness["missing_items"])
             + "。如确需异常关闭（第10条），请勾选专项/总经理办公会审批标识并填写依据。",
         )
+    return readiness
 
 def validate_status_transition(
     project: Project,
@@ -227,6 +394,10 @@ def validate_status_transition(
     has_baseline: bool = False,
     settlement: Optional[SettlementAndCloseout] = None,
     actual_received: float = 0.0,
+    *,
+    contracts: Optional[List[Any]] = None,
+    unreconciled_received: float = 0.0,
+    evidences: Optional[List[EvidenceItem]] = None,
 ) -> None:
     if target_status == project.status:
         return
@@ -260,7 +431,14 @@ def validate_status_transition(
             )
 
     if target_status == "已关闭":
-        validate_closeout_conditions(project, settlement, actual_received)
+        validate_closeout_conditions(
+            project,
+            settlement,
+            actual_received,
+            contracts=contracts,
+            unreconciled_received=unreconciled_received,
+            evidences=evidences,
+        )
 
 def calculate_timesheet_allocation(hours: float, daily_rate: float) -> float:
     if hours <= 0 or hours > 24:

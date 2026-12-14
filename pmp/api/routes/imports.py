@@ -22,7 +22,8 @@ class ExcelParseRequest(BaseModel):
 class SheetConfigInput(BaseModel):
     sheet_name: str
     role: Literal["project_summary", "budget_cost", "cost_plan", "milestones", "revenue_ledger",
-                  "process_settlement", "payment_plan", "labor_allocation", "ledger", "contracts", "ignore"] = "ignore"
+                  "process_settlement", "payment_plan", "labor_allocation", "ledger", "contracts",
+                  "invoice_tracking", "ignore"] = "ignore"
     amount_unit: Optional[Literal["元", "万元"]] = None
     mapping: Dict[str, str] = Field(default_factory=dict)
 
@@ -57,8 +58,8 @@ def list_import_batches(request: Request, limit: int = 30):
 
 
 @router.get("/template")
-def download_sample_template(request: Request):
-    data = request.app.state.container.imports.build_sample_template_bytes()
+def download_sample_template(request: Request, scope: Literal["core", "full"] = "full"):
+    data = request.app.state.container.imports.build_sample_template_bytes(scope=scope)
     return Response(
         content=data,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -67,14 +68,14 @@ def download_sample_template(request: Request):
 
 
 @router.get("/grid/template")
-def get_grid_template(request: Request, include_sample: bool = False):
-    sheets = request.app.state.container.imports.get_template_grid(include_sample=include_sample)
+def get_grid_template(request: Request, include_sample: bool = False, scope: Literal["core", "full"] = "full"):
+    sheets = request.app.state.container.imports.get_template_grid(include_sample=include_sample, scope=scope)
     return {"sheets": sheets}
 
 
 @router.get("/projects/{project_id}/grid")
-def get_project_grid(request: Request, project_id: int):
-    return request.app.state.container.imports.get_project_grid(project_id)
+def get_project_grid(request: Request, project_id: int, scope: Literal["core", "full"] = "full"):
+    return request.app.state.container.imports.get_project_grid(project_id, scope=scope)
 
 
 @router.post("/parse-grid")

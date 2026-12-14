@@ -43,6 +43,43 @@ def collect_data_gaps(
             "impact_dimensions": ["成本风险"],
         })
 
+    if (cost_eval.get("period_plan") or {}).get("assessment_status") == "data_missing":
+        gaps.append({
+            "gap_key": "missing_period_cost_plan",
+            "severity": "中",
+            "field": "分期成本计划",
+            "message": "缺少分期/分月成本计划，无法判定同期成本是否受控。",
+            "impact_dimensions": ["同期成本风险"],
+        })
+
+    if cost_eval.get("actual_cost", 0) > 0 and not (project.initiation_basis or "").strip() and not (project.contract_no or "").strip():
+        gaps.append({
+            "gap_key": "missing_initiation_basis",
+            "severity": "高",
+            "field": "正式立项依据",
+            "message": "项目已有实际成本发生，但缺少正式立项依据（生效合同/中标通知书/委托函），状态为待核实。",
+            "impact_dimensions": ["立项合规", "流程前置"],
+        })
+
+    if schedule_eval.get("has_unverified_completions"):
+        gaps.append({
+            "gap_key": "unverified_milestone_completions",
+            "severity": "中",
+            "field": "里程碑完成日期与凭据",
+            "message": f"存在 {schedule_eval.get('missing_evidence_milestones_count', 0)} 个已标记完成但缺少实际完成日期/凭据的里程碑，不可直接判定进度正常。",
+            "impact_dimensions": ["进度风险", "验收凭据"],
+        })
+
+    if not cost_eval.get("has_invoice_records") and cost_eval.get("received_amount", 0) == 0 and cost_eval.get("has_contract"):
+        gaps.append({
+            "gap_key": "missing_invoice_records",
+            "severity": "低",
+            "field": "开票记录",
+            "message": "系统尚无开票记录数据，标记为数据不足（不直接认定未开票）。",
+            "impact_dimensions": ["开票流转", "回款归因"],
+            "informational": True,
+        })
+
     if not cost_eval.get("eac_reliable"):
         gaps.append({
             "gap_key": "missing_etc",

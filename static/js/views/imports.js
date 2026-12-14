@@ -1,4 +1,4 @@
-/** 视图：Excel 经营数据接入与在线表格编辑（支持 Ctrl+V 粘贴 / 上传 .xlsx / 载入已有项目微调 -> 核对与原地纠错 -> 生成体检快照） */
+/** 视图：数据中心（数据资产全景盘点 / 全表在线编表 / 批量导入 / 工时补录与归集） */
 
 import { alertBadge, api, esc, getOperator, refreshProjectsCache, toast } from "../api.js?v=3.9.0-pmap";
 import { state } from "../state.js?v=3.9.0-pmap";
@@ -12,6 +12,7 @@ const ROLE_LABELS = {
   revenue_ledger: "项目收入台账",
   process_settlement: "过程结算台账",
   labor_allocation: "人工分摊与工时核查",
+  invoice_tracking: "发票流转台账",
   ledger: "收支/成本/回款流水",
   contracts: "合同与补充协议",
   milestones: "关键里程碑计划",
@@ -74,7 +75,14 @@ const ROLE_FIELDS = {
   ledger: [
     ["project_code", "项目编号"], ["project_name", "项目名称"], ["entry_type", "台账类型"],
     ["category", "科目"], ["amount", "金额"], ["occurred_date", "发生日期"],
+    ["service_period", "业务归属期"], ["reconciliation_status", "核销状态"],
     ["payment_milestone", "对应回款节点"], ["description", "摘要"], accounting, contractRef,
+  ],
+  invoice_tracking: [
+    ["project_code", "项目编号"], ["project_name", "项目名称"], ["invoice_no", "发票号"],
+    ["payment_milestone", "对应回款节点"], ["invoice_date", "开票日期"], ["amount", "开票金额"],
+    ["customer_recipient", "客户接收人"], ["customer_flow_status", "客户流转状态"],
+    ["follow_up_owner", "跟进人"], ["status_updated_at", "状态更新日期"], ["note", "备注"],
   ],
   milestones: [
     ["stage", "阶段"], ["task_name", "任务名称"], ["owner", "责任人"],
@@ -95,11 +103,27 @@ const ROLE_FIELDS = {
   ],
 };
 
-let inputMode = "grid"; // grid(在线粘贴/编辑) | upload(上传.xlsx)
+const SUPPORTED_UPLOAD_SHEETS = [
+  ["项目经营总表", "附件 4 · 基础主档、合同额、目标毛利与总控指标"],
+  ["成本预算与实际", "附件 5/13 · 分科目预算基线与实际成本"],
+  ["分期成本计划", "附件 8 · 按月/按期成本预算计划"],
+  ["关键里程碑计划", "附件 6/11 · 里程碑计划日期与进度台账"],
+  ["回款计划与实收", "附件 15 · 回款节点、计划日与实收"],
+  ["合同与补充协议", "主合同、补充协议与分包合同清单"],
+  ["人工成本分摊", "附件 9/12 · 人员分摊、工时与双签状态"],
+  ["发票流转台账", "开票记录与客户财务审批流转卡点"],
+  ["过程结算台账", "附件 16 · 阶段申报、审定与审减金额"],
+  ["项目收入台账", "附件 14 · 阶段确认收入进度与金额"],
+  ["收支明细流水", "逐笔实际成本、现金支出、回款与借款流水"],
+];
+
+let inputMode = "overview"; // overview(数据全景) | grid(在线粘贴/编辑) | upload(上传.xlsx) | timesheet(工时)
+let overviewProjectId = null; // null 表示全公司总览
 let onlineGridSheets = null;
 let onlineGridFilename = "";
 let onlineEditorHandle = null;
 let loadedTargetProjectId = null;
+let loadedGridScope = "full";
 
 let currentDraft = null;
 let draftEditedSheets = {}; // { [sheetName]: any[][] } 仅记录用户在确认页原地修改过的 Sheet
@@ -118,15 +142,20 @@ function fileToBase64(file) {
   });
 }
 
+async function loadProjectIntoGrid(pid, scope = "full") {
+  const res = await api(`/api/imports/projects/${pid}/grid?scope=${scope}`);
+  onlineGridSheets = res.sheets;
+  onlineGridFilename = res.filename || "";
+  loadedTargetProjectId = pid;
+  loadedGridScope = scope;
+  state.importTargetProject = { id: pid, project_code: res.project_code, name: res.project_name };
+  return res;
+}
+
 async function ensureOnlineGridInitialized() {
-  // 若从单项目体检页定向跳转而来，自动加载该项目的最新 4 Sheet 数据
-  if (state.importTargetProject && loadedTargetProjectId !== state.importTargetProject.id) {
+  if (state.importTargetProject && (loadedTargetProjectId !== state.importTargetProject.id || !onlineGridSheets)) {
     try {
-      const res = await api(`/api/imports/projects/${state.importTargetProject.id}/grid`);
-      onlineGridSheets = res.sheets;
-      onlineGridFilename = res.filename || "";
-      loadedTargetProjectId = state.importTargetProject.id;
-      state.importsSubTab = "grid";
+      await loadProjectIntoGrid(state.importTargetProject.id, loadedGridScope || "full");
       return;
     } catch (err) {
       toast("加载项目表格失败：" + err.message, "err");
@@ -134,9 +163,10 @@ async function ensureOnlineGridInitialized() {
   }
   if (!onlineGridSheets) {
     try {
-      const tpl = await api("/api/imports/grid/template?include_sample=false");
+      const tpl = await api(`/api/imports/grid/template?include_sample=false&scope=full`);
       onlineGridSheets = tpl.sheets;
       onlineGridFilename = "";
+      loadedGridScope = "full";
     } catch {
       onlineGridSheets = {
         "项目经营总表": [["项目编号", "项目名称", "甲方单位", "合同金额(元)", "目标成本(元)", "累计实际成本", "剩余完工成本(ETC)", "统计日期"], ["", "", "", "", "", "", "", ""]],
@@ -145,39 +175,353 @@ async function ensureOnlineGridInitialized() {
   }
 }
 
+function buildSingleProjectOverviewHtml(detail) {
+  const p = detail.project;
+  const m = detail.metrics || {};
+  const bl = detail.current_baseline || {};
+  const gaps = detail.data_gaps || [];
+  const snapshots = detail.snapshots || [];
+  const ledgers = (detail.ledgers || []).filter((x) => !x.is_voided);
+  const costCatsCount = (m.cost_structure_variance || []).filter((x) => Number(x.budget || 0) > 0 || Number(x.actual || 0) > 0).length;
+  const msCount = (bl.milestones || []).length;
+  const payCount = ((m.receivable || {}).items || []).length;
+  const contractsCount = (detail.contracts || []).length;
+  const laborCount = (detail.labor_allocations || []).length;
+  const invCount = (detail.invoices || []).length;
+  const settProcCount = (detail.process_settlements || []).length;
+  const tsCount = (detail.timesheets || []).length;
+
+  const evList = detail.evidences || [];
+  const chgList = detail.changes_and_risks || [];
+  const clueList = detail.clues || [];
+  const settObj = detail.settlement || {};
+  const hasSettlementData = Boolean(
+    settObj.final_settlement_amount > 0 || settObj.pre_acceptance_date || settObj.final_acceptance_date || (settObj.profit_variance_reasons || []).length
+  );
+
+  const layer1Cards = [
+    {
+      title: "项目经营总表",
+      meta: "附件 4 · 主档、合同额、目标毛利、ETC",
+      ready: Boolean(m.contract_amount > 0),
+      countText: m.contract_amount > 0 ? `已建档 · 合同额 ${(m.contract_amount / 10000).toFixed(1)}万` : "待补基础指标",
+      action: "grid",
+      sheet: "项目经营总表",
+    },
+    {
+      title: "成本预算与实际",
+      meta: "附件 5/13 · 分科目预算与实际成本",
+      ready: costCatsCount > 0,
+      countText: costCatsCount > 0 ? `${costCatsCount} 个有效科目` : "暂未维护科目明细",
+      action: "grid",
+      sheet: "成本预算与实际",
+    },
+    {
+      title: "关键里程碑计划",
+      meta: "附件 6/11 · 里程碑计划与完成状态",
+      ready: msCount > 0,
+      countText: msCount > 0 ? `${msCount} 个里程碑` : "暂未设置里程碑",
+      action: "grid",
+      sheet: "关键里程碑计划",
+    },
+    {
+      title: "回款计划与实收",
+      meta: "附件 15 · 合同付款节点与到账核销",
+      ready: payCount > 0,
+      countText: payCount > 0 ? `${payCount} 个回款节点` : "暂未配置回款计划",
+      action: "grid",
+      sheet: "回款计划与实收",
+    },
+    {
+      title: "合同与补充协议",
+      meta: "多合同拆分与分包合同清单",
+      ready: contractsCount > 0,
+      countText: contractsCount > 0 ? `${contractsCount} 份合同记录` : "未单独导入合同清单",
+      action: "grid",
+      sheet: "合同与补充协议",
+    },
+    {
+      title: "人工成本分摊（附件 9）",
+      meta: "人员分摊比例、工时与双签状态",
+      ready: laborCount > 0,
+      countText: laborCount > 0 ? `${laborCount} 条分摊明细` : "未导入附件 9 分摊表",
+      action: "grid",
+      sheet: "人工成本分摊",
+    },
+    {
+      title: "发票流转台账",
+      meta: "开票号、客户接收人及审批卡点",
+      ready: invCount > 0,
+      countText: invCount > 0 ? `${invCount} 张追踪发票` : "暂无发票流转追踪",
+      action: "grid",
+      sheet: "发票流转台账",
+    },
+    {
+      title: "过程结算台账（附件 16）",
+      meta: "阶段申报、审定与审减金额",
+      ready: settProcCount > 0,
+      countText: settProcCount > 0 ? `${settProcCount} 条过程结算` : "暂无过程结算记录",
+      action: "grid",
+      sheet: "过程结算台账",
+    },
+    {
+      title: "收支明细流水",
+      meta: "逐笔成本、现金支出、回款与借款",
+      ready: ledgers.length > 0,
+      countText: ledgers.length > 0 ? `${ledgers.length} 笔有效流水` : "暂无逐笔流水",
+      action: "grid",
+      sheet: "收支明细流水",
+    },
+    {
+      title: "零星工时台账（附件 12）",
+      meta: "周工时填报、审核与成本归集",
+      ready: tsCount > 0,
+      countText: tsCount > 0 ? `${tsCount} 条工时记录` : "暂无零星工时记录",
+      action: "timesheet",
+      sheet: "",
+    },
+  ];
+
+  const layer2Cards = [
+    {
+      title: "阶段验收与过程凭据",
+      meta: "流程卡点核验、附件上传与双签凭据",
+      ready: evList.length > 0,
+      countText: evList.length > 0 ? `${evList.length} 项核验凭据` : "待补流程凭据",
+      detailTab: "process",
+    },
+    {
+      title: "变更申请与风险整改",
+      meta: "附件 10 变更审批及督办闭环",
+      ready: chgList.length > 0,
+      countText: chgList.length > 0 ? `${chgList.length} 条变更/风险记录` : "暂无登记记录",
+      detailTab: "issues",
+    },
+    {
+      title: "会议纪要与 AI 线索",
+      meta: "非结构化材料抽取与人工复核采纳",
+      ready: clueList.length > 0,
+      countText: clueList.length > 0 ? `${clueList.length} 条业务线索` : "暂未抽取文本线索",
+      detailTab: "issues",
+    },
+    {
+      title: "验收与决算复盘",
+      meta: "附件 17 初验/终验日期与利润偏差归因",
+      ready: hasSettlementData,
+      countText: hasSettlementData ? "已填报验收/决算" : "待填验收/决算信息",
+      detailTab: "settlement",
+    },
+  ];
+
+  return `
+    <div class="page-stack">
+      <div class="banner banner-blue" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+        <div>
+          <strong>[${esc(p.project_code || "未编号")}] ${esc(p.name)}</strong>
+          <span class="muted" style="margin-left:8px;">状态：${esc(p.status)} · 截止日：${esc(m.as_of_date || "—")} · 历史快照：${snapshots.length} 期 · 待补缺口：${gaps.length} 项</span>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-ov-upload">批量上传 .xlsx 补齐</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-ov-goto-detail">进入项目工作区</button>
+        </div>
+      </div>
+
+      <section class="data-panel">
+        <div class="data-panel-header">
+          <div>
+            <div class="data-panel-title">一、经营台账与结构化主数据（主入口：数据中心）</div>
+            <div class="data-panel-caption">支持全套 9 表在线粘贴/改表与 Excel 批量导入；系统规则体检、归因树与 AI 研判均汇总读取下列台账</div>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" data-ov-grid-sheet="项目经营总表">在线编表（载入全套 9 表）</button>
+        </div>
+        <div class="panel-body">
+          <div class="dc-asset-grid">
+            ${layer1Cards.map((c) => `
+              <div class="dc-asset-card ${c.ready ? "is-ready" : "is-missing"}">
+                <div class="dc-asset-top">
+                  <div>
+                    <div class="dc-asset-title">${esc(c.title)}</div>
+                    <div class="dc-asset-meta">${esc(c.meta)}</div>
+                  </div>
+                  <span class="badge ${c.ready ? "badge-ok" : "badge-黄"}">${c.ready ? "已有数据" : "待补充"}</span>
+                </div>
+                <div class="dc-asset-foot">
+                  <span class="dc-asset-count">${esc(c.countText)}</span>
+                  ${c.action === "timesheet"
+                    ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-ov-goto-timesheet">去工时补录</button>`
+                    : `<button type="button" class="btn btn-secondary btn-sm" data-ov-grid-sheet="${esc(c.sheet)}">在线改表</button>`}
+                </div>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      </section>
+
+      <section class="data-panel">
+        <div class="data-panel-header">
+          <div>
+            <div class="data-panel-title">二、业务过程、审批与文本留痕（主入口：项目工作区）</div>
+            <div class="data-panel-caption">涉及流程凭据核验、审批状态流转、会议纪要线索与决算评审，数据中心仅盘点齐备度并直达对应页签</div>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div class="dc-asset-grid dc-asset-grid-4">
+            ${layer2Cards.map((c) => `
+              <div class="dc-asset-card ${c.ready ? "is-ready" : ""}">
+                <div class="dc-asset-top">
+                  <div>
+                    <div class="dc-asset-title">${esc(c.title)}</div>
+                    <div class="dc-asset-meta">${esc(c.meta)}</div>
+                  </div>
+                  <span class="badge ${c.ready ? "badge-ok" : "badge-status"}">${c.ready ? "已留痕" : "暂无"}</span>
+                </div>
+                <div class="dc-asset-foot">
+                  <span class="dc-asset-count">${esc(c.countText)}</span>
+                  <button type="button" class="btn btn-ghost btn-sm" data-ov-detail-tab="${esc(c.detailTab)}">去工作区维护</button>
+                </div>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      </section>
+
+      ${gaps.length ? `
+        <section class="data-panel">
+          <div class="data-panel-header">
+            <div class="data-panel-title">三、当前数据完整性提醒（${gaps.length} 项）</div>
+          </div>
+          <div class="panel-body">
+            <ul class="detail-list" style="margin:0;">
+              ${gaps.map((g) => `<li>${esc(g)}</li>`).join("")}
+            </ul>
+          </div>
+        </section>
+      ` : ""}
+    </div>
+  `;
+}
+
+function buildPortfolioOverviewHtml(projects) {
+  const total = projects.length;
+  const gapProjs = projects.filter((x) => (x.data_gaps || []).length > 0).length;
+  const assessedProjs = total - projects.filter((x) => x.metrics?.overall_alert_level === "未评估").length;
+  return `
+    <div class="page-stack">
+      <div class="kpi-grid kpi-grid-flush">
+        <div class="kpi-card"><span class="kpi-label">在管项目总数</span><strong class="kpi-value">${total}</strong><span class="kpi-sub">已纳入数据中心盘点</span></div>
+        <div class="kpi-card"><span class="kpi-label">可完整评估项目</span><strong class="kpi-value">${assessedProjs}</strong><span class="kpi-sub">核心四表齐备可算预警</span></div>
+        <div class="kpi-card"><span class="kpi-label">存在数据缺口项目</span><strong class="kpi-value ${gapProjs > 0 ? "text-orange" : ""}">${gapProjs}</strong><span class="kpi-sub">可在右侧一键看全景或在线补数</span></div>
+      </div>
+
+      <section class="data-panel">
+        <div class="data-panel-header">
+          <div>
+            <div class="data-panel-title">全公司项目数据齐备度台账</div>
+            <div class="data-panel-caption">选择具体项目查看 14 类数据资产全景（9 表经营台账 + 工时 + 4 类过程留痕），或直接进入在线改表</div>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>项目名称 / 编号</th>
+                <th>预警等级</th>
+                <th>数据截止日</th>
+                <th>数据完整度 / 缺口提示</th>
+                <th class="col-actions">数据维护操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${projects.length === 0 ? `<tr><td colspan="5" class="muted">暂无项目，请先在「在线粘贴 / 改表」或「批量上传」导入数据。</td></tr>` :
+                projects.map((item) => {
+                  const p = item.project;
+                  const m = item.metrics || {};
+                  const gaps = item.data_gaps || [];
+                  return `<tr>
+                    <td><strong>${esc(p.name)}</strong><div class="muted">${esc(p.project_code || "待编号")} · ${esc(p.project_manager || "—")} · ${esc(p.status)}</div></td>
+                    <td>${alertBadge(m.overall_alert_level)}</td>
+                    <td class="num">${esc(m.as_of_date || "—")}</td>
+                    <td>${gaps.length ? `<span class="badge badge-黄">缺 ${gaps.length} 项</span> <span class="muted" style="font-size:12px;">${esc(gaps.slice(0, 2).join("；"))}</span>` : `<span class="badge badge-ok">核心齐备</span>`}</td>
+                    <td>
+                      <div class="row-actions">
+                        <button type="button" class="btn btn-secondary btn-sm" data-ov-pick-proj="${p.id}">看数据全景</button>
+                        <button type="button" class="btn btn-primary btn-sm" data-ov-grid-proj="${p.id}">在线改表(9表)</button>
+                        <button type="button" class="btn btn-ghost btn-sm" data-ov-open-proj="${p.id}">工作区</button>
+                      </div>
+                    </td>
+                  </tr>`;
+                }).join("")}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  `;
+}
+
 export async function renderImportsView(switchView) {
   if (!state.projectsCache.length) {
     await refreshProjectsCache().catch(() => {});
   }
-  const activeMode = state.importsSubTab || inputMode || "grid";
+  const activeMode = state.importsSubTab || inputMode || "overview";
   inputMode = activeMode;
-  const [batchesRes] = await Promise.all([
-    activeMode === "timesheet" ? Promise.resolve({ items: [] }) : api("/api/imports/batches"),
-    activeMode === "timesheet" ? Promise.resolve() : ensureOnlineGridInitialized(),
+  if (state.importTargetProject) {
+    overviewProjectId = state.importTargetProject.id;
+  }
+
+  const [batchesRes, overviewDetail] = await Promise.all([
+    activeMode === "timesheet" || activeMode === "overview" ? Promise.resolve({ items: [] }) : api("/api/imports/batches"),
+    activeMode === "overview" && overviewProjectId
+      ? api(`/api/projects/${overviewProjectId}`).catch(() => null)
+      : Promise.resolve(null),
   ]);
+  if (activeMode === "grid") {
+    await ensureOnlineGridInitialized();
+  }
+
   const batches = batchesRes.items || [];
   const el = document.getElementById("view-imports");
 
   el.innerHTML = `
     <div class="page-stack">
       <div class="filter-bar filter-bar-spread">
-        <div class="seg-tabs" role="tablist" aria-label="数据更新方式">
+        <div class="seg-tabs" role="tablist" aria-label="数据中心功能分区">
+          <button type="button" class="seg-tab ${activeMode === "overview" ? "active" : ""}" role="tab" aria-selected="${activeMode === "overview"}" data-import-mode="overview">数据全景</button>
           <button type="button" class="seg-tab ${activeMode === "grid" ? "active" : ""}" role="tab" aria-selected="${activeMode === "grid"}" data-import-mode="grid">在线粘贴 / 改表</button>
-          <button type="button" class="seg-tab ${activeMode === "upload" ? "active" : ""}" role="tab" aria-selected="${activeMode === "upload"}" data-import-mode="upload">上传 .xlsx / .csv</button>
-          <button type="button" class="seg-tab ${activeMode === "timesheet" ? "active" : ""}" role="tab" aria-selected="${activeMode === "timesheet"}" data-import-mode="timesheet">零星工时补录</button>
+          <button type="button" class="seg-tab ${activeMode === "upload" ? "active" : ""}" role="tab" aria-selected="${activeMode === "upload"}" data-import-mode="upload">批量上传 .xlsx / .csv</button>
+          <button type="button" class="seg-tab ${activeMode === "timesheet" ? "active" : ""}" role="tab" aria-selected="${activeMode === "timesheet"}" data-import-mode="timesheet">工时补录与归集</button>
         </div>
-        ${activeMode !== "timesheet" ? `<a class="btn btn-secondary btn-sm" href="/api/imports/template" download>下载标准样例 .xlsx</a>` : ""}
+        ${activeMode !== "timesheet" ? `<a class="btn btn-secondary btn-sm" href="/api/imports/template?scope=full" download>下载全套模板 (9表)</a>` : ""}
       </div>
 
       ${activeMode === "timesheet" ? `<div id="imports-timesheet-host"></div>` : `
       <div class="meta-strip">
-        <span>操作路径：<strong>1. 直接粘贴 / 在线改表或上传 .xlsx / .csv</strong> → <strong>2. 核对口径与原地纠错</strong> → <strong>3. 生成体检并留存快照</strong></span>
+        <span>权责分工：<strong>数据中心</strong>负责全部经营台账的批量导入、模板下载、在线改表与完整度盘点；<strong>审批流转、凭据核验、风险整改与决算评审</strong>请进入对应项目工作区操作。</span>
         <span>安全提示：请仅录入脱敏经营数据，严禁上传盖章扫描件。</span>
       </div>
 
+      ${activeMode === "overview" ? `
+        <section class="data-panel" aria-label="项目数据全景筛选">
+          <div class="data-panel-header">
+            <div>
+              <div class="data-panel-title">项目数据资产全景盘点</div>
+              <div class="data-panel-caption">看清单个项目当前到底已录哪些台账、还缺哪些表，以及每类数据的主入口在哪里</div>
+            </div>
+            <div class="panel-actions">
+              <select id="sel-overview-proj">
+                <option value="">— 全公司项目数据完整度总览 —</option>
+                ${state.projectsCache.map((x) => `<option value="${x.project.id}" ${Number(overviewProjectId) === Number(x.project.id) ? "selected" : ""}>[${esc(x.project.project_code || "未编号")}] ${esc(x.project.name)}</option>`).join("")}
+              </select>
+              ${overviewProjectId ? `<button type="button" class="btn btn-ghost btn-sm" id="btn-ov-reset-all">返回全公司总览</button>` : ""}
+            </div>
+          </div>
+        </section>
+        ${overviewDetail ? buildSingleProjectOverviewHtml(overviewDetail) : buildPortfolioOverviewHtml(state.projectsCache)}
+      ` : `
+
       ${state.importTargetProject ? `
         <div class="banner banner-blue">
-          <span>定向更新上下文：已为项目 <strong>[${esc(state.importTargetProject.project_code || "未编号")}] ${esc(state.importTargetProject.name)}</strong> 自动载入当前经营数据，修改后提交即可生成新一期快照。</span>
+          <span>定向更新上下文：已为项目 <strong>[${esc(state.importTargetProject.project_code || "未编号")}] ${esc(state.importTargetProject.name)}</strong> 自动载入当前经营数据（${loadedGridScope === "core" ? "核心 4 表" : "全套 9 表"}），修改后提交即可生成新一期快照。</span>
           <button type="button" class="btn btn-secondary btn-sm" id="btn-clear-import-target">清除定向</button>
         </div>
       ` : ""}
@@ -185,8 +529,8 @@ export async function renderImportsView(switchView) {
       <section class="data-panel" aria-label="数据接入工作台">
         <div class="data-panel-header">
           <div>
-            <div class="data-panel-title">${activeMode === "grid" ? "在线粘贴与表格编辑" : "上传 Excel / CSV 文件"}</div>
-            <div class="data-panel-caption">${activeMode === "grid" ? "支持从 Excel / WPS / 飞书直接 Ctrl+C → Ctrl+V 粘贴一整块数据，或载入已有项目在线微调" : "上传现有经营台账，系统自动识别字段口径并支持原地纠错"}</div>
+            <div class="data-panel-title">${activeMode === "grid" ? "在线粘贴与全表编辑（支持核心 4 表 / 全套 9 表）" : "批量上传 Excel / CSV 文件"}</div>
+            <div class="data-panel-caption">${activeMode === "grid" ? "支持从 Excel / WPS / 飞书直接 Ctrl+C → Ctrl+V 粘贴一整块数据，或载入已有项目在线微调；未填写的空白扩展表提交时会自动忽略" : "上传现有经营台账，系统自动识别 11 类制度工作表与字段口径并支持原地纠错"}</div>
           </div>
         </div>
 
@@ -198,8 +542,9 @@ export async function renderImportsView(switchView) {
                   <option value="">— 选择已有项目载入当前数据 —</option>
                   ${state.projectsCache.map((x) => `<option value="${x.project.id}" ${loadedTargetProjectId === x.project.id ? "selected" : ""}>[${esc(x.project.project_code || "未编号")}] ${esc(x.project.name)}</option>`).join("")}
                 </select>
-                <button type="button" class="btn btn-secondary btn-sm" id="btn-load-proj-grid">载入该项目数据</button>
-                <button type="button" class="btn btn-ghost btn-sm" id="btn-load-blank-grid">载入空白标准表</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-load-proj-grid">载入全部台账(9表)</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-load-proj-core">仅载入核心4表</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-load-blank-grid">载入空白全套模板</button>
                 <button type="button" class="btn btn-ghost btn-sm" id="btn-load-sample-grid">载入演示样例</button>
               </div>
               <button type="button" class="btn btn-primary" id="btn-parse-online-grid">解析在线表格并核对映射</button>
@@ -208,9 +553,18 @@ export async function renderImportsView(switchView) {
           </div>
         ` : `
           <div class="panel-body">
-            <div class="filter-bar">
-              <input type="file" id="inp-excel-file" accept=".xlsx,.csv" />
-              <button class="btn btn-primary" id="btn-parse-excel">解析并识别字段</button>
+            <div class="filter-bar filter-bar-spread">
+              <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+                <input type="file" id="inp-excel-file" accept=".xlsx,.csv" />
+                <button class="btn btn-primary" id="btn-parse-excel">解析并识别字段</button>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <a class="btn btn-secondary btn-sm" href="/api/imports/template?scope=full" download>下载全套 9 表样例 .xlsx</a>
+                <a class="btn btn-ghost btn-sm" href="/api/imports/template?scope=core" download>下载精简 4 表样例 .xlsx</a>
+              </div>
+            </div>
+            <div class="dc-chip-list" aria-label="支持自动识别的 11 类制度工作表">
+              ${SUPPORTED_UPLOAD_SHEETS.map(([name, desc]) => `<span class="dc-chip" title="${esc(desc)}"><strong>${esc(name)}</strong> · <span class="muted">${esc(desc)}</span></span>`).join("")}
             </div>
           </div>
         `}
@@ -245,6 +599,7 @@ export async function renderImportsView(switchView) {
         </div>
       </section>
       `}
+      `}
     </div>
   `;
 
@@ -261,7 +616,94 @@ export async function renderImportsView(switchView) {
 
   if (activeMode === "timesheet") {
     onlineEditorHandle = null;
-    await renderTimesheetView(document.getElementById("imports-timesheet-host"));
+    await renderTimesheetView(document.getElementById("imports-timesheet-host"), switchView);
+    return;
+  }
+
+  if (activeMode === "overview") {
+    onlineEditorHandle = null;
+    el.querySelector("#sel-overview-proj")?.addEventListener("change", (e) => {
+      const val = e.target.value;
+      overviewProjectId = val ? Number(val) : null;
+      if (overviewProjectId) {
+        const hit = state.projectsCache.find((x) => Number(x.project.id) === overviewProjectId);
+        if (hit) state.importTargetProject = { id: hit.project.id, project_code: hit.project.project_code, name: hit.project.name };
+      } else {
+        state.importTargetProject = null;
+      }
+      renderImportsView(switchView);
+    });
+    el.querySelector("#btn-ov-reset-all")?.addEventListener("click", () => {
+      overviewProjectId = null;
+      state.importTargetProject = null;
+      renderImportsView(switchView);
+    });
+    el.querySelector("#btn-ov-upload")?.addEventListener("click", () => {
+      switchView("imports", null, { importsSubTab: "upload", preserveReturn: true });
+    });
+    el.querySelector("#btn-ov-goto-detail")?.addEventListener("click", () => {
+      if (overviewProjectId) {
+        switchView("detail", overviewProjectId, { detailTab: "overview", fromView: "imports", fromLabel: "数据中心" });
+      }
+    });
+    el.querySelector("#btn-ov-goto-timesheet")?.addEventListener("click", () => {
+      switchView("imports", null, { importsSubTab: "timesheet", preserveReturn: true });
+    });
+    el.querySelectorAll("[data-ov-grid-sheet]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const pid = overviewProjectId;
+        const sheetName = btn.dataset.ovGridSheet || "";
+        try {
+          if (pid) await loadProjectIntoGrid(pid, "full");
+          switchView("imports", pid || null, {
+            importsSubTab: "grid",
+            importInitialSheet: sheetName,
+            preserveReturn: true,
+          });
+        } catch (err) {
+          toast(err.message, "err");
+        }
+      });
+    });
+    el.querySelectorAll("[data-ov-detail-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (!overviewProjectId) return;
+        switchView("detail", overviewProjectId, {
+          detailTab: btn.dataset.ovDetailTab,
+          fromView: "imports",
+          fromLabel: "数据中心",
+        });
+      });
+    });
+    el.querySelectorAll("[data-ov-pick-proj]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const pid = Number(btn.dataset.ovPickProj);
+        overviewProjectId = pid;
+        const hit = state.projectsCache.find((x) => Number(x.project.id) === pid);
+        if (hit) state.importTargetProject = { id: pid, project_code: hit.project.project_code, name: hit.project.name };
+        renderImportsView(switchView);
+      });
+    });
+    el.querySelectorAll("[data-ov-grid-proj]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const pid = Number(btn.dataset.ovGridProj);
+        try {
+          await loadProjectIntoGrid(pid, "full");
+          switchView("imports", pid, { importsSubTab: "grid", preserveReturn: true });
+        } catch (err) {
+          toast(err.message, "err");
+        }
+      });
+    });
+    el.querySelectorAll("[data-ov-open-proj]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        switchView("detail", Number(btn.dataset.ovOpenProj), {
+          detailTab: "overview",
+          fromView: "imports",
+          fromLabel: "数据中心",
+        });
+      });
+    });
     return;
   }
 
@@ -269,9 +711,12 @@ export async function renderImportsView(switchView) {
   if (activeMode === "grid") {
     const host = document.getElementById("online-sheet-editor-host");
     if (host) {
+      const initialSheet = state.importInitialSheet;
+      state.importInitialSheet = null;
       onlineEditorHandle = mountSheetEditor(host, {
         sheets: onlineGridSheets,
-        maxHeight: 340,
+        initialSheet,
+        maxHeight: 360,
         onChange: (updatedSheets) => {
           onlineGridSheets = updatedSheets;
         },
@@ -315,9 +760,10 @@ export async function renderImportsView(switchView) {
   }
 
   // 载入已有项目数据到在线表格
-  const btnLoadProj = document.getElementById("btn-load-proj-grid");
-  if (btnLoadProj) {
-    btnLoadProj.addEventListener("click", async () => {
+  const bindLoadProjectGrid = (btnId, scope) => {
+    const btn = document.getElementById(btnId);
+    if (!btn) return;
+    btn.addEventListener("click", async () => {
       const sel = document.getElementById("sel-load-proj-grid");
       const pid = Number(sel && sel.value);
       if (!pid) {
@@ -325,27 +771,27 @@ export async function renderImportsView(switchView) {
         return;
       }
       try {
-        const res = await api(`/api/imports/projects/${pid}/grid`);
-        onlineGridSheets = res.sheets;
-        onlineGridFilename = res.filename || "";
-        loadedTargetProjectId = pid;
-        toast(`已载入「${res.project_name}」的当前经营数据，修改后点击解析即可更新`);
+        const res = await loadProjectIntoGrid(pid, scope);
+        toast(`已载入「${res.project_name}」的${scope === "core" ? "核心 4 表" : "全套 9 表"}经营数据，修改后点击解析即可更新`);
         renderImportsView(switchView);
       } catch (err) {
         toast(err.message, "err");
       }
     });
-  }
+  };
+  bindLoadProjectGrid("btn-load-proj-grid", "full");
+  bindLoadProjectGrid("btn-load-proj-core", "core");
 
   const btnLoadBlank = document.getElementById("btn-load-blank-grid");
   if (btnLoadBlank) {
     btnLoadBlank.addEventListener("click", async () => {
       try {
-        const res = await api("/api/imports/grid/template?include_sample=false");
+        const res = await api("/api/imports/grid/template?include_sample=false&scope=full");
         onlineGridSheets = res.sheets;
         onlineGridFilename = "";
         loadedTargetProjectId = null;
-        toast("已重置为空白标准表，可直接 Ctrl+V 粘贴数据");
+        loadedGridScope = "full";
+        toast("已重置为空白全套 9 表模板，可直接 Ctrl+V 粘贴数据");
         renderImportsView(switchView);
       } catch (err) { toast(err.message, "err"); }
     });
@@ -355,11 +801,12 @@ export async function renderImportsView(switchView) {
   if (btnLoadSample) {
     btnLoadSample.addEventListener("click", async () => {
       try {
-        const res = await api("/api/imports/grid/template?include_sample=true");
+        const res = await api("/api/imports/grid/template?include_sample=true&scope=full");
         onlineGridSheets = res.sheets;
         onlineGridFilename = "演示样例_智慧能源管控平台.xlsx";
         loadedTargetProjectId = null;
-        toast("已载入演示样例数据，可修改任意单元格体验导入");
+        loadedGridScope = "full";
+        toast("已载入全套 9 表演示样例数据，可修改任意单元格体验导入");
         renderImportsView(switchView);
       } catch (err) { toast(err.message, "err"); }
     });

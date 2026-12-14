@@ -66,6 +66,7 @@ from pmp.domain.rules import (
     _parse_date,
     compute_overall_alert,
     effective_ledgers_for_type,
+    evaluate_closeout_readiness,
     evaluate_commercial_funnel,
     evaluate_cost_and_margin,
     evaluate_labor_crosscheck,
@@ -129,6 +130,12 @@ class ProjectViewsQueryMixin:
             invoices = InvoiceTrackingRepo.list_by_project(conn, project_id)
             field_defs = FieldDefRepo.list_all(conn, active_only=True)
             compiled_rules_map = CompiledRuleRepo.list_active_map(conn)
+            all_cases = [
+                dict(r) for r in conn.execute(
+                    "SELECT id, case_no, title, category, alert_level, impact_amount, risk_status, owner, case_status, recurrence_count FROM risk_cases WHERE project_id = ?",
+                    (project_id,),
+                ).fetchall()
+            ]
             audits = [a.to_dict() for a in AuditRepo.list(conn, project_id=project_id, limit=60)]
             snapshots = SnapshotRepo.list_by_project(conn, project_id, limit=20, as_of=as_of.isoformat() if as_of else "")
             src_summary: Dict[str, Any] = {}
@@ -173,6 +180,8 @@ class ProjectViewsQueryMixin:
             timesheets=ts_objs, clues=clues, invoices=invoices,
             program_group_consolidation=pg_consolidation,
             compiled_rules=compiled_rules_map,
+            all_baselines=baselines,
+            risk_cases=all_cases,
         )
         if as_of:
             timesheets = [row for row in timesheets if row["work_date"] <= as_of.isoformat()]
@@ -182,10 +191,21 @@ class ProjectViewsQueryMixin:
             baselines = [b for b in baselines if not b.source_meta.get("data_as_of")
                          or b.source_meta["data_as_of"] <= as_of.isoformat()]
         unsettled = [t for t in timesheets if t["review_status"] == "已审核" and not t["settled_to_ledger"]]
+        open_cases = [c for c in all_cases if c.get("case_status") != "已办结"]
+        closeout_check = evaluate_closeout_readiness(
+            project,
+            settlement,
+            summary["metrics"].get("received_amount", 0.0),
+            contracts=contracts,
+            unreconciled_received=(summary["metrics"].get("dual_profit_view", {}).get("receivable_reconciliation", {}).get("business_reported_unreconciled", 0.0)),
+            open_cases=open_cases,
+            evidences=evidences,
+        )
 
         return {
             **summary,
             **build_project_causal_view(summary),
+            "closeout_check": closeout_check,
             "baselines": [b.to_dict() for b in baselines],
             "snapshots": [s.to_dict() for s in snapshots],
             "timesheets": timesheets,
@@ -484,6 +504,129 @@ class ProjectViewsQueryMixin:
             "findings": detail["findings"],
             "data_gaps": detail["data_gaps"],
             "forecast": forecast,
+        }
+
+    def get_project_cost_trace(self, project_id: int, as_of: Optional[date] = None) -> Dict[str, Any]:
+        """成本形成与逐层追溯：总成本 -> 科目 -> 当期偏差 -> 逐笔明细 -> 供应商/合同/人员工时 -> 确认状态与数据缺口。"""
+        detail = self.get_project_detail(project_id, as_of=as_of)
+        p = detail["project"]
+        m = detail["metrics"]
+        ledgers = detail.get("ledgers") or []
+        cost_rows = [l for l in ledgers if l.get("entry_type") == "实际成本"]
+        cash_rows = [l for l in ledgers if l.get("entry_type") in ("现金支出", "分包借款", "借款冲抵")]
+        contracts = detail.get("contracts") or []
+        contract_map = {c["id"]: c for c in contracts if c.get("id") is not None}
+        timesheets = detail.get("timesheets") or []
+        labor_allocs = detail.get("labor_allocations") or []
+
+        by_cat: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        for row in cost_rows:
+            cid = row.get("contract_id")
+            cinfo = contract_map.get(cid) if cid else None
+            acct_status = row.get("accounting_status") or (
+                "财务已入账" if row.get("data_source_trust") == "财资部确认" else "已发生未入账"
+            )
+            by_cat[row.get("category") or "其他未归类成本"].append({
+                "id": row.get("id"),
+                "occurred_date": row.get("occurred_date"),
+                "service_period": row.get("service_period") or str(row.get("occurred_date") or "")[:7],
+                "amount": float(row.get("amount") or 0.0),
+                "accounting_status": acct_status,
+                "data_source_trust": row.get("data_source_trust") or "填报数据",
+                "counterparty": row.get("counterparty") or (cinfo.get("counterparty") if cinfo else "") or "待补充",
+                "contract_no": cinfo.get("contract_no") if cinfo else "",
+                "voucher_no": row.get("voucher_no") or row.get("source_ref") or "待补充凭据",
+                "description": row.get("description") or "",
+            })
+
+        categories_drilldown = []
+        for item in m.get("cost_structure_variance") or []:
+            cat = item["category"]
+            rows = sorted(by_cat.get(cat, []), key=lambda x: x["occurred_date"] or "", reverse=True)
+            booked = round(sum(r["amount"] for r in rows if r["accounting_status"] == "财务已入账"), 2)
+            unbooked = round(sum(r["amount"] for r in rows if r["accounting_status"] != "财务已入账"), 2)
+            categories_drilldown.append({
+                **item,
+                "financial_booked_amount": booked,
+                "incurred_unbooked_amount": unbooked,
+                "entry_count": len(rows),
+                "entries": rows,
+            })
+
+        sub_contracts = [c for c in contracts if c.get("contract_type") == "分包合同"]
+        procurement_subcontract_trace = []
+        for sc in sub_contracts:
+            cid = sc.get("id")
+            paid = round(sum(
+                float(r.get("amount") or 0.0) for r in cash_rows
+                if r.get("entry_type") == "现金支出" and (r.get("contract_id") == cid or (sc.get("counterparty") and sc.get("counterparty") == r.get("counterparty")))
+            ), 2)
+            booked_cost = round(sum(
+                float(r.get("amount") or 0.0) for r in cost_rows
+                if r.get("contract_id") == cid
+            ), 2)
+            amt = float(sc.get("amount") or 0.0)
+            procurement_subcontract_trace.append({
+                "contract_id": cid,
+                "contract_no": sc.get("contract_no"),
+                "supplier": sc.get("counterparty") or "待补充供应商",
+                "title": sc.get("title"),
+                "contract_amount": amt,
+                "booked_cost_amount": booked_cost,
+                "paid_amount": paid,
+                "unpaid_amount": round(max(0.0, amt - paid), 2),
+                "payment_terms": sc.get("payment_terms_summary") or "按客户回款比例背靠背支付",
+                "status": sc.get("status"),
+            })
+
+        labor_crosscheck = m.get("labor_crosscheck") or {}
+        labor_trace = {
+            "timesheet_count": len(timesheets),
+            "approved_count": sum(1 for t in timesheets if t.get("review_status") == "已审核"),
+            "settled_count": sum(1 for t in timesheets if t.get("settled_to_ledger")),
+            "pending_allocation_amount": detail.get("pending_labor_allocation", 0.0),
+            "pending_allocation_count": detail.get("pending_labor_count", 0),
+            "timesheets": timesheets[:60],
+            "labor_allocations": labor_allocs[:60],
+            "crosscheck": labor_crosscheck,
+        }
+
+        missing_access_needs = []
+        if not any(r.get("counterparty") and r.get("counterparty") != "待补充" for cat in categories_drilldown for r in cat["entries"]):
+            missing_access_needs.append({"item": "供应商/往来方明细", "template": "附件13成本台账可选列（counterparty）", "note": "当前流水未登记具体供应商，需在数据中心或单笔补录中补充，不模拟数据。"})
+        if not any(r.get("voucher_no") and r.get("voucher_no") != "待补充凭据" for cat in categories_drilldown for r in cat["entries"]):
+            missing_access_needs.append({"item": "财务凭证号/原始单据号", "template": "附件13成本台账可选列（voucher_no）", "note": "用于核对财务ERP已入账成本凭证。"})
+        if not sub_contracts and float((m.get("cost_breakdown") or {}).get("外协服务费", 0.0) or 0.0) > 0:
+            missing_access_needs.append({"item": "分包/采购合同台账", "template": "合同台账（分包合同类型）", "note": "已发生外协费用但尚未录入分包合同付款条件与供应商。"})
+
+        return {
+            "project_id": project_id,
+            "project_code": p.get("project_code") or "待编号",
+            "project_name": p.get("name"),
+            "as_of_date": m.get("as_of_date"),
+            "summary": {
+                "actual_cost": m.get("actual_cost", 0.0),
+                "target_cost": m.get("target_cost", 0.0),
+                "original_target_cost": m.get("original_target_cost", 0.0),
+                "financial_booked_cost": (m.get("dual_profit_view") or {}).get("cost_states", {}).get("financial_booked_cost", 0.0),
+                "incurred_unbooked_cost": (m.get("dual_profit_view") or {}).get("cost_states", {}).get("incurred_unbooked_cost", 0.0),
+                "period_plan": m.get("period_plan") or {},
+            },
+            "categories": categories_drilldown,
+            "labor_trace": labor_trace,
+            "procurement_subcontract_trace": procurement_subcontract_trace,
+            "subcontract_loan": m.get("subcontract_loan") or {},
+            "missing_access_needs": missing_access_needs,
+        }
+
+    def get_project_closeout_check(self, project_id: int, as_of: Optional[date] = None) -> Dict[str, Any]:
+        detail = self.get_project_detail(project_id, as_of=as_of)
+        return {
+            "project_id": project_id,
+            "project_name": detail["project"]["name"],
+            "project_status": detail["project"]["status"],
+            "as_of_date": detail["metrics"]["as_of_date"],
+            **detail["closeout_check"],
         }
 
     def get_latest_ai_triage(self, project_id: int) -> Optional[Dict[str, Any]]:

@@ -1,9 +1,33 @@
 services:
+  pmp-neo4j:
+    image: neo4j:5.26-community
+    container_name: pmp-neo4j
+    ports:
+      - "${PMP_NEO4J_HTTP_PORT:-17474}:7474"
+      - "${PMP_NEO4J_BOLT_PORT:-17687}:7687"
+    volumes:
+      - ./data/neo4j:/data
+    environment:
+      - NEO4J_AUTH=${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD:-pmp_neo4j_2026}
+      - NEO4J_server_memory_heap_initial__size=256m
+      - NEO4J_server_memory_heap_max__size=512m
+      - NEO4J_server_memory_pagecache_size=256m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:7474 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+
   pmp-mvp:
     build:
       context: .
       dockerfile: Dockerfile
     container_name: pmp-mvp
+    depends_on:
+      pmp-neo4j:
+        condition: service_healthy
     ports:
       - "${PMP_PORT:-8080}:8080"
     volumes:
@@ -13,6 +37,10 @@ services:
       - PMP_HOST=0.0.0.0
       - PMP_PORT=8080
       - PMP_DB_PATH=/app/data/pmp_lifecycle.db
+      - NEO4J_HTTP_URL=${NEO4J_HTTP_URL:-http://pmp-neo4j:7474}
+      - NEO4J_USER=${NEO4J_USER:-neo4j}
+      - NEO4J_PASSWORD=${NEO4J_PASSWORD:-pmp_neo4j_2026}
+      - NEO4J_DATABASE=${NEO4J_DATABASE:-neo4j}
       # 仅接入真实 DeepSeek 官方 API（在同目录 .env 文件中填入 DEEPSEEK_API_KEY 即可自动生效）
       - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
       - DEEPSEEK_BASE_URL=${DEEPSEEK_BASE_URL:-https://api.deepseek.com}

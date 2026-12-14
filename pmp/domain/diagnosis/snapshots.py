@@ -305,6 +305,44 @@ def compare_snapshots(
     else:
         overall_trend = "保持稳定"
 
+    # 四类跨期变化归因桶（严格区分：真实经营变化 / 数据补录变化 / 基线调整 / 核算口径或规则变化）
+    prev_est_profit = prev_m.get("estimated_gross_profit") if prev_m.get("estimated_margin_reliable") else None
+    curr_est_profit = curr_m.get("estimated_gross_profit") if curr_m.get("estimated_margin_reliable") else None
+    delta_est_profit = _delta(prev_est_profit, curr_est_profit)
+
+    real_ops_notes: List[str] = []
+    if abs(delta_actual) > 0.01:
+        real_ops_notes.append(f"实际发生成本变化 {delta_actual:+,.2f} 元")
+    if abs(delta_recv) > 0.01:
+        real_ops_notes.append(f"实际回款变化 {delta_recv:+,.2f} 元")
+    if abs(delta_rev) > 0.01:
+        real_ops_notes.append(f"确认收入变化 {delta_rev:+,.2f} 元")
+    if delta_ms_done != 0:
+        real_ops_notes.append(f"已完成里程碑变化 {delta_ms_done:+d} 个")
+
+    data_backfill_notes: List[str] = []
+    if prev_gap_keys != curr_gap_keys:
+        resolved_gaps = sorted(prev_gap_keys - curr_gap_keys)
+        added_gaps = sorted(curr_gap_keys - prev_gap_keys)
+        if resolved_gaps:
+            data_backfill_notes.append(f"本期补齐数据：{', '.join(resolved_gaps)}")
+        if added_gaps:
+            data_backfill_notes.append(f"本期新增数据缺口：{', '.join(added_gaps)}")
+
+    accounting_or_rule_notes: List[str] = []
+    if prev_rv and curr_rv and prev_rv != curr_rv:
+        accounting_or_rule_notes.append(f"规则版本变化：v{prev_rv} → v{curr_rv}")
+    if prev_scope != curr_scope:
+        accounting_or_rule_notes.append(f"金额统计口径变化：{prev_scope} → {curr_scope}")
+
+    change_attribution_buckets = {
+        "real_operational_changes": real_ops_notes,
+        "data_backfill_changes": data_backfill_notes,
+        "baseline_adjustments": baseline_flags,
+        "accounting_or_rule_changes": accounting_or_rule_notes,
+        "estimated_profit_delta": delta_est_profit,
+    }
+
     return {
         "comparable": comparable,
         "prev_snapshot_id": prev_snap.get("id"),
@@ -319,10 +357,12 @@ def compare_snapshots(
         "budget_only_raised": budget_only_raised,
         "schedule_only_extended": schedule_only_extended,
         "cost_with_progress_notes": cost_with_progress_notes,
+        "change_attribution_buckets": change_attribution_buckets,
         "metric_deltas": {
             "actual_cost": {"prev": prev_actual, "curr": curr_actual, "delta": delta_actual},
             "target_cost": {"prev": prev_target, "curr": curr_target, "delta": delta_target},
             "eac_cost": {"prev": prev_eac, "curr": curr_eac, "delta": delta_eac},
+            "estimated_gross_profit": {"prev": prev_est_profit, "curr": curr_est_profit, "delta": delta_est_profit},
             "recognized_revenue": {"prev": prev_rev, "curr": curr_rev, "delta": delta_rev},
             "received_amount": {"prev": prev_recv, "curr": curr_recv, "delta": delta_recv},
             "overdue_amount": {"prev": prev_overdue, "curr": curr_overdue, "delta": delta_overdue},

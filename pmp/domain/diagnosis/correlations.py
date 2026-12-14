@@ -21,8 +21,11 @@ def build_cross_risk_correlations(
     process_eval: Optional[Dict[str, Any]] = None,
     changes_risks: Optional[List[Any]] = None,
     project: Optional[Any] = None,
+    invoices: Optional[List[Any]] = None,
+    latest_change: Optional[Dict[str, Any]] = None,
+    cases: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
-    """识别单项目五维跨链风险关联，严格区分「已确认阻塞」「待核实关联」与「历史参考」。"""
+    """识别单项目七大经营关联链，严格区分四档确定性层级（不以时间同时发生直接断定因果）。"""
     keys = {f["finding_key"] for f in findings}
     owners = _extract_owners(project)
     correlations: List[Dict[str, Any]] = []
@@ -51,7 +54,9 @@ def build_cross_risk_correlations(
             correlations.append({
                 "id": "chain:schedule_acceptance_receivable",
                 "category": "进度×验收×回款",
+                "relation_type": "交付延期与验收结算回款",
                 "certainty": "已确认阻塞",
+                "certainty_level": "已证实的因果关系",
                 "severity": "红",
                 "pattern": "前置验收未达成，直接阻塞合同回款",
                 "fact_a": fact_a,
@@ -79,7 +84,9 @@ def build_cross_risk_correlations(
             correlations.append({
                 "id": "chain:schedule_acceptance_receivable",
                 "category": "进度×验收×回款",
+                "relation_type": "交付延期与验收结算回款",
                 "certainty": "待核实关联",
+                "certainty_level": "有业务依据的关联关系" if (has_schedule and overdue_amt > 0) else "需要进一步核实的假设",
                 "severity": "红" if overdue_amt >= 500_000 else "橙",
                 "pattern": "进度滞后与回款逾期并存",
                 "fact_a": fact_a,
@@ -135,7 +142,9 @@ def build_cross_risk_correlations(
         correlations.append({
             "id": "chain:schedule_change_cost",
             "category": "进度×变更×成本",
+            "relation_type": "范围变更与成本工期利润",
             "certainty": "待核实关联",
+            "certainty_level": "有业务依据的关联关系" if (pending_changes or has_unapproved_drift) else "可能存在的原因",
             "severity": "红" if is_red else "橙",
             "pattern": "成本超支与进度/未闭环变更并存" if pending_changes else "成本超支与进度滞后并存",
             "fact_a": fact_a,
@@ -170,7 +179,9 @@ def build_cross_risk_correlations(
         correlations.append({
             "id": "chain:receivable_loan_cashflow",
             "category": "回款×分包×现金流",
+            "relation_type": "采购付款与项目现金流",
             "certainty": "待核实关联",
+            "certainty_level": "有业务依据的关联关系",
             "severity": "红" if is_red else "橙",
             "pattern": "回款滞后与分包垫资压力叠加",
             "fact_a": fact_a,
@@ -214,7 +225,9 @@ def build_cross_risk_correlations(
             correlations.append({
                 "id": "chain:process_profit_distortion",
                 "category": "流程×财务口径",
+                "relation_type": "流程缺项与财务口径",
                 "certainty": "已确认阻塞",
+                "certainty_level": "已证实的因果关系",
                 "severity": "红",
                 "pattern": "流程倒挂与经营账面口径失真",
                 "fact_a": fact_a,
@@ -237,7 +250,9 @@ def build_cross_risk_correlations(
             correlations.append({
                 "id": "chain:process_profit_distortion",
                 "category": "流程×财务口径",
+                "relation_type": "流程缺项与财务口径",
                 "certainty": "待核实关联",
+                "certainty_level": "有业务依据的关联关系",
                 "severity": "橙" if unbooked_cost >= 100_000 or abs(profit_gap) >= 200_000 else "黄",
                 "pattern": "未入账成本/未双签导致账面利润口径偏差",
                 "fact_a": fact_a,
@@ -249,6 +264,200 @@ def build_cross_risk_correlations(
                 "impact_label": f"未入账 {_fmt_wan(unbooked_cost)}",
                 "policy_clause": "第29、36条 · 附件9",
                 "owner": f"{owners['pm']} / 财资部",
+                "related_projects": [],
+            })
+
+    # 链 5：进度延期 × 人工成本增加关联
+    cost_cats = {c.get("category"): c for c in (cost_eval.get("cost_structure_variance") or [])}
+    labor_cat_names = ("自有员工成本", "劳务派遣成本", "人工成本", "人工费用")
+    labor_actual = round(sum(float((cost_cats.get(n) or {}).get("actual", 0.0) or 0.0) for n in labor_cat_names), 2)
+    labor_budget = round(sum(float((cost_cats.get(n) or {}).get("budget", 0.0) or 0.0) for n in labor_cat_names), 2)
+    labor_var = round(sum(float((cost_cats.get(n) or {}).get("variance", 0.0) or 0.0) for n in labor_cat_names), 2)
+    labor_check = cost_eval.get("labor_crosscheck") or {}
+    if has_schedule and (labor_var > 0 or bool(labor_check.get("has_warning"))):
+        delay_days = int(schedule_eval.get("max_milestone_delay_days", 0) or 0)
+        delay_pct = float(schedule_eval.get("delay_ratio_pct", 0.0) or 0.0)
+        fact_a = f"进度存在延期（总体偏差 {delay_pct:+.1f}%，关键里程碑最长延期 {delay_days} 天）"
+        fact_b = (
+            f"人工费用超预算 {_fmt_wan(labor_var)}（实际 {_fmt_wan(labor_actual)} / 预算 {_fmt_wan(labor_budget)}）"
+            if labor_var > 0
+            else f"工时与账面人工成本核对存在差异（{labor_check.get('summary') or '待核对'}）"
+        )
+        correlations.append({
+            "id": "chain:schedule_labor_cost",
+            "category": "进度×人工成本",
+            "relation_type": "进度延期与人工成本增加",
+            "certainty": "待核实关联",
+            "certainty_level": "有业务依据的关联关系" if labor_var > 0 else "可能存在的原因",
+            "severity": "橙" if labor_var >= 100_000 else "黄",
+            "pattern": "进度延期与人工成本增长同期出现",
+            "fact_a": fact_a,
+            "fact_b": fact_b,
+            "confirmed_facts": f"已确认同现事实：{fact_a}，且{fact_b}。",
+            "hypothesis_to_verify": (
+                "有业务依据的关联分析（禁止仅凭时间同时发生断定因果）：工期拉长通常推高驻场人天消耗，"
+                "但也可能是返工、范围扩大或前端工时归集延迟在同月集中体现。"
+            ),
+            "verify_direction": "按月核对考勤工时、附件9双签台账与里程碑返工记录，区分纯工期拖延导致人天增加还是效率/范围问题。",
+            "impact_amount": round(max(labor_var, 0.0), 2),
+            "impact_label": f"人工偏差 {_fmt_wan(labor_var)}" if labor_var > 0 else "人工工时待核查",
+            "policy_clause": "第29、37、38条 · 附件9",
+            "owner": owners["pm"],
+            "related_projects": [],
+        })
+
+    # 链 6：工时投入 × 实际交付成果偏差
+    milestones = schedule_eval.get("milestones") or []
+    completed_ms = sum(1 for m in milestones if m.get("completed") and not m.get("completion_evidence_missing"))
+    total_ms = len(milestones)
+    completed_ratio = (completed_ms / total_ms * 100.0) if total_ms > 0 else 0.0
+    labor_burn_pct = (labor_actual / labor_budget * 100.0) if labor_budget > 0 else 0.0
+    actual_cost_val = float(cost_eval.get("actual_cost", 0.0) or 0.0)
+    target_cost_val = float(cost_eval.get("target_cost", 0.0) or 0.0)
+    cost_burn_pct = (actual_cost_val / target_cost_val * 100.0) if target_cost_val > 0 else 0.0
+    unverified_ms = bool(schedule_eval.get("has_unverified_completions"))
+    if ((labor_burn_pct >= 65.0 or cost_burn_pct >= 65.0) and total_ms > 0 and completed_ratio < 50.0) or unverified_ms:
+        fact_a = (
+            f"人工预算已消耗 {labor_burn_pct:.1f}%（{_fmt_wan(labor_actual)}）"
+            if labor_budget > 0
+            else f"总成本预算已消耗 {cost_burn_pct:.1f}%（{_fmt_wan(actual_cost_val)}）"
+        )
+        fact_b = (
+            f"有效完工里程碑仅 {completed_ms}/{total_ms} 项（{completed_ratio:.0f}%）"
+            + ("，且存在缺少实际完成日期/验收凭据的已标记节点" if unverified_ms else "")
+        )
+        correlations.append({
+            "id": "chain:labor_delivery_output",
+            "category": "工时×交付产出",
+            "relation_type": "工时投入与实际交付成果",
+            "certainty": "待核实关联",
+            "certainty_level": "需要进一步核实的假设",
+            "severity": "橙" if unverified_ms else "黄",
+            "pattern": "资源/工时高消耗但有效交付成果闭环不足",
+            "fact_a": fact_a,
+            "fact_b": fact_b,
+            "confirmed_facts": f"已确认事实：{fact_a}，而{fact_b}。",
+            "hypothesis_to_verify": (
+                "需要进一步核实的假设（非既定因果）：可能存在研发/实施返工、交付物未达客户签收标准，"
+                "或跨项目人工工时错挂导致投入产出比失真。"
+            ),
+            "verify_direction": "核对成员工时日报对应的工作包产出、测试/试运行签收单，确认工时是否真实服务于当前里程碑。",
+            "impact_amount": round(labor_actual if labor_actual > 0 else actual_cost_val, 2),
+            "impact_label": f"投入占比 {max(labor_burn_pct, cost_burn_pct):.0f}% vs 交付 {completed_ratio:.0f}%",
+            "policy_clause": "第29、38条 · 附件9",
+            "owner": f"{owners['pm']} / {owners['tech']}",
+            "related_projects": [],
+        })
+
+    # 链 7：发票、收入 × 回款差异链
+    funnel = cost_eval.get("commercial_funnel") or {}
+    invoiced_amt = float(funnel.get("invoiced_amount", 0.0) or 0.0)
+    if invoiced_amt <= 0 and invoices:
+        invoiced_amt = sum(float(getattr(inv, "amount", 0.0) or 0.0) for inv in invoices)
+    recognized_rev = float(funnel.get("recognized_revenue", 0.0) or 0.0)
+    received_amt = float(cost_eval.get("received_amount", 0.0) or 0.0)
+    due_unpaid_val = float(receivable_eval.get("due_unpaid_amount", receivable_eval.get("total_overdue_amount", 0.0)) or 0.0)
+    inv_cash_gap = round(invoiced_amt - received_amt, 2)
+    rev_cash_gap = round(recognized_rev - received_amt, 2)
+    unreconciled_val = float(receivable_eval.get("unreconciled_received_amount", 0.0) or 0.0)
+    if inv_cash_gap > 10_000 or rev_cash_gap > 10_000 or unreconciled_val > 0:
+        fact_a = f"已开票 {_fmt_wan(invoiced_amt)}、已确认收入 {_fmt_wan(recognized_rev)}"
+        b_parts = [f"累计实收回款仅 {_fmt_wan(received_amt)}"]
+        if inv_cash_gap > 10_000:
+            b_parts.append(f"已开票未回款 {_fmt_wan(inv_cash_gap)}")
+        if due_unpaid_val > 0:
+            b_parts.append(f"到期未收 {_fmt_wan(due_unpaid_val)}")
+        if unreconciled_val > 0:
+            b_parts.append(f"已到账待核销 {_fmt_wan(unreconciled_val)}")
+        fact_b = "，".join(b_parts)
+        gap_impact = max(inv_cash_gap, rev_cash_gap, due_unpaid_val, unreconciled_val)
+        correlations.append({
+            "id": "chain:invoice_revenue_receivable_gap",
+            "category": "发票×收入×回款",
+            "relation_type": "发票收入与回款差异",
+            "certainty": "待核实关联",
+            "certainty_level": "有业务依据的关联关系",
+            "severity": "橙" if (inv_cash_gap >= 500_000 or due_unpaid_val >= 500_000) else "黄",
+            "pattern": "收入/开票确认与实际资金回笼不同步",
+            "fact_a": fact_a,
+            "fact_b": fact_b,
+            "confirmed_facts": f"已确认账实差异：{fact_a}；{fact_b}。",
+            "hypothesis_to_verify": (
+                "有业务依据的关联关系：开票或确认收入后资金未回流，需区分发票仍在客户内部流转、"
+                "信用账期未到、客户拖延付款，还是资金已到账但财务尚未完成项目核销。"
+            ),
+            "verify_direction": "逐笔核对开票签收流转状态、客户对账函与财资部银行流水认领核销记录。",
+            "impact_amount": round(gap_impact, 2),
+            "impact_label": f"票/收/款差额 {_fmt_wan(gap_impact)}",
+            "policy_clause": "第46、49条 · 财资核销口径",
+            "owner": f"{owners['sales']} / 财资部",
+            "related_projects": [],
+        })
+
+    # 链 8：整改措施 × 经营指标改善校验链
+    risk_rows = [
+        r for r in (changes_risks or [])
+        if (r.get("record_type") if isinstance(r, dict) else getattr(r, "record_type", "")) == "风险预警"
+    ]
+    still_exists_cases = [
+        c for c in (cases or [])
+        if c.get("case_status") == "风险仍存在" or int(c.get("recurrence_count") or 0) > 0
+    ]
+    completed_measures = [
+        r for r in risk_rows
+        if (r.get("measure_status") if isinstance(r, dict) else getattr(r, "measure_status", "")) in ("已完成", "已整改待复核")
+        and (r.get("approval_status") if isinstance(r, dict) else getattr(r, "approval_status", "")) != "已闭环"
+    ]
+    closed_cases = [c for c in (cases or []) if c.get("case_status") == "已办结"]
+    snap_delta = (latest_change or {}).get("change_attribution_buckets") or {}
+    real_ops_delta = snap_delta.get("real_operational_delta")
+    if still_exists_cases or (completed_measures and (has_overdue or has_cost or has_schedule)) or (closed_cases and latest_change):
+        if still_exists_cases or (completed_measures and (has_overdue or has_cost or has_schedule)):
+            cnt = len(still_exists_cases) or len(completed_measures)
+            fact_a = f"已有 {cnt} 项风险整改措施提交完成或进入复核"
+            fact_b = "但客观经营台账事实（逾期回款/成本超支/进度滞后）尚未消除，不能仅因动作完成解除风险"
+            correlations.append({
+                "id": "chain:rectification_effectiveness",
+                "category": "整改×经营结果",
+                "relation_type": "整改措施与经营指标改善",
+                "certainty": "已确认阻塞",
+                "certainty_level": "有业务依据的关联关系",
+                "severity": "红" if has_overdue or has_cost else "橙",
+                "pattern": "整改动作已完成但客观经营风险依然存在",
+                "fact_a": fact_a,
+                "fact_b": fact_b,
+                "confirmed_facts": f"已确认事实：{fact_a}，{fact_b}。",
+                "hypothesis_to_verify": "有业务依据的关联关系：人工沟通或单据补录等过程动作不能替代实际到账、成本压降或签收凭据落地。",
+                "verify_direction": "以最新银行到账回单、入账凭据或客户验收签章作为风险解除硬门槛，未满足前保留「经营风险仍存在」状态。",
+                "impact_amount": round(max(overdue_amt, float(cost_eval.get("eac_variance", 0.0) or 0.0)), 2),
+                "impact_label": f"{cnt} 项整改待结果验证",
+                "policy_clause": "第49、50条 · 整改复核闭环",
+                "owner": owners["pm"],
+                "related_projects": [],
+            })
+        elif latest_change:
+            snap_msg = (
+                f"本期真实经营变动 {_fmt_wan(real_ops_delta)}"
+                if real_ops_delta is not None
+                else f"存在 {len(closed_cases)} 项已办结风险与跨期快照变化"
+            )
+            correlations.append({
+                "id": "chain:rectification_effectiveness",
+                "category": "整改×经营结果",
+                "relation_type": "整改措施与经营指标改善",
+                "certainty": "待核实关联",
+                "certainty_level": "需要进一步核实的假设",
+                "severity": "蓝",
+                "pattern": "已办结整改与跨期指标变化同步出现（待验证因果贡献）",
+                "fact_a": f"存在 {len(closed_cases)} 项已办结整改工单",
+                "fact_b": f"同期跨期快照显示：{snap_msg}",
+                "confirmed_facts": f"已记录工单办结 {len(closed_cases)} 项；同期{snap_msg}。",
+                "hypothesis_to_verify": "需要进一步核实的假设（禁止时间共现直接等价于因果）：指标改善可能来自预算调整或数据补录，而非单纯整改见效。",
+                "verify_direction": "结合跨期变动归因拆解，区分预算上调、台账补录与真实经营纠偏对指标的具体贡献。",
+                "impact_amount": round(abs(float(real_ops_delta or 0.0)), 2),
+                "impact_label": "整改效果待归因复核",
+                "policy_clause": "第51–53条 · 复盘评估",
+                "owner": owners["pm"],
                 "related_projects": [],
             })
 
@@ -330,7 +539,9 @@ def build_historical_analogue_correlation(
     return {
         "id": "chain:historical_analogue",
         "category": "历史同类镜鉴",
+        "relation_type": "历史同类镜鉴",
         "certainty": "历史参考",
+        "certainty_level": "需要进一步核实的假设",
         "severity": "黄" if negatives else "蓝",
         "pattern": f"匹配到 {len(negatives)} 个同类风险样本与 {len(positives)} 个标杆项目",
         "fact_a": fact_a,

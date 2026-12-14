@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -10,10 +11,11 @@ from fastapi.staticfiles import StaticFiles
 
 from pmp.ai.client import AIServiceError
 from pmp.api.deps import AppContainer
-from pmp.api.routes import ai, cases, dashboard, fields, imports, ontology_rules, projects, timesheets
+from pmp.api.routes import ai, cases, dashboard, fields, graph_kg, imports, ontology_rules, projects, timesheets
 from pmp.domain.config import RULE_ENGINE_VERSION
 from pmp.domain.rules import RuleViolationError
 from pmp.infra.database import DEFAULT_DB_PATH
+from pmp.infra.neo4j_client import Neo4jError
 
 
 STATIC_DIR = os.path.join(
@@ -41,6 +43,28 @@ def create_app(db_path: str = DEFAULT_DB_PATH, seed: bool = True) -> FastAPI:
             response.headers["Pragma"] = "no-cache"
         return response
 
+    _project_sub_re = re.compile(r"^/api/projects/(\d+)/")
+
+    @app.middleware("http")
+    async def auto_sync_graph_on_mutation(request: Request, call_next):
+        response = await call_next(request)
+        path = request.url.path
+        if (
+            request.method in ("POST", "PUT", "PATCH", "DELETE")
+            and response.status_code < 400
+            and path.startswith("/api/")
+            and not path.startswith("/api/ai/")
+            and not path.startswith("/api/graph/")
+            and not path.startswith("/api/imports/parse")
+            and path != "/api/imports/preview"
+            and not path.endswith("/compile-draft")
+            and not path.endswith("/dry-run")
+        ):
+            m = _project_sub_re.match(path)
+            pid = int(m.group(1)) if m else None
+            app.state.container.graph_kg.schedule_sync(project_id=pid)
+        return response
+
     @app.exception_handler(RuleViolationError)
     async def rule_violation_handler(_: Request, exc: RuleViolationError) -> JSONResponse:
         return JSONResponse(status_code=400, content={"error": exc.message, "rule_code": exc.rule_code})
@@ -57,6 +81,10 @@ def create_app(db_path: str = DEFAULT_DB_PATH, seed: bool = True) -> FastAPI:
     async def ai_service_error_handler(_: Request, exc: AIServiceError) -> JSONResponse:
         return JSONResponse(status_code=503, content={"error": str(exc), "error_code": "AI_SERVICE_ERROR"})
 
+    @app.exception_handler(Neo4jError)
+    async def neo4j_error_handler(_: Request, exc: Neo4jError) -> JSONResponse:
+        return JSONResponse(status_code=503, content={"error": str(exc), "error_code": "NEO4J_ERROR"})
+
     app.include_router(dashboard.router)
     app.include_router(projects.router)
     app.include_router(cases.router)
@@ -65,6 +93,7 @@ def create_app(db_path: str = DEFAULT_DB_PATH, seed: bool = True) -> FastAPI:
     app.include_router(imports.router)
     app.include_router(ai.router)
     app.include_router(ontology_rules.router)
+    app.include_router(graph_kg.router)
 
     if os.path.isdir(STATIC_DIR):
         app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")

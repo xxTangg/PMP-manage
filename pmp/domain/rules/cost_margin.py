@@ -98,6 +98,8 @@ def evaluate_cost_and_margin(
 
     cost_rows = resolved["实际成本"][0]
     rev_rows = resolved["收入确认"][0]
+    inv_rows = resolved["开票记录"][0]
+    rec_rows = resolved["回款到账"][0]
     financial_booked_cost = round(sum(r.amount for r in cost_rows if _acct_status(r) == "财务已入账"), 2)
     incurred_unbooked_cost = round(sum(r.amount for r in cost_rows if _acct_status(r) != "财务已入账"), 2)
     financial_booked_revenue = round(sum(r.amount for r in rev_rows if _acct_status(r) == "财务已入账"), 2)
@@ -105,6 +107,9 @@ def evaluate_cost_and_margin(
     cash_outflow_amount = round(totals["现金支出"] + sum(
         row.amount for row in scoped_ledgers if row.entry_type == "分包借款"
     ), 2)
+    has_invoice_records = len(inv_rows) > 0
+    has_finance_confirmed_cost = any(_acct_status(r) == "财务已入账" for r in cost_rows)
+    has_finance_confirmed_rev = any(_acct_status(r) == "财务已入账" for r in rev_rows)
 
     # 1. ETC 与 EAC 可靠性判定（绝不在 ETC 缺失时伪造 EAC 预测）
     if settlement and (completed := _parse_date(settlement.settlement_completed_date)) and completed <= ref_date:
@@ -399,6 +404,111 @@ def evaluate_cost_and_margin(
         "bridge_items": bridge_items,
     }
 
+    data_statuses = {
+        "initiation": "已确认" if (project.initiation_basis or "").strip() in ("生效合同", "中标通知书", "委托函") else ("待核实" if actual_cost > 0 or (project.contract_no or "").strip() else "数据不足"),
+        "contract": "已确认" if has_contract else "数据不足",
+        "budget": "已确认" if has_budget else "数据不足",
+        "period_plan": "已确认" if period_plan.get("assessment_status") == "evaluated" else "数据不足",
+        "actual_cost": "已确认" if has_finance_confirmed_cost and incurred_unbooked_cost <= 0.01 else ("数据冲突" if has_finance_confirmed_cost and incurred_unbooked_cost > 0.01 else ("已填报待确认" if cost_rows else "数据不足")),
+        "etc": "已确认" if (settlement and _parse_date(settlement.settlement_completed_date)) else ("已填报待确认" if eac_reliable else "数据不足"),
+        "eac": "已确认" if (eac_reliable and settlement and _parse_date(settlement.settlement_completed_date)) else ("已填报待确认" if eac_reliable else "数据不足"),
+        "margin": "已确认" if margin_assessment_status == "evaluated" and has_finance_confirmed_cost else ("已填报待确认" if margin_assessment_status in ("evaluated", "evaluated_floor_loss") else "数据不足"),
+        "invoice": "已填报待确认" if has_invoice_records else "数据不足",
+        "finance_confirmation": "已确认" if (has_finance_confirmed_cost or has_finance_confirmed_rev) and incurred_unbooked_cost <= 0.01 else ("已填报待确认" if (cost_rows or rev_rows) else "数据不足"),
+    }
+
+    # 四算联动十节点与五口径毛利对比（第36条 & 第50-52条）
+    settled_done = bool(settlement and settlement.settlement_status == "已完成" and _parse_date(settlement.settlement_completed_date))
+    final_settle_rev = round(float(settlement.final_revenue or 0.0), 2) if settled_done else None
+    final_settle_cost = round(float(settlement.final_cost or 0.0), 2) if settled_done else None
+    final_settle_profit = round(final_settle_rev - final_settle_cost, 2) if (final_settle_rev is not None and final_settle_cost is not None) else None
+    final_settle_margin = round((final_settle_profit / final_settle_rev) * 100.0, 2) if (final_settle_profit is not None and final_settle_rev and final_settle_rev > 0) else None
+
+    orig_target_profit = round(contract_amount - original_target_cost, 2) if (has_contract and original_target_cost > 0) else None
+    orig_target_margin_rate = round((orig_target_profit / contract_amount) * 100.0, 2) if (orig_target_profit is not None and contract_amount > 0) else None
+    curr_target_profit = round(contract_amount - target_cost, 2) if (has_contract and has_budget) else None
+    curr_target_margin_rate = round((curr_target_profit / contract_amount) * 100.0, 2) if (curr_target_profit is not None and contract_amount > 0) else None
+
+    four_budget_linkage = [
+        {"key": "bid_budget", "label": "1. 投标预算", "amount": round(float(project.bid_budget), 2) if project.bid_budget > 0 else None, "data_status": "已确认" if project.bid_budget > 0 else "数据不足", "note": "投标报价阶段预算测算"},
+        {"key": "original_target_cost", "label": "2. 原始目标成本", "amount": round(original_target_cost, 2) if original_target_cost > 0 else None, "data_status": "已确认" if original_target_cost > 0 else "数据不足", "note": "首版立项批准目标成本基线(v1)"},
+        {"key": "current_target_cost", "label": "3. 当前批准目标成本", "amount": round(target_cost, 2) if has_budget else None, "data_status": data_statuses["budget"], "note": f"较原始基线调整 {baseline_cost_adjustment:+,.2f}" if baseline_adjusted else "未经调整，同原始基线"},
+        {"key": "period_planned_cost", "label": "4. 同期计划成本", "amount": period_plan.get("cum_planned_cost_to_date"), "data_status": data_statuses["period_plan"], "note": f"截至 {ref_date.isoformat()} 分期累计计划"},
+        {"key": "actual_cost", "label": "5. 实际发生成本", "amount": actual_cost if cost_rows else (0.0 if has_budget else None), "data_status": data_statuses["actual_cost"], "note": f"财务已入账 {financial_booked_cost:,.2f} · 业务未入账 {incurred_unbooked_cost:,.2f}"},
+        {"key": "etc_cost", "label": "6. 剩余完工成本(ETC)", "amount": etc_cost, "data_status": data_statuses["etc"], "note": "已决算归零" if settled_done else ("已填报待复核" if eac_reliable else "缺少ETC，不得伪造")},
+        {"key": "eac_cost", "label": "7. 预计完工成本(EAC)", "amount": eac_cost, "data_status": data_statuses["eac"], "note": "EAC = 累计实际 + ETC" if eac_reliable else "缺ETC，无法可靠计算"},
+        {"key": "recognized_revenue", "label": "8. 收入确认", "amount": recognized_revenue if rev_rows else (0.0 if has_contract else None), "data_status": "已确认" if financial_booked_revenue > 0 and unbooked_revenue <= 0.01 else ("已填报待确认" if rev_rows else "数据不足"), "note": f"财务入账 {financial_booked_revenue:,.2f} · 未入账 {unbooked_revenue:,.2f}"},
+        {"key": "final_settlement", "label": "9. 项目决算成本", "amount": final_settle_cost, "data_status": "已确认" if settled_done else ("不适用" if project.status in ("商机筹备", "已立项执行") else "数据不足"), "note": f"决算收入 {final_settle_rev:,.2f}" if final_settle_rev is not None else "尚未完成项目决算"},
+        {"key": "final_profit", "label": "10. 最终经营成果", "amount": final_settle_profit, "data_status": "已确认" if settled_done else ("不适用" if project.status in ("商机筹备", "已立项执行") else "数据不足"), "note": f"决算毛利率 {final_settle_margin}%" if final_settle_margin is not None else "待决算核定最终利润"},
+    ]
+
+    five_margin_views = {
+        "original_target": {"label": "原始计划毛利", "profit": orig_target_profit, "margin_rate_pct": orig_target_margin_rate, "data_status": "已确认" if orig_target_profit is not None else "数据不足"},
+        "current_target": {"label": "当前批准目标毛利", "profit": curr_target_profit, "margin_rate_pct": curr_target_margin_rate, "data_status": "已确认" if curr_target_profit is not None else "数据不足"},
+        "estimated_eac": {"label": "当前预计完工毛利", "profit": estimated_gross_profit, "margin_rate_pct": estimated_margin_rate, "data_status": data_statuses["margin"]},
+        "financial_booked": {"label": "财务账面毛利", "profit": financial_profit if (rev_rows or cost_rows) else None, "margin_rate_pct": financial_margin_rate, "data_status": data_statuses["finance_confirmation"]},
+        "final_settlement": {"label": "最终决算利润", "profit": final_settle_profit, "margin_rate_pct": final_settle_margin, "data_status": "已确认" if settled_done else ("不适用" if project.status in ("商机筹备", "已立项执行") else "数据不足")},
+    }
+
+    # 可核对、不重复计算的利润变化归因（基于 原始目标成本 vs 当前实际+ETC）
+    orig_budget_items: Dict[str, float] = {spec["name"]: 0.0 for spec in STANDARD_COST_ITEMS}
+    if orig_bl and orig_bl.cost_items:
+        for spec in STANDARD_COST_ITEMS:
+            orig_budget_items[spec["name"]] = round(float(orig_bl.cost_items.get(spec["name"], 0.0) or 0.0), 2)
+    elif orig_bl:
+        orig_budget_items["自有员工成本"] = orig_bl.labor_budget
+        orig_budget_items["外协服务费"] = orig_bl.subcontract_budget
+        orig_budget_items["软硬件采购/租赁费"] = orig_bl.procurement_budget
+        orig_budget_items["其他直接费(差旅/招待/交通)"] = orig_bl.travel_special_budget
+        orig_budget_items["税费"] = orig_bl.indirect_tax_budget
+    orig_sum_items = round(sum(orig_budget_items.values()), 2)
+    if original_target_cost > 0 and abs(orig_sum_items - original_target_cost) > 0.01:
+        orig_budget_items["不可预见预备费"] = round(orig_budget_items["不可预见预备费"] + (original_target_cost - orig_sum_items), 2)
+
+    def _group_cost(imap: Dict[str, float], extra: float = 0.0) -> Dict[str, float]:
+        labor_v = round(imap.get("自有员工成本", 0.0) + imap.get("劳务派遣成本", 0.0), 2)
+        sub_v = round(imap.get("外协服务费", 0.0), 2)
+        proc_v = round(imap.get("软硬件采购/租赁费", 0.0), 2)
+        total_v = round(sum(imap.values()) + extra, 2)
+        other_v = round(total_v - labor_v - sub_v - proc_v, 2)
+        return {"labor": labor_v, "subcontract": sub_v, "procurement": proc_v, "other": other_v, "total": total_v}
+
+    orig_grp = _group_cost(orig_budget_items)
+    act_grp = _group_cost(actual_items, sum(unmapped_actual_by_cat.values()))
+    if eac_reliable and etc_cost is not None and orig_target_profit is not None and estimated_gross_profit is not None:
+        vs_orig_delta = round(estimated_gross_profit - orig_target_profit, 2)
+        vs_curr_delta = round(estimated_gross_profit - curr_target_profit, 2) if curr_target_profit is not None else None
+        factors = [
+            {"key": "labor_cost", "label": "人工成本变化（相对原始预算）", "impact_amount": round(-(act_grp["labor"] - orig_grp["labor"]), 2), "detail": f"实际 {act_grp['labor']:,.2f} vs 原预算 {orig_grp['labor']:,.2f}"},
+            {"key": "subcontract_cost", "label": "分包成本变化（相对原始预算）", "impact_amount": round(-(act_grp["subcontract"] - orig_grp["subcontract"]), 2), "detail": f"实际 {act_grp['subcontract']:,.2f} vs 原预算 {orig_grp['subcontract']:,.2f}"},
+            {"key": "procurement_cost", "label": "采购成本变化（相对原始预算）", "impact_amount": round(-(act_grp["procurement"] - orig_grp["procurement"]), 2), "detail": f"实际 {act_grp['procurement']:,.2f} vs 原预算 {orig_grp['procurement']:,.2f}"},
+            {"key": "other_cost", "label": "其他直接/间接及未归类成本变化", "impact_amount": round(-(act_grp["other"] - orig_grp["other"]), 2), "detail": f"实际 {act_grp['other']:,.2f} vs 原预算 {orig_grp['other']:,.2f}"},
+            {"key": "etc_estimate", "label": "剩余完工成本估计(ETC)扣减", "impact_amount": round(-float(etc_cost), 2), "detail": f"预计剩余投入 {float(etc_cost):,.2f}"},
+        ]
+        recon_sum = round(sum(f["impact_amount"] for f in factors), 2)
+        if abs(recon_sum - vs_orig_delta) > 0.001:
+            factors.append({"key": "residual_rounding", "label": "合同/四舍五入尾差调整", "impact_amount": round(vs_orig_delta - recon_sum, 2), "detail": "保证分项归因严格可核对"})
+        reconciled_ok = abs(sum(f["impact_amount"] for f in factors) - vs_orig_delta) <= 0.02
+    else:
+        vs_orig_delta = None
+        vs_curr_delta = None
+        factors = []
+        reconciled_ok = False
+
+    profit_attribution = {
+        "reconcilable": reconciled_ok,
+        "vs_original_profit_delta": vs_orig_delta,
+        "vs_current_profit_delta": vs_curr_delta,
+        "vs_prev_snapshot_profit_delta": None,
+        "factors": factors,
+        "non_additive_disclosures": [
+            {"key": "baseline_budget_adjustment", "label": "批准预算基线调整（非经营改善）", "amount": baseline_cost_adjustment, "note": "仅改变考核基准，不代表成本真实压降" if baseline_adjusted else "无调整"},
+            {"key": "revenue_recognition_diff", "label": "未确认合同收入差额", "amount": round(max(0.0, contract_amount - recognized_revenue), 2) if has_contract else None, "note": "合同额与累计已确认收入之差"},
+            {"key": "financial_unbooked_cost", "label": "财务尚未入账成本（时间性差异）", "amount": incurred_unbooked_cost, "note": "业务已发生但尚未入财务账，已计入经营实际成本，不重复计算"},
+            {"key": "financial_unbooked_revenue", "label": "财务尚未入账收入（时间性差异）", "amount": unbooked_revenue, "note": "业务已确收但尚未入财务账"},
+        ],
+    }
+
     return {
         "rule_version": RULE_ENGINE_VERSION,
         "as_of_date": ref_date.isoformat(),
@@ -409,6 +519,11 @@ def evaluate_cost_and_margin(
         },
         "superseded_flow_count": sum(item[2] for item in resolved.values()),
         "trust_summary": trust_summary,
+        "data_statuses": data_statuses,
+        "four_budget_linkage": four_budget_linkage,
+        "five_margin_views": five_margin_views,
+        "profit_attribution": profit_attribution,
+        "has_invoice_records": has_invoice_records,
         "reported_only_dimensions": [key for key, levels in trust_levels.items() if levels == {"填报数据"}],
         "period_plan": period_plan,
         "bid_budget": project.bid_budget,
@@ -429,9 +544,13 @@ def evaluate_cost_and_margin(
         "eac_reliable": eac_reliable,
         "cost_assessment_status": cost_assessment_status,
         "cost_variance": cost_variance if cost_variance is not None else 0.0,
+        "cost_variance_nullable": cost_variance,
         "eac_variance": eac_variance if eac_variance is not None else 0.0,
+        "eac_variance_nullable": eac_variance,
         "cost_overrun_pct": cost_overrun_pct if cost_overrun_pct is not None else 0.0,
+        "cost_overrun_pct_nullable": cost_overrun_pct,
         "eac_overrun_pct": eac_overrun_pct if eac_overrun_pct is not None else 0.0,
+        "eac_overrun_pct_nullable": eac_overrun_pct,
         "vs_original_cost_overrun_pct": vs_original_cost_overrun_pct,
         "vs_original_eac_overrun_pct": vs_original_eac_overrun_pct,
         "actual_cost_alert_level": actual_cost_alert_level,
@@ -442,18 +561,22 @@ def evaluate_cost_and_margin(
         "cost_alert_label": cost_alert_label,
         "recognized_revenue": recognized_revenue,
         "invoiced_amount": invoiced_amount,
+        "invoiced_amount_nullable": invoiced_amount if has_invoice_records else None,
         "received_amount": received_amount,
         "cash_outflow_amount": cash_outflow_amount,
         "net_cash_flow": round(received_amount - cash_outflow_amount, 2),
         "cash_gap": round(max(0.0, cash_outflow_amount - received_amount), 2),
         "uncollected_amount": round(max(0.0, contract_amount - received_amount), 2) if has_contract else 0.0,
+        "uncollected_amount_nullable": round(max(0.0, contract_amount - received_amount), 2) if has_contract else None,
         "collection_rate_pct": collection_rate if collection_rate is not None else 0.0,
         "collection_rate_reliable": collection_rate is not None,
         "projected_total_cost": eac_cost if eac_reliable and eac_cost is not None else actual_cost,
         "estimated_gross_profit": estimated_gross_profit if estimated_gross_profit is not None else 0.0,
+        "estimated_gross_profit_nullable": estimated_gross_profit,
         "estimated_gross_profit_reliable": estimated_gross_profit is not None,
         "target_gross_profit": target_gross_profit,
         "estimated_margin_rate": estimated_margin_rate if estimated_margin_rate is not None else 0.0,
+        "estimated_margin_rate_nullable": estimated_margin_rate,
         "estimated_margin_reliable": estimated_margin_rate is not None,
         "target_margin_rate": project.target_margin_rate,
         "realized_gross_profit": round(recognized_revenue - actual_cost, 2),

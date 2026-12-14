@@ -26,6 +26,11 @@ def get_portfolio_correlations(request: Request, as_of: date | None = None):
     return request.app.state.container.queries.get_portfolio_correlations(as_of=as_of)
 
 
+@router.get("/as-of-dates")
+def get_as_of_dates(request: Request):
+    return request.app.state.container.queries.get_available_as_of_dates()
+
+
 @router.get("/audits")
 def list_audits(request: Request, project_id: Optional[int] = None, limit: int = 80):
     items = request.app.state.container.queries.list_audits(project_id=project_id, limit=limit)

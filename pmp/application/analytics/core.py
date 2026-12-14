@@ -43,6 +43,7 @@ from pmp.domain.diagnosis import (
     build_structured_findings,
     collect_data_gaps,
     compare_snapshots,
+    evaluate_data_completeness,
 )
 from pmp.domain.forecast import build_project_trend_forecast, match_historical_analogues
 from pmp.domain.models import (
@@ -164,12 +165,15 @@ class CoreAnalyticsMixin:
         invoices: Optional[List[InvoiceTracking]] = None,
         program_group_consolidation: Optional[Dict[str, Any]] = None,
         compiled_rules: Optional[Dict[str, CompiledOntologyRule]] = None,
+        all_baselines: Optional[List[BaselinePlan]] = None,
+        risk_cases: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         ref_date = CoreAnalyticsMixin._resolve_as_of(project, as_of)
         def visible(value):
             day = _parse_date(value)
             return day is None or day <= ref_date
 
+        all_changes_by_id = {c.id: c for c in changes_risks if c.id is not None}
         contracts = [row for row in contracts or [] if visible(row.effective_date or row.signed_date)
                      and (not as_of or row.signed_date or row.effective_date or visible(row.created_at))]
         evidences = [row for row in evidences or [] if visible(row.evidence_date)
@@ -213,14 +217,29 @@ class CoreAnalyticsMixin:
             project = replace(project, status=historical_status or
                               ("已立项执行" if start_date and start_date <= ref_date else "商机筹备"),
                               satisfaction_score=None)
-        if as_of and baseline and not visible(baseline.source_meta.get("data_as_of")):
-            if historical and historical.baseline:
-                baseline = BaselinePlan(**historical.baseline)
-            elif visible(baseline.source_meta.get("version_as_of")):
-                baseline = replace(baseline, actual_elapsed_days=0, etc_cost=None)
-            else:
-                baseline = original_baseline if original_baseline and visible(
-                    original_baseline.source_meta.get("version_as_of")) else None
+        if as_of and baseline:
+            # 防止未来批准的变更基线覆盖历史时点基线
+            linked_ch = all_changes_by_id.get(baseline.linked_change_id) if baseline.linked_change_id else None
+            ch_future = bool(linked_ch and not visible(linked_ch.occurred_date or linked_ch.created_at))
+            ver_future = not visible(baseline.source_meta.get("version_as_of"))
+            data_future = not visible(baseline.source_meta.get("data_as_of"))
+            if ch_future or ver_future or data_future:
+                if historical and historical.baseline:
+                    baseline = BaselinePlan(**historical.baseline)
+                elif all_baselines:
+                    cand = [
+                        b for b in sorted(all_baselines, key=lambda x: x.version, reverse=True)
+                        if visible(b.source_meta.get("version_as_of"))
+                        and visible(b.source_meta.get("data_as_of"))
+                        and not (b.linked_change_id and b.linked_change_id in all_changes_by_id
+                                 and not visible(all_changes_by_id[b.linked_change_id].occurred_date or all_changes_by_id[b.linked_change_id].created_at))
+                    ]
+                    baseline = cand[0] if cand else None
+                elif not ch_future and visible(baseline.source_meta.get("version_as_of")):
+                    baseline = replace(baseline, actual_elapsed_days=0, etc_cost=None)
+                else:
+                    baseline = original_baseline if original_baseline and visible(
+                        original_baseline.source_meta.get("version_as_of")) else None
         if as_of and original_baseline and not visible(original_baseline.source_meta.get("version_as_of")):
             original_baseline = None
         orig_bl = original_baseline or baseline
@@ -249,9 +268,15 @@ class CoreAnalyticsMixin:
             original_baseline=orig_bl, settlement=settlement,
         )
         contract_numbers = {c.id: c.contract_no for c in contracts if c.contract_type in ("主合同", "补充协议")}
+        active_income_sum = round(
+            sum(float(c.amount or 0.0) for c in contracts if c.contract_type in ("主合同", "补充协议") and c.status != "已终止"),
+            2,
+        )
+        eff_contract_amt = active_income_sum if active_income_sum > 0 else float(project.contract_amount or 0.0)
         receivable_eval = evaluate_receivable_overdue(
             baseline, ledgers, as_of=ref_date,
             milestones=schedule_eval.get("milestones"), evidences=evidences, contract_numbers=contract_numbers,
+            contract_amount=eff_contract_amt,
         )
         quality_eval = evaluate_quality_alert(project.satisfaction_score)
         cutoff = ref_date.isoformat()
@@ -347,15 +372,6 @@ class CoreAnalyticsMixin:
             latest_snapshots = visible_snapshots
             if source_summary and not visible(source_summary.get("data_as_of")):
                 source_summary = {}
-        correlations = build_cross_risk_correlations(
-            findings,
-            cost_eval,
-            schedule_eval,
-            receivable_eval,
-            process_eval=process_eval,
-            changes_risks=changes_risks,
-            project=project,
-        )
 
         latest_change: Optional[Dict[str, Any]] = None
         stagnant_items: List[Dict[str, Any]] = []
@@ -365,6 +381,51 @@ class CoreAnalyticsMixin:
                 snap_dicts[1], snap_dicts[0], ordered_snapshots=snap_dicts, changes_risks=changes_risks,
             )
             stagnant_items = latest_change.get("stagnant_items") or []
+            prev_delta = (latest_change.get("change_attribution_buckets") or {}).get("estimated_profit_delta")
+            if prev_delta is not None and cost_eval.get("profit_attribution"):
+                cost_eval["profit_attribution"]["vs_prev_snapshot_profit_delta"] = prev_delta
+
+        correlations = build_cross_risk_correlations(
+            findings,
+            cost_eval,
+            schedule_eval,
+            receivable_eval,
+            process_eval=process_eval,
+            changes_risks=changes_risks,
+            project=project,
+            invoices=invoice_list,
+            latest_change=latest_change,
+            cases=risk_cases,
+        )
+
+        data_completeness = evaluate_data_completeness(
+            project,
+            baseline,
+            scoped_ledgers,
+            timesheets or [],
+            labor_rows or [],
+            settlements,
+            contracts or [],
+            evidences or [],
+            invoice_list,
+            changes_risks,
+            settlement,
+            cost_eval,
+            schedule_eval,
+            receivable_eval,
+            as_of=ref_date,
+            open_cases_count=len(open_risks),
+        )
+        historical_restoration = {
+            "as_of_date": ref_date.isoformat(),
+            "is_historical_query": as_of is not None,
+            "excluded_future_ledger_count": cost_eval.get("excluded_future_ledger_count", 0),
+            "has_snapshot_at_or_before": bool(visible_snapshots),
+            "restorable_scope": (
+                "支持台账流水、变更基线版本、验收/决算日期及复核记录按截止日回溯还原"
+                + ("（已命中历史快照）" if visible_snapshots else "（无对应历史快照，工期耗用天数/ETC等非台账字段受历史版本完整度限制）")
+            ),
+        }
 
         attribution = {
             "profit_and_cost": {k: v for k, v in profit_attr.items() if k != "findings"},
@@ -399,6 +460,8 @@ class CoreAnalyticsMixin:
             "findings": findings,
             "process_settlements": [row.to_dict() for row in settlements],
             "data_gaps": data_gaps,
+            "data_completeness": data_completeness,
+            "historical_restoration": historical_restoration,
             "correlations": correlations,
             "source_summary": source_summary or {},
             "latest_change": latest_change,

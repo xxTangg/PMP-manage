@@ -2,11 +2,12 @@
 
 import { esc, ontologyRulesApi } from "../api.js?v=3.9.0-pmap";
 
-const BUNDLE_VER = "3.9.2-rf";
+const BUNDLE_VER = "3.10.0-rf";
 const CSS_HREF = `/vendor/process-map/process-map.css?v=${BUNDLE_VER}`;
 const JS_HREF = `/vendor/process-map/process-map.js?v=${BUNDLE_VER}`;
 
 let catalogCache = null;
+let catalogPromise = null;
 let bundlePromise = null;
 
 function ensureProcessMapStyles() {
@@ -26,6 +27,17 @@ async function loadProcessMapBundle() {
   return bundlePromise;
 }
 
+async function loadProcessCatalog() {
+  if (catalogCache) return catalogCache;
+  if (!catalogPromise) {
+    catalogPromise = ontologyRulesApi.getCatalog().then((cat) => {
+      catalogCache = cat;
+      return cat;
+    });
+  }
+  return catalogPromise;
+}
+
 export async function renderProcessMapView(targetEl) {
   const container = targetEl || document.getElementById("view-process_map");
   if (!container) return;
@@ -37,12 +49,32 @@ export async function renderProcessMapView(targetEl) {
   try {
     const [bundle, catalog] = await Promise.all([
       loadProcessMapBundle(),
-      catalogCache ? Promise.resolve(catalogCache) : ontologyRulesApi.getCatalog(),
+      loadProcessCatalog(),
     ]);
-    catalogCache = catalog;
     bundle.mountProcessMap(container, catalog);
   } catch (err) {
     container.innerHTML = `<div class="banner banner-red">加载业务流程全景失败：${esc(err?.message || String(err))}</div>`;
+  }
+}
+
+export async function mountEmbeddedProcessMap(container, opts = {}) {
+  if (!container) return;
+  if (!catalogCache) {
+    container.innerHTML = `<div class="detail-panel-body muted">正在加载项目实景流程图（React Flow）...</div>`;
+  }
+  try {
+    const [bundle, catalog] = await Promise.all([
+      loadProcessMapBundle(),
+      loadProcessCatalog(),
+    ]);
+    bundle.mountProcessMap(container, catalog, {
+      embeddedProjectId: opts.projectId ?? null,
+      focusActivityCode: opts.focusActivityCode ?? null,
+      initialMode: opts.initialMode || "flow",
+      compactHeight: opts.compactHeight || 660,
+    });
+  } catch (err) {
+    container.innerHTML = `<div class="banner banner-red">加载项目实景流程图失败：${esc(err?.message || String(err))}</div>`;
   }
 }
 

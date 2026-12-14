@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Optional
 
 from fastapi import APIRouter, Body, Query, Request
@@ -19,6 +20,7 @@ def list_cases(
     owner: Optional[str] = Query(default=None),
     unassigned_only: bool = Query(default=False),
     overdue_only: bool = Query(default=False),
+    as_of: Optional[date] = Query(default=None),
 ):
     return request.app.state.container.cases.list_cases(
         project_id=project_id,
@@ -27,6 +29,7 @@ def list_cases(
         owner=owner,
         unassigned_only=unassigned_only,
         overdue_only=overdue_only,
+        as_of=as_of,
     )
 
 

@@ -309,7 +309,8 @@ class TestCompiledRulesAndSkeletonToolsE2E(unittest.TestCase):
         self.assertIn("trace_ontology_skeleton", names)
         self.assertIn("inspect_rule_evidence", names)
         self.assertIn("list_object_instances", names)
-        self.assertEqual(len(names), 19)
+        self.assertGreaterEqual(len(names), 27)
+        self.assertEqual(len(names), len(self.tools._handlers))
 
         projects = self.queries.list_projects()
         self.assertTrue(projects)

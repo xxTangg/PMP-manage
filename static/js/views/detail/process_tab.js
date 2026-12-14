@@ -1,8 +1,9 @@
 /** 单项目页签 3：流程与进度（默认只呈现四件事：当前办理 / 被阻塞 / 缺件 / 下一步责任人；完整图谱与凭据按需展开） */
 
+import { state } from "../../state.js?v=3.9.0-pmap";
 import { esc } from "../../api.js?v=3.9.0-pmap";
 import { renderProjectGanttChart } from "../../charts.js?v=3.9.0-pmap";
-import { renderProcessIssueWorkspace } from "./process_issue_map.js?v=3.9.0-pmap";
+import { renderProcessIssueWorkspace } from "./process_issue_map.js?v=3.9.9-rf";
 import { renderLifecycleWorkspace } from "./lifecycle.js?v=3.9.0-pmap";
 
 export function renderProcessTab(container, detail, reload, switchView, openEvidenceSection = null) {
@@ -50,10 +51,13 @@ export function renderProcessTab(container, detail, reload, switchView, openEvid
       <section class="data-panel" aria-labelledby="process-gantt-title">
         <div class="data-panel-header">
           <h2 id="process-gantt-title" class="data-panel-title">里程碑与回款进度计划</h2>
-          ${hasTasks ? `<div class="seg-tabs" aria-label="进度图范围">
-            <button type="button" class="seg-tab" data-gantt-mode="milestones" aria-pressed="true">仅看里程碑</button>
-            <button type="button" class="seg-tab" data-gantt-mode="tasks" aria-pressed="false">展开子任务</button>
-          </div>` : ""}
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            ${hasTasks ? `<div class="seg-tabs" aria-label="进度图范围">
+              <button type="button" class="seg-tab" data-gantt-mode="milestones" aria-pressed="true">仅看里程碑</button>
+              <button type="button" class="seg-tab" data-gantt-mode="tasks" aria-pressed="false">展开子任务</button>
+            </div>` : ""}
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-proc-goto-milestone-grid">去数据中心改里程碑计划</button>
+          </div>
         </div>
         <div class="detail-panel-body">
           <ul id="gantt-legend" class="gantt-legend" aria-label="甘特图图例">
@@ -87,6 +91,18 @@ export function renderProcessTab(container, detail, reload, switchView, openEvid
   }
   renderGantt(false);
   ganttModes.forEach((b) => b.addEventListener("click", () => renderGantt(b.dataset.ganttMode === "tasks")));
+
+  container.querySelector("#btn-proc-goto-milestone-grid")?.addEventListener("click", () => {
+    state.importTargetProject = { id: project.id, project_code: project.project_code, name: project.name };
+    switchView("imports", project.id, {
+      importsSubTab: "grid",
+      importInitialSheet: "关键里程碑计划",
+      fromView: "detail",
+      fromProjectId: project.id,
+      fromDetailTab: "process",
+      fromLabel: `「${project.name}」`,
+    });
+  });
 
   const slot = container.querySelector("#proc-deep-slot");
   const modeBtns = container.querySelectorAll("[data-proc-mode]");

@@ -191,7 +191,8 @@ def evaluate_profit_and_cost_attribution(
         or project.initiation_basis in ("生效合同", "中标通知书", "委托函")
     )
     uncontracted_spend = round(max(actual_cost, cash_outflow), 2)
-    uncontracted_inventory_amount = uncontracted_spend if (not has_effective_contract and uncontracted_spend >= 50_000.0) else 0.0
+    is_uncontracted_stage = (project.status == "商机筹备" or contract_amount <= 0.0)
+    uncontracted_inventory_amount = uncontracted_spend if (not has_effective_contract and is_uncontracted_stage and uncontracted_spend >= 50_000.0) else 0.0
     if uncontracted_inventory_amount > 0:
         findings.append(
             _make_finding(

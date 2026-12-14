@@ -6,7 +6,7 @@ import { projectVerdictParts } from "../project_summary.js?v=3.9.0-pmap";
 import { openVizDrawer } from "../viz_drawer.js?v=3.9.0-pmap";
 import { renderOverviewPerspective } from "./detail/overview.js?v=3.9.0-pmap";
 import { renderLedgerTab } from "./detail/ledger_tab.js?v=3.9.0-pmap";
-import { renderProcessTab } from "./detail/process_tab.js?v=3.9.0-pmap";
+import { renderProcessTab } from "./detail/process_tab.js?v=3.9.9-rf";
 import { renderProjectCasesTab } from "./cases.js?v=3.9.0-pmap";
 import { renderSettlementTab } from "./detail/settlement_tab.js?v=3.9.0-pmap";
 import { renderChangesPerspective } from "./detail/changes.js?v=3.9.0-pmap";
@@ -36,11 +36,15 @@ export async function renderProjectDetail(switchView) {
   const projectId = state.selectedProjectId;
   const tab = state.detailTab;
 
-  const [detail, casesResp, forecastBundle] = await Promise.all([
-    api("/api/projects/" + projectId),
-    api(`/api/cases?project_id=${projectId}`).catch(() => ({ counts: { active: 0 }, items: [] })),
+  const asOfQuery = state.asOfDate ? `?as_of=${encodeURIComponent(state.asOfDate)}` : "";
+  const caseAsOfQuery = state.asOfDate ? `&as_of=${encodeURIComponent(state.asOfDate)}` : "";
+  const [detail, casesResp, forecastBundle, asOfResp] = await Promise.all([
+    api(`/api/projects/${projectId}${asOfQuery}`),
+    api(`/api/cases?project_id=${projectId}${caseAsOfQuery}`).catch(() => ({ counts: { active: 0 }, items: [] })),
     tab === "overview" ? api("/api/projects/" + projectId + "/forecast").catch(() => null) : null,
+    api("/api/as-of-dates").catch(() => ({ dates: [] })),
   ]);
+  state.availableAsOfDates = asOfResp.dates || state.availableAsOfDates || [];
   if (state.currentView !== "detail" || projectId !== state.selectedProjectId || tab !== state.detailTab) return;
 
   const p = detail.project;
@@ -66,8 +70,12 @@ export async function renderProjectDetail(switchView) {
             <select id="detail-project-picker" aria-label="切换项目" title="${esc(p.name)}">
               ${state.projectsCache.map((x) => `<option value="${x.project.id}" ${x.project.id === p.id ? "selected" : ""}>[${esc(x.project.project_code || "未编号")}] ${esc(x.project.name)}</option>`).join("")}
             </select>
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-detail-archive">项目档案</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-detail-upload">数据导入</button>
+            <select id="detail-asof-select" class="compact-select" aria-label="统计截止日">
+              <option value="" ${!state.asOfDate ? "selected" : ""}>最新 (${esc(m.as_of_date || p.data_as_of || "今日")})</option>
+              ${(state.availableAsOfDates || []).slice(0, 15).map((d) => `<option value="${esc(d)}" ${d === state.asOfDate ? "selected" : ""}>截止 ${esc(d)}</option>`).join("")}
+            </select>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-detail-archive">项目主档与原始留痕</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-detail-upload">数据全景与补录</button>
             <button type="button" class="btn btn-primary btn-sm" id="btn-detail-diagnose">智能诊断</button>
           </div>
         </div>
@@ -79,7 +87,7 @@ export async function renderProjectDetail(switchView) {
         </dl>
         <div class="erp-verdict-line">
           <span><strong>经营结论：</strong>${esc(verdict.headline)}${verdict.support.length ? ` — ${verdict.support.map((clause) => esc(clause)).join("；")}` : ""}</span>
-          <span class="muted" style="font-size:12px;">数据截至 ${esc(p.data_as_of || "最新")}</span>
+          <span class="muted" style="font-size:12px;">数据截至 ${esc(m.as_of_date || p.data_as_of || "最新")}${detail.historical_restoration?.is_historical_query ? `（历史还原：已排除 ${detail.historical_restoration.excluded_future_ledger_count} 笔未来流水）` : ""}</span>
         </div>
 
         <!-- 固定 5 个单项目 ERP 页签 -->
@@ -109,31 +117,43 @@ export async function renderProjectDetail(switchView) {
     switchView("detail", projectId, { detailTab: "process", preserveReturn: true });
   };
 
+  const openCrudDrawer = (focusSection = "all") => openArchiveDrawer(detail, bl, reload, focusSection);
+
   if (tab === "overview") {
     renderOverviewPerspective(body, detail, forecastBundle ? forecastBundle.forecast : null, casesResp?.items || [], reload, switchView);
   } else if (tab === "ledger") {
-    renderLedgerTab(body, detail, reload, switchView, openJumpStage);
+    renderLedgerTab(body, detail, reload, switchView, openJumpStage, openCrudDrawer);
   } else if (tab === "process") {
-    renderProcessTab(body, detail, reload, switchView, () => openArchiveDrawer(detail, bl, reload));
+    renderProcessTab(body, detail, reload, switchView, () => openArchiveDrawer(detail, bl, reload, "all"));
   } else if (tab === "issues") {
-    await renderProjectCasesTab(body, detail, reload, switchView);
+    await renderProjectCasesTab(body, detail, reload, switchView, openCrudDrawer);
   } else if (tab === "settlement") {
     renderSettlementTab(body, detail, bl, reload, switchView);
   }
 }
 
-function openArchiveDrawer(detail, bl, reload) {
+function openArchiveDrawer(detail, bl, reload, focusSection = "all") {
+  const subtitleMap = {
+    all: `${detail.project.project_code || "待编号"} · 变化台账、合同与原始凭据`,
+    ledger: `${detail.project.project_code || "待编号"} · 单项目收支流水与 ETC 补录`,
+    invoice: `${detail.project.project_code || "待编号"} · 发票流转卡点登记与追踪`,
+    change: `${detail.project.project_code || "待编号"} · 附件 10 变更审批登记`,
+    clue: `${detail.project.project_code || "待编号"} · 会议纪要与文本线索抽取`,
+    profile: `${detail.project.project_code || "待编号"} · 项目主档与专项管理字段`,
+  };
   openVizDrawer({
     title: `项目档案：${detail.project.name}`,
-    subtitle: `${detail.project.project_code || "待编号"} · 变化台账、合同与原始凭据`,
-    badgeHtml: `<span class="badge badge-status">档案与留痕</span>`,
+    subtitle: subtitleMap[focusSection] || subtitleMap.all,
+    badgeHtml: `<span class="badge badge-status">${focusSection === "all" ? "档案与留痕" : "原地维护"}</span>`,
     bodyHtml: `
-      <div id="archive-changes-slot" class="page-stack"></div>
-      <div id="archive-evidence-slot" class="page-stack" style="margin-top:12px;"></div>
+      ${focusSection === "all" ? `<div id="archive-changes-slot" class="page-stack"></div>` : ""}
+      <div id="archive-evidence-slot" class="page-stack" style="${focusSection === "all" ? "margin-top:12px;" : ""}"></div>
     `,
     onBind: (drawerBody) => {
-      renderChangesPerspective(drawerBody.querySelector("#archive-changes-slot"), detail, reload);
-      renderEvidencePerspective(drawerBody.querySelector("#archive-evidence-slot"), detail, bl, reload);
+      if (focusSection === "all") {
+        renderChangesPerspective(drawerBody.querySelector("#archive-changes-slot"), detail, reload);
+      }
+      renderEvidencePerspective(drawerBody.querySelector("#archive-evidence-slot"), detail, bl, reload, focusSection);
     },
   });
 }
@@ -151,6 +171,11 @@ function bindDetailHeaderActions(p, detail, bl, switchView, reload) {
     switchView("detail", nextPid, { detailTab: state.detailTab, preserveReturn: true });
   });
 
+  document.getElementById("detail-asof-select")?.addEventListener("change", (e) => {
+    state.asOfDate = e.target.value;
+    reload();
+  });
+
   document.getElementById("btn-detail-archive")?.addEventListener("click", () => {
     openArchiveDrawer(detail, bl, reload);
   });
@@ -158,7 +183,7 @@ function bindDetailHeaderActions(p, detail, bl, switchView, reload) {
   document.getElementById("btn-detail-upload")?.addEventListener("click", () => {
     state.importTargetProject = { id: p.id, project_code: p.project_code, name: p.name };
     switchView("imports", p.id, {
-      importsSubTab: "grid",
+      importsSubTab: "overview",
       fromView: "detail",
       fromProjectId: p.id,
       fromDetailTab: state.detailTab,

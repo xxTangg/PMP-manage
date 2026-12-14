@@ -7,15 +7,17 @@ from datetime import date
 from typing import Any, Dict, List, Optional
 
 from pmp.application.analytics_query import AnalyticsQuery
+from pmp.domain.config import RISK_LIFECYCLE_STATUSES
+from pmp.domain.rules import RuleViolationError, _parse_date
 from pmp.infra.database import Database, now_iso
 from pmp.infra.repos.audit_repo import AuditRepo
 
 
-VALID_CASE_STATUSES = ("待核实", "处理中", "待复核", "已办结")
+VALID_CASE_STATUSES = ("待核实", "处理中", "待复核", "风险仍存在", "已办结")
 VALID_TASK_STATUSES = ("待办理", "处理中", "已完成")
-VALID_REVIEW_RESULTS = ("解除风险", "更正误判", "授权接受", "退回重办")
+VALID_REVIEW_RESULTS = ("解除风险", "任务完成但风险仍存在", "更正误判", "授权接受", "退回重办")
 ALERT_RANK = {"红": 0, "橙": 1, "黄": 2, "蓝": 3, "未评估": 4}
-STATUS_RANK = {"待复核": 0, "待核实": 1, "处理中": 2, "已办结": 3}
+STATUS_RANK = {"待复核": 0, "风险仍存在": 1, "待核实": 2, "处理中": 3, "已办结": 4}
 
 
 def _today_str() -> str:
@@ -129,37 +131,110 @@ class RiskCaseService:
 
                 for c in candidates:
                     existing = conn.execute(
-                        "SELECT id, case_status FROM risk_cases WHERE project_id = ? AND business_key = ?",
+                        "SELECT * FROM risk_cases WHERE project_id = ? AND business_key = ?",
                         (pid, c["business_key"]),
                     ).fetchone()
                     if existing:
-                        conn.execute(
-                            """
-                            UPDATE risk_cases
-                            SET alert_level = ?, priority = ?, title = ?, confirmed_fact = ?,
-                                missing_evidence = ?, possible_causes = ?, policy_clause = ?,
-                                stage_key = ?, stage_name = ?, impact_amount = ?, impact_days = ?,
-                                impact_label = ?, last_seen_date = ?, updated_at = ?
-                            WHERE id = ?
-                            """,
-                            (
-                                c["alert_level"],
-                                c["priority"],
-                                c["title"],
-                                c["confirmed_fact"],
-                                c["missing_evidence"],
-                                c["possible_causes"],
-                                c["policy_clause"],
-                                c["stage_key"],
-                                c["stage_name"],
-                                c["impact_amount"],
-                                c["impact_days"],
-                                c["impact_label"],
-                                as_of,
-                                ts,
-                                existing["id"],
-                            ),
+                        ex_dict = dict(existing)
+                        is_recurrence = (
+                            ex_dict.get("case_status") == "已办结"
+                            and ex_dict.get("risk_status") == "经营风险已解除"
                         )
+                        if is_recurrence:
+                            next_rec_count = int(ex_dict.get("recurrence_count") or 0) + 1
+                            next_reopen = int(ex_dict.get("reopen_count") or 0) + 1
+                            conn.execute(
+                                """
+                                UPDATE risk_cases
+                                SET alert_level = ?, priority = ?, title = ?, confirmed_fact = ?,
+                                    missing_evidence = ?, possible_causes = ?, policy_clause = ?,
+                                    stage_key = ?, stage_name = ?, impact_amount = ?, impact_days = ?,
+                                    impact_label = ?, case_status = '待核实', task_status = '待办理',
+                                    risk_status = '经营风险仍存在', residual_impact_amount = ?,
+                                    residual_impact_days = ?, residual_summary = ?,
+                                    recurrence_count = ?, reopen_count = ?,
+                                    last_seen_date = ?, updated_at = ?
+                                WHERE id = ?
+                                """,
+                                (
+                                    c["alert_level"],
+                                    c["priority"],
+                                    c["title"],
+                                    c["confirmed_fact"],
+                                    c["missing_evidence"],
+                                    c["possible_causes"],
+                                    c["policy_clause"],
+                                    c["stage_key"],
+                                    c["stage_name"],
+                                    c["impact_amount"],
+                                    c["impact_days"],
+                                    c["impact_label"],
+                                    c["impact_amount"],
+                                    c["impact_days"],
+                                    f"已办结风险再次复发（第 {next_rec_count} 次）：{c['confirmed_fact']}",
+                                    next_rec_count,
+                                    next_reopen,
+                                    as_of,
+                                    ts,
+                                    existing["id"],
+                                ),
+                            )
+                            conn.execute(
+                                """
+                                INSERT INTO case_reviews (case_id, action, reviewer, before_status, after_status, metric_snapshot_json, evidence_ref, comment, created_at)
+                                VALUES (?, '风险复发', '规则引擎', ?, '待核实', ?, '', ?, ?)
+                                """,
+                                (
+                                    int(existing["id"]),
+                                    ex_dict.get("case_status") or "已办结",
+                                    json.dumps({"impact_amount": c["impact_amount"], "impact_days": c["impact_days"]}, ensure_ascii=False),
+                                    f"历史已解除风险再次触发（复发第 {next_rec_count} 次）：{c['confirmed_fact']}",
+                                    ts,
+                                ),
+                            )
+                            AuditRepo.write(
+                                conn,
+                                pid,
+                                "RiskCase",
+                                int(existing["id"]),
+                                "REOPEN_RECURRENCE",
+                                "规则引擎",
+                                f"风险复发重开（第 {next_rec_count} 次）",
+                                {"case_status": ex_dict.get("case_status"), "risk_status": ex_dict.get("risk_status")},
+                                {"case_status": "待核实", "risk_status": "经营风险仍存在", "recurrence_count": next_rec_count},
+                            )
+                        else:
+                            conn.execute(
+                                """
+                                UPDATE risk_cases
+                                SET alert_level = ?, priority = ?, title = ?, confirmed_fact = ?,
+                                    missing_evidence = ?, possible_causes = ?, policy_clause = ?,
+                                    stage_key = ?, stage_name = ?, impact_amount = ?, impact_days = ?,
+                                    impact_label = ?, residual_impact_amount = CASE WHEN case_status != '已办结' THEN ? ELSE residual_impact_amount END,
+                                    residual_impact_days = CASE WHEN case_status != '已办结' THEN ? ELSE residual_impact_days END,
+                                    last_seen_date = ?, updated_at = ?
+                                WHERE id = ?
+                                """,
+                                (
+                                    c["alert_level"],
+                                    c["priority"],
+                                    c["title"],
+                                    c["confirmed_fact"],
+                                    c["missing_evidence"],
+                                    c["possible_causes"],
+                                    c["policy_clause"],
+                                    c["stage_key"],
+                                    c["stage_name"],
+                                    c["impact_amount"],
+                                    c["impact_days"],
+                                    c["impact_label"],
+                                    c["impact_amount"],
+                                    c["impact_days"],
+                                    as_of,
+                                    ts,
+                                    existing["id"],
+                                ),
+                            )
                     else:
                         cur = conn.execute(
                             """
@@ -168,17 +243,19 @@ class RiskCaseService:
                                 category, alert_level, priority, title, confirmed_fact, missing_evidence,
                                 possible_causes, policy_clause, stage_key, stage_name,
                                 impact_amount, impact_days, impact_label,
-                                case_status, task_status, owner, co_owner, due_date,
+                                case_status, task_status, risk_status, residual_impact_amount, residual_impact_days,
+                                owner, co_owner, due_date,
                                 deliverable, action_plan, evidence_note, review_conclusion,
-                                first_seen_date, last_seen_date, reopen_count, created_at, updated_at
+                                first_seen_date, last_seen_date, reopen_count, recurrence_count, created_at, updated_at
                             ) VALUES (
                                 '', ?, ?, ?, ?, ?,
                                 ?, ?, ?, ?, ?, ?,
                                 ?, ?, ?, ?,
                                 ?, ?, ?,
-                                '待核实', '待办理', '', '', '',
+                                '待核实', '待办理', '经营风险仍存在', ?, ?,
+                                '', '', '',
                                 '', '', '', '',
-                                ?, ?, 0, ?, ?
+                                ?, ?, 0, 0, ?, ?
                             )
                             """,
                             (
@@ -200,6 +277,8 @@ class RiskCaseService:
                                 c["impact_amount"],
                                 c["impact_days"],
                                 c["impact_label"],
+                                c["impact_amount"],
+                                c["impact_days"],
                                 as_of,
                                 as_of,
                                 ts,
@@ -216,7 +295,198 @@ class RiskCaseService:
         due = str(d.get("due_date") or "").strip()
         is_overdue = bool(due and due < today and d.get("case_status") != "已办结")
         d["is_overdue"] = is_overdue
+        if not d.get("risk_status"):
+            if d.get("case_status") == "已办结":
+                rc = d.get("review_conclusion") or ""
+                d["risk_status"] = (
+                    "经授权接受风险" if rc == "授权接受"
+                    else "经确认属于误判" if rc == "更正误判"
+                    else "经营风险已解除"
+                )
+            else:
+                d["risk_status"] = "经营风险仍存在"
         return d
+
+    @staticmethod
+    def _verify_case_risk_fact(case_row: Dict[str, Any], detail: Dict[str, Any]) -> Dict[str, Any]:
+        """按风险类型重新核对最新业务事实，绝不因其他无关风险阻止当前问题正常解除。"""
+        bkey = str(case_row.get("business_key") or "")
+        obj_id = str(case_row.get("object_id") or "")
+        category = str(case_row.get("category") or "")
+        m = detail.get("metrics") or {}
+        findings = detail.get("findings") or []
+        matching_finding = next((f for f in findings if f.get("finding_key") == obj_id), None)
+
+        if obj_id.startswith("receivable:") or category == "回款风险":
+            rec = m.get("receivable") or {}
+            due_unpaid = float(rec.get("due_unpaid_amount", rec.get("total_overdue_amount", 0.0)) or 0.0)
+            overdue_ge_1m = float(rec.get("total_overdue_amount", 0.0) or 0.0)
+            unreconciled = float(rec.get("unreconciled_received_amount", 0.0) or 0.0)
+            max_days = int(rec.get("max_overdue_days", 0) or 0)
+            overdue_nodes = [
+                n for n in (rec.get("items") or [])
+                if float(n.get("unpaid_amount") or 0.0) > 0.01 and int(n.get("overdue_days") or 0) > 0
+            ]
+            if obj_id == "receivable:reconciliation_gap":
+                still_exists = unreconciled > 0.01
+                residual_amt = unreconciled
+                summary = (
+                    f"财务系统尚有 ¥{unreconciled / 10000:.2f}万 业务已到账待核销挂账，未完成财务核销。"
+                    if still_exists else "所有业务已到账回款均已完成财务核销。"
+                )
+            else:
+                still_exists = due_unpaid > 0.01 or overdue_ge_1m > 0.01
+                residual_amt = max(due_unpaid, overdue_ge_1m)
+                summary = (
+                    f"最新台账仍存在到期未收金额 ¥{residual_amt / 10000:.2f}万（最长逾期 {max_days} 天，涉及 {len(overdue_nodes)} 个节点），实际资金未到账，不可认定风险已解除。"
+                    if still_exists else "对应合同回款节点已足额到账，原回款逾期风险事实已消除。"
+                )
+            return {
+                "risk_domain": "回款风险",
+                "still_exists": still_exists,
+                "can_clear_risk": not still_exists,
+                "residual_amount": round(residual_amt, 2),
+                "residual_days": max_days if still_exists else 0,
+                "summary": summary,
+                "checked_items": [
+                    f"合同应收总额：¥{float(rec.get('contract_receivable_total', m.get('contract_amount', 0)) or 0)/10000:.2f}万",
+                    f"累计实收：¥{float(m.get('received_amount', 0) or 0)/10000:.2f}万",
+                    f"到期未收：¥{due_unpaid/10000:.2f}万（其中满1个月逾期 ¥{overdue_ge_1m/10000:.2f}万）",
+                    f"待核销金额：¥{unreconciled/10000:.2f}万",
+                ],
+            }
+
+        if obj_id.startswith("cost:") or category == "成本风险":
+            period_plan = m.get("period_plan") or {}
+            baseline_note = ""
+            if m.get("baseline_adjusted"):
+                baseline_note = (
+                    f"（注：当前目标成本较原始基线已调增 ¥{float(m.get('baseline_cost_adjustment') or 0)/10000:.2f}万，"
+                    f"相对原始基线偏差 {m.get('vs_original_cost_overrun_pct') or 0:+.1f}%，历史超支事实已保留）"
+                )
+            if obj_id == "cost:period_plan_overrun":
+                p_lvl = period_plan.get("alert_level", "未评估")
+                still_exists = p_lvl in ("橙", "红") or (matching_finding is not None)
+                cum_plan = float(period_plan.get("cum_planned_cost_to_date") or 0.0)
+                residual_amt = round(max(0.0, float(m.get("actual_cost") or 0.0) - cum_plan), 2) if cum_plan > 0 else 0.0
+                summary = (
+                    f"同期计划成本仍存在超支（偏差 {period_plan.get('period_plan_variance_pct') or 0:+.1f}%，超支 ¥{residual_amt/10000:.2f}万）{baseline_note}。"
+                    if still_exists else f"同期计划成本偏差已回到受控区间{baseline_note}。"
+                )
+            elif obj_id == "cost:eac_forecast":
+                still_exists = m.get("eac_forecast_alert_level") in ("黄", "橙", "红")
+                residual_amt = round(max(0.0, float(m.get("eac_variance") or 0.0)), 2)
+                summary = (
+                    f"预计完工成本(EAC)仍超当前批准目标基线 ¥{residual_amt/10000:.2f}万{baseline_note}。"
+                    if still_exists else f"预计完工成本(EAC)已受控{baseline_note}。"
+                )
+            elif obj_id == "cost:margin_risk":
+                still_exists = bool(m.get("margin_alert"))
+                residual_amt = round(max(0.0, float(m.get("target_gross_profit") or 0.0) - float(m.get("estimated_gross_profit") or 0.0)), 2)
+                summary = (
+                    f"项目预计毛利率（{m.get('estimated_margin_rate')}%）仍低于控制线（{m.get('target_margin_rate')}%）{baseline_note}。"
+                    if still_exists else f"项目毛利率已恢复至控制线以上{baseline_note}。"
+                )
+            else:
+                still_exists = m.get("actual_cost_alert_level") in ("黄", "橙", "红") or (matching_finding is not None)
+                residual_amt = round(max(0.0, float(m.get("cost_variance") or 0.0)), 2)
+                summary = (
+                    f"累计实际成本仍超当前目标成本 ¥{residual_amt/10000:.2f}万{baseline_note}。"
+                    if still_exists else f"累计实际成本未超当前批准目标成本{baseline_note}。"
+                )
+            return {
+                "risk_domain": "成本风险",
+                "still_exists": still_exists,
+                "can_clear_risk": not still_exists,
+                "residual_amount": residual_amt if still_exists else 0.0,
+                "residual_days": 0,
+                "summary": summary,
+                "checked_items": [
+                    f"原始目标成本：¥{float(m.get('original_target_cost') or 0)/10000:.2f}万",
+                    f"当前批准目标成本：¥{float(m.get('target_cost') or 0)/10000:.2f}万",
+                    f"累计实际成本：¥{float(m.get('actual_cost') or 0)/10000:.2f}万",
+                    f"预计完工成本(EAC)：{('¥' + str(round(float(m.get('eac_cost') or 0)/10000, 2)) + '万') if m.get('eac_reliable') else '待补充ETC'}",
+                ],
+            }
+
+        if obj_id.startswith("schedule:") or category == "进度风险":
+            sch = m.get("schedule") or {}
+            delayed_ms = [ms for ms in (sch.get("milestones") or []) if ms.get("is_delayed")]
+            unverified_ms = [ms for ms in (sch.get("milestones") or []) if ms.get("completion_evidence_missing")]
+            if obj_id == "schedule:missing_completion_evidence":
+                still_exists = len(unverified_ms) > 0
+                max_days = int(sch.get("max_milestone_delay_days") or 0)
+                summary = (
+                    f"尚有 {len(unverified_ms)} 个已标记完成里程碑缺少实际完成日期或确认凭据。"
+                    if still_exists else "所有已完成里程碑均已补齐实际完成日期与凭据。"
+                )
+            else:
+                still_exists = sch.get("alert_level") in ("黄", "橙", "红") or len(delayed_ms) > 0
+                max_days = max(int(sch.get("max_milestone_delay_days") or 0), max(0, int(sch.get("delay_days") or 0)))
+                summary = (
+                    f"进度仍存在滞后（{len(delayed_ms)} 个延期里程碑，最长延期 {max_days} 天）。"
+                    if still_exists else "进度与关键里程碑已恢复按期推进。"
+                )
+            return {
+                "risk_domain": "进度风险",
+                "still_exists": still_exists,
+                "can_clear_risk": not still_exists,
+                "residual_amount": 0.0,
+                "residual_days": max_days if still_exists else 0,
+                "summary": summary,
+                "checked_items": [
+                    f"计划工期 / 已耗工期：{sch.get('planned_duration_days', 0)}天 / {sch.get('actual_elapsed_days', 0)}天",
+                    f"延期关键里程碑数：{len(delayed_ms)} 个",
+                    f"缺完成日期/凭据里程碑数：{len(unverified_ms)} 个",
+                ],
+            }
+
+        if bkey.startswith("inversion:") or category in ("流程倒挂", "流程合规"):
+            invs = [
+                inv for inv in ((detail.get("process_lifecycle") or {}).get("inversions") or [])
+                if str(inv.get("stage_key") or "") == obj_id or str(inv.get("inversion_key") or "") == obj_id
+            ]
+            still_exists = len(invs) > 0 or (matching_finding is not None)
+            residual_amt = float(invs[0].get("impact_amount") or 0.0) if invs else float(case_row.get("impact_amount") or 0.0)
+            summary = (
+                f"流程活动 {obj_id} 的前置审批/凭据/时间顺序异常仍存在（{invs[0].get('title') if invs else case_row.get('title')}）。"
+                if still_exists else "对应流程前置审批与凭据已补齐核验。"
+            )
+            return {
+                "risk_domain": "流程风险",
+                "still_exists": still_exists,
+                "can_clear_risk": not still_exists,
+                "residual_amount": round(residual_amt, 2) if still_exists else 0.0,
+                "residual_days": 0,
+                "summary": summary,
+                "checked_items": [f"核查流程活动：{obj_id or case_row.get('stage_key') or '流程前置'}"],
+            }
+
+        if bkey.startswith("finding:") and obj_id:
+            still_exists = matching_finding is not None
+            residual_amt = float(matching_finding.get("impact_amount") or 0.0) if matching_finding else 0.0
+            return {
+                "risk_domain": category or "专项风险",
+                "still_exists": still_exists,
+                "can_clear_risk": not still_exists,
+                "residual_amount": round(residual_amt, 2),
+                "residual_days": 0,
+                "summary": (
+                    f"对应风险事项（{matching_finding.get('title')}）在最新数据中依然存在。"
+                    if still_exists else "对应风险事项在最新业务数据中已低于触发条件。"
+                ),
+                "checked_items": [f"核对规则标识：{obj_id}"],
+            }
+
+        return {
+            "risk_domain": category or "人工登记事项",
+            "still_exists": False,
+            "can_clear_risk": True,
+            "residual_amount": 0.0,
+            "residual_days": 0,
+            "summary": "人工专项督办单，请结合经办凭据与最新项目快照进行复核裁定。",
+            "checked_items": ["人工建单复核项"],
+        }
 
     def list_cases(
         self,
@@ -226,9 +496,11 @@ class RiskCaseService:
         owner: Optional[str] = None,
         unassigned_only: bool = False,
         overdue_only: bool = False,
+        as_of: Optional[date] = None,
     ) -> Dict[str, Any]:
-        self.sync_cases(project_id=project_id)
-        today = _today_str()
+        if as_of is None:
+            self.sync_cases(project_id=project_id)
+        today = (as_of or date.today()).isoformat()
         sql = """
             SELECT rc.*, p.name AS project_name, p.project_code, p.customer_name,
                    p.project_manager, p.branch, p.status AS project_status, p.data_as_of
@@ -243,13 +515,38 @@ class RiskCaseService:
 
         with self.db.read_session() as conn:
             rows = conn.execute(sql, params).fetchall()
+            reviews_by_case: Dict[int, List[Dict[str, Any]]] = {}
+            if as_of is not None:
+                rev_rows = conn.execute("SELECT * FROM case_reviews ORDER BY id ASC").fetchall()
+                for rv in rev_rows:
+                    reviews_by_case.setdefault(int(rv["case_id"]), []).append(dict(rv))
 
-        all_items = [self._row_to_dict(r, today) for r in rows]
+        all_items: List[Dict[str, Any]] = []
+        for r in rows:
+            item = self._row_to_dict(r, today)
+            if as_of is not None:
+                first_seen = str(item.get("first_seen_date") or item.get("created_at") or "")[:10]
+                if first_seen and first_seen > today:
+                    continue
+                hist_reviews = [
+                    rv for rv in reviews_by_case.get(int(item["id"]), [])
+                    if str(rv.get("created_at") or "")[:10] <= today
+                ]
+                if hist_reviews:
+                    last_rv = hist_reviews[-1]
+                    item["case_status"] = last_rv["after_status"] or item["case_status"]
+                elif any(str(rv.get("created_at") or "")[:10] > today for rv in reviews_by_case.get(int(item["id"]), [])):
+                    item["case_status"] = "待核实"
+                    item["task_status"] = "待办理"
+                    item["risk_status"] = "经营风险仍存在"
+                    item["review_conclusion"] = ""
+            all_items.append(item)
         counts = {s: 0 for s in VALID_CASE_STATUSES}
         counts["total"] = len(all_items)
         counts["active"] = 0
         counts["overdue"] = 0
         counts["unassigned"] = 0
+        counts["risk_persists"] = 0
         for it in all_items:
             st = it["case_status"]
             if st in counts:
@@ -260,6 +557,8 @@ class RiskCaseService:
                     counts["unassigned"] += 1
                 if it["is_overdue"]:
                     counts["overdue"] += 1
+            if it.get("risk_status") == "经营风险仍存在":
+                counts["risk_persists"] += 1
 
         filtered = []
         for it in all_items:
@@ -313,9 +612,11 @@ class RiskCaseService:
 
         detail = self.queries.get_project_detail(int(case["project_id"]))
         metrics = (detail or {}).get("metrics") or {}
+        verification = self._verify_case_risk_fact(case, detail)
         return {
             "case": case,
             "reviews": reviews,
+            "verification": verification,
             "project_snapshot": {
                 "contract_amount": metrics.get("contract_amount", 0),
                 "target_cost": metrics.get("target_cost", 0),
@@ -324,6 +625,7 @@ class RiskCaseService:
                 "estimated_margin_rate": metrics.get("estimated_margin_rate"),
                 "target_margin_rate": metrics.get("target_margin_rate"),
                 "overdue_amount": (metrics.get("receivable") or {}).get("total_overdue_amount", 0),
+                "due_unpaid_amount": (metrics.get("receivable") or {}).get("due_unpaid_amount", 0),
                 "net_cash_flow": metrics.get("net_cash_flow", 0),
                 "payment_nodes": (metrics.get("receivable") or {}).get("items") or [],
             },
@@ -353,17 +655,17 @@ class RiskCaseService:
                     category, alert_level, priority, title, confirmed_fact, missing_evidence,
                     possible_causes, policy_clause, stage_key, stage_name,
                     impact_amount, impact_days, impact_label,
-                    case_status, task_status, owner, co_owner, due_date,
+                    case_status, task_status, risk_status, residual_impact_amount, owner, co_owner, due_date,
                     deliverable, action_plan, evidence_note, review_conclusion,
-                    first_seen_date, last_seen_date, reopen_count, created_at, updated_at
+                    first_seen_date, last_seen_date, reopen_count, recurrence_count, created_at, updated_at
                 ) VALUES (
                     '', ?, ?, 'manual', 'project', ?,
                     ?, ?, ?, ?, ?, ?,
                     ?, ?, ?, ?,
                     ?, 0, ?,
-                    ?, ?, ?, ?, ?,
+                    ?, ?, '经营风险仍存在', ?, ?, ?, ?,
                     ?, ?, '', '',
-                    ?, ?, 0, ?, ?
+                    ?, ?, 0, 0, ?, ?
                 )
                 """,
                 (
@@ -384,6 +686,7 @@ class RiskCaseService:
                     _fmt_impact(amt, 0, str(payload.get("category") or "经营风险")),
                     case_status,
                     task_status,
+                    amt,
                     owner,
                     str(payload.get("co_owner") or "").strip(),
                     due_date,
@@ -430,7 +733,7 @@ class RiskCaseService:
                 """
                 UPDATE risk_cases
                 SET owner = ?, co_owner = ?, due_date = ?, deliverable = ?, action_plan = ?,
-                    case_status = '处理中', task_status = '处理中', updated_at = ?
+                    case_status = '处理中', task_status = '处理中', risk_status = '整改处理中', updated_at = ?
                 WHERE id = ?
                 """,
                 (owner, co_owner, due_date, deliverable, action_plan, ts, int(case_id)),
@@ -480,7 +783,7 @@ class RiskCaseService:
             conn.execute(
                 """
                 UPDATE risk_cases
-                SET task_status = '已完成', case_status = '待复核', evidence_note = ?, updated_at = ?
+                SET task_status = '已完成', case_status = '待复核', risk_status = '待独立复核', evidence_note = ?, updated_at = ?
                 WHERE id = ?
                 """,
                 (evidence_note, ts, int(case_id)),
@@ -506,7 +809,7 @@ class RiskCaseService:
         return self.get_case(case_id)
 
     def review_case(self, case_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
-        """独立复核裁定：解除风险 / 更正误判 / 授权接受 -> 已办结；退回重办 -> 处理中。"""
+        """独立复核裁定：复核时实时核验最新业务数据，严禁在经营事实仍支持风险时直接认定已解除。"""
         result = str(payload.get("result") or "").strip()
         if result not in VALID_REVIEW_RESULTS:
             raise ValueError(f"复核结果无效，须为：{' / '.join(VALID_REVIEW_RESULTS)}")
@@ -515,39 +818,93 @@ class RiskCaseService:
             raise ValueError("必须填写复核意见与事实依据")
         operator = str(payload.get("operator") or "系统用户").strip()
         evidence_ref = str(payload.get("evidence_ref") or "").strip()
+        accepted_by = str(payload.get("accepted_by") or operator).strip()
+        accepted_basis = str(payload.get("accepted_basis") or evidence_ref or comment).strip()
         ts = now_iso()
 
         with self.db.transaction() as conn:
             row = conn.execute("SELECT * FROM risk_cases WHERE id = ?", (int(case_id),)).fetchone()
             if not row:
                 raise KeyError(f"经营问题 ID {case_id} 不存在")
-            before_status = row["case_status"]
-            if result == "退回重办":
-                after_status = "处理中"
-                next_task_status = "处理中"
-                reopen = int(row["reopen_count"] or 0) + 1
-            else:
-                after_status = "已办结"
-                next_task_status = "已完成"
-                reopen = int(row["reopen_count"] or 0)
-
-            detail = self.queries.get_project_detail(int(row["project_id"]))
+            case_dict = dict(row)
+            before_status = case_dict["case_status"]
+            detail = self.queries.get_project_detail(int(case_dict["project_id"]))
+            verification = self._verify_case_risk_fact(case_dict, detail)
             m = (detail or {}).get("metrics") or {}
             snap = {
                 "overall_alert_level": m.get("overall_alert_level"),
                 "estimated_margin_rate": m.get("estimated_margin_rate"),
                 "overdue_amount": (m.get("receivable") or {}).get("total_overdue_amount", 0),
+                "due_unpaid_amount": (m.get("receivable") or {}).get("due_unpaid_amount", 0),
                 "actual_cost": m.get("actual_cost", 0),
                 "eac_cost": m.get("eac_cost", 0),
+                "verification": verification,
             }
+
+            if result == "解除风险" and verification["still_exists"]:
+                raise RuleViolationError(
+                    "RULE_RISK_STILL_EXISTS",
+                    f"禁止直接认定风险已解除：{verification['summary']} "
+                    "如经办人已完成跟进动作但风险尚未消除，请选择「任务完成但风险仍存在」继续跟踪，或「退回重办」/「授权接受」。",
+                )
+
+            reopen = int(case_dict.get("reopen_count") or 0)
+            residual_amt = float(verification.get("residual_amount") or 0.0)
+            residual_days = int(verification.get("residual_days") or 0)
+            residual_summary = str(verification.get("summary") or "")
+
+            if result == "退回重办":
+                after_status = "处理中"
+                next_task_status = "处理中"
+                next_risk_status = "经营风险仍存在"
+                reopen += 1
+            elif result == "任务完成但风险仍存在":
+                after_status = "风险仍存在"
+                next_task_status = "已完成"
+                next_risk_status = "经营风险仍存在"
+            elif result == "授权接受":
+                if not accepted_basis:
+                    raise RuleViolationError("RULE_ACCEPT_BASIS_REQUIRED", "选择「授权接受」必须填写授权审批人与依据。")
+                after_status = "已办结"
+                next_task_status = "已完成"
+                next_risk_status = "经授权接受风险"
+            elif result == "更正误判":
+                after_status = "已办结"
+                next_task_status = "已完成"
+                next_risk_status = "经确认属于误判"
+                residual_amt = 0.0
+                residual_days = 0
+            else:
+                after_status = "已办结"
+                next_task_status = "已完成"
+                next_risk_status = "经营风险已解除"
+                residual_amt = 0.0
+                residual_days = 0
 
             conn.execute(
                 """
                 UPDATE risk_cases
-                SET case_status = ?, task_status = ?, review_conclusion = ?, reopen_count = ?, updated_at = ?
+                SET case_status = ?, task_status = ?, risk_status = ?,
+                    residual_impact_amount = ?, residual_impact_days = ?, residual_summary = ?,
+                    accepted_by = ?, accepted_basis = ?, verification_detail_json = ?,
+                    review_conclusion = ?, reopen_count = ?, updated_at = ?
                 WHERE id = ?
                 """,
-                (after_status, next_task_status, result, reopen, ts, int(case_id)),
+                (
+                    after_status,
+                    next_task_status,
+                    next_risk_status,
+                    residual_amt,
+                    residual_days,
+                    residual_summary,
+                    accepted_by if result == "授权接受" else "",
+                    accepted_basis if result == "授权接受" else "",
+                    json.dumps(verification, ensure_ascii=False),
+                    result,
+                    reopen,
+                    ts,
+                    int(case_id),
+                ),
             )
             conn.execute(
                 """
@@ -568,13 +925,19 @@ class RiskCaseService:
             )
             AuditRepo.write(
                 conn,
-                int(row["project_id"]),
+                int(case_dict["project_id"]),
                 "RiskCase",
                 int(case_id),
                 f"REVIEW_{result}",
                 operator,
                 comment,
-                {"case_status": before_status},
-                {"case_status": after_status, "review_conclusion": result},
+                {"case_status": before_status, "risk_status": case_dict.get("risk_status")},
+                {
+                    "case_status": after_status,
+                    "task_status": next_task_status,
+                    "risk_status": next_risk_status,
+                    "review_conclusion": result,
+                    "residual_impact_amount": residual_amt,
+                },
             )
         return self.get_case(case_id)

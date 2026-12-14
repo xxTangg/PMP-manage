@@ -131,6 +131,8 @@ class CostAndCashLedger:
     date_is_actual: bool = True
     service_period: str = ""  # 业务实际归属月份 YYYY-MM（空值默认同 occurred_date）
     reconciliation_status: str = ""  # '' | 财务已核销 | 业务已到账待核销
+    counterparty: str = ""  # 供应商/往来方
+    voucher_no: str = ""  # 原始凭证号/合同单号
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -241,6 +243,17 @@ class SettlementAndCloseout:
     typical_project: bool = False
     abnormal_close_approved: bool = False
     abnormal_close_reason: str = ""
+    abnormal_close_approver: str = ""
+    abnormal_close_approved_at: str = ""
+    abnormal_close_followup: str = ""
+    abnormal_close_uncollected: float = 0.0
+    abnormal_close_risk_snapshot: Dict[str, Any] = field(default_factory=dict)
+    finance_confirmed_cleared: bool = False
+    finance_confirmed_by: str = ""
+    finance_confirmed_at: str = ""
+    reconciliation_diff_amount: float = 0.0
+    reconciliation_diff_reason: str = ""
+    reconciliation_diff_evidence: str = ""
     closed_at: str = ""
     updated_by: str = ""
     updated_at: str = ""

@@ -10,6 +10,8 @@ function escHtml(str) {
 
 function renderInline(raw) {
   let s = escHtml(raw);
+  // 站内安全 Hash 链接（仅允许 #/... 路由）
+  s = s.replace(/\[([^\]]+)\]\((#\/[a-zA-Z0-9_/\-%\u4e00-\u9fa5]+)\)/g, '<a class="md-internal-link" href="$2" style="color:var(--primary, #155eef); text-decoration:underline; font-weight:500;">$1</a>');
   // 行内代码
   s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
   // 加粗

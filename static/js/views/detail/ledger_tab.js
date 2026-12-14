@@ -1,5 +1,6 @@
 /** 单项目页签 2：经营账（回答五个核心经营问题：目标毛利 / 预计毛利 / 差额 / 利润减少原因 / 实际回款与节点核销） */
 
+import { state } from "../../state.js?v=3.9.0-pmap";
 import { alertBadge, api, esc, fmtMoney } from "../../api.js?v=3.9.0-pmap";
 import { openVizDrawer } from "../../viz_drawer.js?v=3.9.0-pmap";
 import { openCaseDrawer } from "../../case_drawer.js?v=3.9.0-pmap";
@@ -11,7 +12,7 @@ function signedMoney(v) {
   return `${n > 0 ? "+" : ""}${fmtMoney(n)}`;
 }
 
-export function renderLedgerTab(container, detail, reload, switchView, onJumpStage = null) {
+export function renderLedgerTab(container, detail, reload, switchView, onJumpStage = null, openCrudDrawer = null) {
   const p = detail.project;
   const m = detail.metrics || {};
   const dp = m.dual_profit_view || {};
@@ -40,6 +41,14 @@ export function renderLedgerTab(container, detail, reload, switchView, onJumpSta
 
   container.innerHTML = `
     <div class="page-stack">
+      <div class="dc-tab-actions">
+        <span class="muted" style="font-size:12.5px;">单项目账目维护：本页支持单笔流水补录与发票追踪；成批预算/科目/流水修改请去「数据中心」。</span>
+        <div class="dc-tab-actions-btns">
+          ${openCrudDrawer ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-ledger-add-entry">+ 记一笔流水 / 改 ETC</button>` : ""}
+          ${openCrudDrawer ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-ledger-edit-invoice">维护发票流转</button>` : ""}
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-ledger-goto-datacenter">去数据中心在线改表</button>
+        </div>
+      </div>
       <!-- 首屏三组核心经营账：先回答利润，再看成本，最后看现金 -->
       <div class="erp-ledger-summary" aria-label="项目经营账核心汇总">
         <div class="erp-ledger-box">
@@ -89,24 +98,50 @@ export function renderLedgerTab(container, detail, reload, switchView, onJumpSta
         <div class="erp-ledger-box">
           <div class="erp-ledger-box-title">
             <span>三、资金账（计划到期应收 vs 累计实收）</span>
-            <span class="badge ${rec.total_overdue_amount > 0 ? "badge-红" : "badge-ok"}">${rec.total_overdue_amount > 0 ? "存在未收" : "回款正常"}</span>
+            <span class="badge ${rec.assessment_status === "data_missing" ? "badge-status" : (rec.due_unpaid_amount || rec.total_overdue_amount) > 0 ? "badge-红" : "badge-ok"}">${esc(rec.receivable_fact_status || (rec.total_overdue_amount > 0 ? "存在未收" : "数据不足"))}</span>
           </div>
           <div class="erp-ledger-eq">
             <div>
-              <div class="muted" style="font-size:11.5px;">满月逾期未收</div>
-              <div class="erp-ledger-main ${rec.total_overdue_amount > 0 ? "text-red" : ""}">${rec.assessment_status === "data_missing" ? "待评估" : fmtMoney(rec.total_overdue_amount || 0)}</div>
+              <div class="muted" style="font-size:11.5px;">到期未收（满月 ${fmtMoney(rec.total_overdue_amount || 0)} · 未满月 ${fmtMoney(rec.overdue_under_1m_amount || 0)}）</div>
+              <div class="erp-ledger-main ${(rec.due_unpaid_amount || rec.total_overdue_amount) > 0 ? "text-red" : ""}">${rec.assessment_status === "data_missing" ? "数据不足" : fmtMoney(rec.due_unpaid_amount ?? rec.total_overdue_amount ?? 0)}</div>
             </div>
             <div style="text-align:right;">
-              <div class="muted" style="font-size:11.5px;">累计实收 / 净现金流</div>
-              <div style="font-weight:600;font-size:13.5px;" class="num">${fmtMoney(cf.received_amount || 0)}</div>
+              <div class="muted" style="font-size:11.5px;">累计实收 / 督办等级</div>
+              <div style="font-weight:600;font-size:13.5px;" class="num">${fmtMoney(cf.received_amount || 0)} · ${esc(rec.supervision_level || "数据不足")}</div>
             </div>
           </div>
           <div class="erp-ledger-sub">
-            <span>计划到期应收：${cf.planned_receivable_to_date != null ? fmtMoney(cf.planned_receivable_to_date) : "待核"}</span>
-            <span>净现金流：<strong class="${(m.net_cash_flow || 0) < 0 ? "text-red" : ""}">${fmtMoney(m.net_cash_flow || 0)}</strong></span>
+            <span>计划到期应收：${rec.planned_receivable_to_date != null ? fmtMoney(rec.planned_receivable_to_date) : "数据不足"}</span>
+            <span>净现金流：<strong class="${(m.net_cash_flow || 0) < 0 ? "text-red" : ""}">${fmtMoney(m.net_cash_flow || 0)}</strong> · 责任：${esc(rec.current_owner_role || "—")}</span>
           </div>
+          ${rec.advisory_message ? `<div class="muted" style="font-size:11.5px;margin-top:6px;">${esc(rec.advisory_message)}</div>` : ""}
         </div>
       </div>
+
+      <!-- 零、四算联动十节点与利润变化可核对归因 -->
+      <section class="data-panel">
+        <div class="data-panel-header">
+          <h2 class="data-panel-title">四算联动链与利润变化归因</h2>
+          <span class="data-panel-caption">区分批准基线调整与真实经营变化 · 缺 ETC 不伪造完工毛利</span>
+        </div>
+        <div class="detail-panel-body">
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:8px; margin-bottom:10px;">
+            ${(m.four_budget_linkage || []).map((node) => `
+              <div style="border:1px solid #e8e8e8; border-radius:6px; padding:8px 10px; background:#fafafa;">
+                <div class="muted" style="font-size:11.5px;">${esc(node.label)}</div>
+                <div class="num" style="font-weight:600; font-size:13.5px; margin:2px 0;">${node.amount == null ? "数据不足" : fmtMoney(node.amount)}</div>
+                <div style="font-size:11px;"><span class="badge ${node.data_status === "已确认" ? "badge-ok" : node.data_status === "数据不足" ? "badge-红" : "badge-status"}">${esc(node.data_status)}</span></div>
+              </div>
+            `).join("")}
+          </div>
+          ${(m.profit_attribution?.factors || []).length ? `
+            <div class="erp-compare-kv">
+              <strong>利润归因拆解（较原始目标利润 ${signedMoney(m.profit_attribution.vs_original_profit_delta)}）：</strong>
+              ${m.profit_attribution.factors.map((f) => `${esc(f.label)} ${signedMoney(f.impact_amount)}`).join(" ｜ ")}
+            </div>
+          ` : ""}
+        </div>
+      </section>
 
       <!-- 一、成本科目偏差穿透表（单列未解释的剩余估计差额，不硬凑） -->
       <section class="data-panel">
@@ -228,6 +263,24 @@ export function renderLedgerTab(container, detail, reload, switchView, onJumpSta
 
   renderFinanceCard(container, detail, onJumpStage);
 
+  container.querySelector("#btn-ledger-add-entry")?.addEventListener("click", () => {
+    if (openCrudDrawer) openCrudDrawer("ledger");
+  });
+  container.querySelector("#btn-ledger-edit-invoice")?.addEventListener("click", () => {
+    if (openCrudDrawer) openCrudDrawer("invoice");
+  });
+  container.querySelector("#btn-ledger-goto-datacenter")?.addEventListener("click", () => {
+    state.importTargetProject = { id: p.id, project_code: p.project_code, name: p.name };
+    switchView("imports", p.id, {
+      importsSubTab: "grid",
+      importInitialSheet: "成本预算与实际",
+      fromView: "detail",
+      fromProjectId: p.id,
+      fromDetailTab: "ledger",
+      fromLabel: `「${p.name}」`,
+    });
+  });
+
   // 点击利润差额：公式与依据抽屉
   container.querySelector("#btn-drill-profit-delta")?.addEventListener("click", () => {
     openVizDrawer({
@@ -252,20 +305,34 @@ export function renderLedgerTab(container, detail, reload, switchView, onJumpSta
     });
   });
 
-  // 点击成本科目：展开该科目原始业务流水
+  // 点击成本科目：调用 cost-trace 展开科目原始流水、入账状态与供应商/凭据追溯
   container.querySelectorAll("[data-drill-cost-cat]").forEach((el) => {
-    el.addEventListener("click", (e) => {
+    el.addEventListener("click", async (e) => {
       e.stopPropagation();
       const cat = el.dataset.drillCostCat;
-      const rows = ledgerRows.filter((r) => (r.entry_type === "实际成本" || r.entry_type === "成本") && r.category === cat);
+      let rows = ledgerRows.filter((r) => (r.entry_type === "实际成本" || r.entry_type === "成本") && r.category === cat);
+      let traceCat = null;
+      try {
+        const asOfQ = state.asOfDate ? `?as_of=${encodeURIComponent(state.asOfDate)}` : "";
+        const trace = await api(`/api/projects/${p.id}/cost-trace${asOfQ}`);
+        traceCat = (trace.categories || []).find((c) => c.category === cat);
+        if (traceCat && Array.isArray(traceCat.entries) && traceCat.entries.length) {
+          rows = traceCat.entries;
+        }
+      } catch { /* fallback to local rows */ }
       openVizDrawer({
-        title: `成本科目明细：${cat}`,
-        subtitle: `${p.name} · 共 ${rows.length} 笔有效流水`,
-        badgeHtml: `<span class="badge badge-status">事实流水</span>`,
+        title: `成本形成追溯：${cat}`,
+        subtitle: `${p.name} · 共 ${rows.length} 笔明细${traceCat ? ` · 财务已入账 ${fmtMoney(traceCat.financial_booked_amount)} / 未入账 ${fmtMoney(traceCat.incurred_unbooked_amount)}` : ""}`,
+        badgeHtml: `<span class="badge badge-status">逐层下钻</span>`,
         bodyHtml: rows.length
           ? `<div class="table-wrap"><table class="data-table">
-              <thead><tr><th>发生日期</th><th class="num">金额</th><th>说明 / 来源</th></tr></thead>
-              <tbody>${rows.map((r) => `<tr><td class="num">${esc(r.occurred_date || "—")}</td><td class="num"><strong>${fmtMoney(r.amount)}</strong></td><td>${esc(r.description || "—")}<div class="muted" style="font-size:11.5px;">${esc(r.source_ref || r.data_source_trust || "")}</div></td></tr>`).join("")}</tbody>
+              <thead><tr><th>发生日期 / 归属期</th><th class="num">金额</th><th>确认状态</th><th>往来方 / 凭据 / 说明</th></tr></thead>
+              <tbody>${rows.map((r) => `<tr>
+                <td class="num">${esc(r.occurred_date || "—")}<div class="muted" style="font-size:11px;">归属 ${esc(r.service_period || "—")}</div></td>
+                <td class="num"><strong>${fmtMoney(r.amount)}</strong></td>
+                <td><span class="badge ${r.accounting_status === "财务已入账" ? "badge-ok" : "badge-橙"}">${esc(r.accounting_status || r.data_source_trust || "待核")}</span></td>
+                <td><div>${esc(r.counterparty || "—")} · ${esc(r.voucher_no || r.source_ref || "—")}</div><div class="muted" style="font-size:11.5px;">${esc(r.description || "—")}</div></td>
+              </tr>`).join("")}</tbody>
             </table></div>`
           : `<div class="empty-state">该科目暂无独立明细流水（可能来自汇总导入表，请在数据中心查看导入批次）。</div>`,
       });

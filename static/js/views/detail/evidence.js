@@ -10,18 +10,50 @@ import {
   buildProfileChangesLedgersHtml,
 } from "./evidence_sections.js?v=3.9.0-pmap";
 
-export function renderEvidencePerspective(container, detail, bl, reload) {
+const SECTION_LABELS = {
+  invoice: "发票流转卡点维护",
+  clue: "会议纪要与文本线索抽取",
+  profile: "项目主档与专项管理字段",
+  change: "已批变更登记（附件 10）",
+  ledger: "单笔收支流水与 ETC 补录",
+};
+
+export function renderEvidencePerspective(container, detail, bl, reload, focusSection = "all") {
   const p = detail.project;
   const m = detail.metrics;
   const costCats = (state.meta.standard_cost_items || []).map((x) => x.name);
+  const focusBar = focusSection !== "all" && SECTION_LABELS[focusSection] ? `
+    <div class="dc-focus-bar" id="evidence-focus-bar">
+      <span>当前聚焦：<strong>${esc(SECTION_LABELS[focusSection])}</strong>（单项目原地维护）</span>
+      <button type="button" class="btn btn-secondary btn-sm" id="btn-show-all-evidence">展开全部项目档案</button>
+    </div>
+  ` : "";
 
   container.innerHTML = [
+    focusBar,
     buildPeriodAndSettlementHtml(detail, m),
     buildMilestonesAndReceivablesHtml(m, bl),
     buildInvoicesAndLaborHtml(detail, p, m),
     buildCluesAndBaselinesHtml(detail),
     buildProfileChangesLedgersHtml(detail, p, m, bl, costCats),
   ].join("\n");
+
+  const applyFocus = (section) => {
+    const allowed = section === "ledger" ? new Set(["ledger", "ledger_list"]) : new Set([section]);
+    container.querySelectorAll("[data-crud-section]").forEach((sec) => {
+      const key = sec.getAttribute("data-crud-section");
+      const show = section === "all" || allowed.has(key);
+      sec.classList.toggle("hidden", !show);
+      if (show && sec.tagName === "DETAILS" && section !== "all") {
+        sec.open = true;
+      }
+    });
+  };
+  applyFocus(focusSection);
+  container.querySelector("#btn-show-all-evidence")?.addEventListener("click", () => {
+    container.querySelector("#evidence-focus-bar")?.remove();
+    applyFocus("all");
+  });
 
   bindProfileForm(p, reload);
   bindClueHandlers(container, p, reload);

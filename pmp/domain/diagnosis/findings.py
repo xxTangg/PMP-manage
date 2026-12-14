@@ -165,6 +165,25 @@ def build_structured_findings(
             ],
             "source_refs": [bl_src],
         })
+    if schedule_eval.get("has_unverified_completions"):
+        unv_ms = [m for m in schedule_eval.get("milestones", []) if m.get("completion_evidence_missing")]
+        unv_names = "、".join(f"「{m['name']}」" for m in unv_ms[:3])
+        findings.append({
+            "finding_key": "schedule:missing_completion_evidence",
+            "risk_type": "进度风险",
+            "risk_nature": "待核实线索",
+            "alert_level": "黄",
+            "supervision_level": "项目经理核实凭据",
+            "title": f"里程碑完成证据缺失（{len(unv_ms)} 个节点待核实）",
+            "fact": f"里程碑 {unv_names} 已标记为「已完成」，但缺少实际完成日期或确认凭据。",
+            "impact": "缺少实际完成日期及交付/验收凭据时，不得认定整体进度正常。",
+            "impact_amount": 0.0,
+            "impact_metric_value": float(len(unv_ms)),
+            "calculation_basis": "检查里程碑 status=='已完成' 且 actual_end 为空的节点。",
+            "policy_clause": "《销售项目管理办法》第15–18条、第46条",
+            "verify_actions": ["补充实际完成日期并上传客户签收/交付确认凭据。"],
+            "source_refs": [bl_src],
+        })
 
     # 3. 回款逾期风险（自然月精确计算 + 节点精准匹配）
     rec_lvl = receivable_eval.get("alert_level", "未评估")
@@ -202,6 +221,26 @@ def build_structured_findings(
             ],
             "source_refs": list(dict.fromkeys([bl_src, *rec_refs])),
             "payment_node_ids": [node["id"] for node in overdue_nodes],
+        })
+    elif receivable_eval.get("overdue_under_1m_amount", 0) > 0:
+        under_nodes = [n for n in receivable_eval.get("items", []) if n.get("overdue_days", 0) > 0 and n.get("unpaid_amount", 0) > 0]
+        rec_refs = _collect_ledger_sources(ledgers, ("回款到账",)) or [default_src]
+        findings.append({
+            "finding_key": "receivable:due_under_1m",
+            "risk_type": "回款风险",
+            "risk_nature": "已发生事实",
+            "alert_level": "蓝",
+            "supervision_level": receivable_eval.get("supervision_level", "未达督办条件"),
+            "title": f"到期未收 {_fmt_wan(receivable_eval['overdue_under_1m_amount'])}（逾期 {receivable_eval['max_overdue_days']} 天 · 未满1个月）",
+            "fact": receivable_eval.get("advisory_message") or f"截至 {receivable_eval['as_of_date']}，有 {len(under_nodes)} 个节点已过计划收款日但尚未满 1 个自然月。",
+            "impact": f"已发生到期未收 {_fmt_wan(receivable_eval['overdue_under_1m_amount'])}，虽尚未触发第 49 条 1 个月督办门槛，但不可视为回款正常。",
+            "impact_amount": float(receivable_eval["overdue_under_1m_amount"]),
+            "impact_metric_value": float(receivable_eval["max_overdue_days"]),
+            "calculation_basis": "依据计划收款日与统计截止日比较，逾期天数 > 0 且不足 1 个自然月。",
+            "policy_clause": "《销售项目管理办法》第49条",
+            "verify_actions": ["由项目经理跟进客户开票与付款审批进度，避免跨入 1 个月督办期。"],
+            "source_refs": list(dict.fromkeys([bl_src, *rec_refs])),
+            "payment_node_ids": [node["id"] for node in under_nodes],
         })
 
     # 4. 分包借款超 90 天红线
@@ -271,14 +310,30 @@ def build_structured_findings(
     if breaches:
         label, ratio, plan, actual, level = max(breaches, key=lambda check: check[1])
         difference = round(actual - plan, 2)
+        cum_budget_note = ""
+        if cost_eval.get("has_budget") and cost_eval.get("actual_cost", 0) <= cost_eval.get("target_cost", 0):
+            cum_budget_note = (
+                f"；同时累计实际成本（{_fmt_wan(cost_eval['actual_cost'])}）尚未超过全项目总目标预算（{_fmt_wan(cost_eval['target_cost'])}）"
+            )
         add_finding(
             "cost:period_plan_overrun", "成本风险", level, f"{label}成本超同期计划 {ratio:.2f}%",
-            f"{label}计划成本 {_fmt_wan(plan)}，实际成本 {_fmt_wan(actual)}。",
-            f"同期成本超支 {_fmt_wan(difference)}，请核查支出是否超出当期交付节奏。",
-            "以同期计划为分母，按（实际成本 − 同期计划成本）/ 同期计划成本计算。",
+            f"{label}计划成本 {_fmt_wan(plan)}，实际成本 {_fmt_wan(actual)}{cum_budget_note}。",
+            f"同期成本超支 {_fmt_wan(difference)}（+{ratio:.2f}%），请核查支出是否超出当期交付节奏。",
+            "以同期计划为分母，按（实际成本 − 同期计划成本）/ 同期计划成本计算（>5%橙灯，>10%红灯）。",
             "《销售项目管理办法》第37条，附件8、13",
             ["核对分月成本计划、附件 13 本期实际及付款或入账提前事项。"],
             difference, ratio, list(dict.fromkeys([bl_src, *_collect_ledger_sources(ledgers, ("实际成本",))])),
+        )
+
+    if cost_eval.get("actual_cost", 0) > 0 and not (project.initiation_basis or "").strip() and not (project.contract_no or "").strip():
+        add_finding(
+            "initiation:basis_missing", "立项依据", "黄", "已发生实际成本但缺少正式立项依据（待核实）",
+            f"项目已发生实际成本 {_fmt_wan(cost_eval['actual_cost'])}，但主档尚未登记正式立项依据（生效合同/中标通知书/委托函）或合同编号。",
+            "依据第7条需核实是否已完成正式立项审批，系统暂标为待核实，不直接认定违规或自动补为生效合同。",
+            "检查 actual_cost > 0 且 initiation_basis 与 contract_no 均为空。",
+            "《销售项目管理办法》第7条、第8条",
+            ["核实是否已取得生效合同、中标通知书或委托函并补录立项依据。"],
+            cost_eval["actual_cost"], cost_eval["actual_cost"], [default_src], nature="待核实线索",
         )
 
     bid = cost_eval.get("bid_budget", 0)

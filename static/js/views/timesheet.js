@@ -10,8 +10,10 @@ let tsPage = 1;
 const TS_PAGE_SIZE = 15;
 let tsSearchTimer = null;
 let editingTsId = null;
+let cachedSwitchView = null;
 
-export async function renderTimesheetView(containerEl = null) {
+export async function renderTimesheetView(containerEl = null, switchView = null) {
+  if (typeof switchView === "function") cachedSwitchView = switchView;
   await refreshProjectsCache();
   const activeProjects = state.projectsCache.filter(
     (x) => x.project.status === "已立项执行" || x.project.status === "验收中"
@@ -43,8 +45,12 @@ export async function renderTimesheetView(containerEl = null) {
 
   el.innerHTML = `
     <div class="page-stack timesheet-page">
-      <div class="banner banner-blue">
-        <span>人工成本核查请在「上传 / 更新 Excel」导入附件 9 和 12。本页用于补录零星工时，归集后按附件 13 累计台账截止日自动去重。</span>
+      <div class="banner banner-blue" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+        <span>权责说明：批量人工成本分摊（附件 9）与工时表（附件 12）请优先通过「在线粘贴 / 改表」或「批量上传 .xlsx」导入；本页专注零星工时补录、审核与归集（按附件 13 截止日自动去重）。</span>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-ts-goto-labor-grid">在线填报附件 9 分摊表</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-ts-goto-upload">批量上传 .xlsx</button>
+        </div>
       </div>
 
       <section class="data-panel form-panel" aria-label="手工补录工时">
@@ -196,6 +202,17 @@ export async function renderTimesheetView(containerEl = null) {
       </section>
     </div>
   `;
+
+  el.querySelector("#btn-ts-goto-labor-grid")?.addEventListener("click", () => {
+    if (cachedSwitchView) {
+      cachedSwitchView("imports", null, { importsSubTab: "grid", importInitialSheet: "人工成本分摊", preserveReturn: true });
+    }
+  });
+  el.querySelector("#btn-ts-goto-upload")?.addEventListener("click", () => {
+    if (cachedSwitchView) {
+      cachedSwitchView("imports", null, { importsSubTab: "upload", preserveReturn: true });
+    }
+  });
 
   el.querySelectorAll("[data-qrow]").forEach((inp) => {
     inp.addEventListener("change", () => {

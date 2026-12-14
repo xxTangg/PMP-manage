@@ -21,7 +21,7 @@ export function buildPeriodAndSettlementHtml(detail, m) {
   const monthlyActual = m.period_plan.period_cost_reports;
   const months = [...new Set([...Object.keys(monthlyPlan), ...Object.keys(monthlyActual)])].sort();
   return `
-    <div class="grid-2">
+    <div class="grid-2" data-crud-section="period">
       <div class="data-panel detail-data-panel">
         <div class="data-panel-header"><h2 class="data-panel-title">分期成本计划与当期实际</h2></div>
         <div class="detail-panel-body">
@@ -55,7 +55,7 @@ export function buildMilestonesAndReceivablesHtml(m, bl) {
   const msList = m.schedule.milestones;
   const unaligned = bl?.source_meta?.unaligned_tasks || [];
   return `
-    <div class="grid-2">
+    <div class="grid-2" data-crud-section="milestones">
       <div class="data-panel detail-data-panel">
         <div class="data-panel-header">
           <h2 class="data-panel-title">关键里程碑明细</h2>
@@ -119,7 +119,7 @@ export function buildInvoicesAndLaborHtml(detail, p, m) {
   const paymentNodes = m.receivable?.items || [];
   const nodeLabel = (node) => [node.contract_no, node.name].filter(Boolean).join(" · ");
   return `
-    <div class="data-panel detail-data-panel">
+    <div class="data-panel detail-data-panel" data-crud-section="invoice">
       <div class="data-panel-header">
         <h2 class="data-panel-title">发票流转卡点台账（${(detail.invoices || []).length}）</h2>
         <span class="muted">精准定位已开票但在客户内部停滞的回款卡点（停滞超 30 天高亮预警）</span>
@@ -171,7 +171,7 @@ export function buildInvoicesAndLaborHtml(detail, p, m) {
         </form>` : ""}
     </div>
 
-    <div class="data-panel detail-data-panel">
+    <div class="data-panel detail-data-panel" data-crud-section="labor">
       <div class="data-panel-header"><h2 class="data-panel-title">人工成本与工时交叉核查</h2></div>
       ${laborRows.length ? `
         <div class="meta-strip">
@@ -203,7 +203,7 @@ export function buildInvoicesAndLaborHtml(detail, p, m) {
 
 export function buildCluesAndBaselinesHtml(detail) {
   return `
-    <details class="data-panel detail-data-panel detail-disclosure">
+    <details class="data-panel detail-data-panel detail-disclosure" data-crud-section="clue">
       <summary class="data-panel-title detail-disclosure-summary">单项目文本线索与人工复核（${(detail.clues || []).length}）</summary>
       <form id="form-extract-clues" class="sub-panel detail-flush detail-spaced-bottom">
         <div class="form-grid detail-spaced-bottom-sm">
@@ -247,7 +247,7 @@ export function buildCluesAndBaselinesHtml(detail) {
       </table></div>` : `<p class="muted">暂无抽取或登记的非结构化线索。</p>`}
     </details>
 
-    <div class="data-panel detail-data-panel">
+    <div class="data-panel detail-data-panel" data-crud-section="baselines">
       <div class="data-panel-header">
         <h2 class="data-panel-title">预算基线版本（原始基线 v1 vs 当前批准基线）</h2>
         <span class="muted">共 ${detail.baselines.length} 个版本</span>
@@ -285,7 +285,7 @@ export function buildProfileChangesLedgersHtml(detail, p, m, bl, costCats) {
   const canCreateChange = p.status !== "商机筹备" && p.status !== "决算中" && !isSealed;
 
   return `
-    <details id="card-custom-fields-edit" class="data-panel detail-data-panel detail-disclosure ${missingReq.length ? "is-warning" : ""}" ${missingReq.length ? "open" : ""}>
+    <details id="card-custom-fields-edit" data-crud-section="profile" class="data-panel detail-data-panel detail-disclosure ${missingReq.length ? "is-warning" : ""}" ${missingReq.length ? "open" : ""}>
       <summary class="data-panel-title detail-disclosure-summary">
         项目主档与管理字段编辑（${applicableFields.length} 项专项字段${missingReq.length ? ` · <span class="text-red">待补充 ${missingReq.length} 项：${esc(missingReq.join("、"))}</span>` : " · 已完整"}）
       </summary>
@@ -334,7 +334,7 @@ export function buildProfileChangesLedgersHtml(detail, p, m, bl, costCats) {
       </form>
     </details>
 
-    <div class="data-panel detail-data-panel">
+    <div class="data-panel detail-data-panel" data-crud-section="change">
       <div class="data-panel-header">
         <h2 class="data-panel-title">已批变更登记（附件 10）</h2>
         <span class="muted">共 ${changeList.length} 条变更 · 登记预算或工期调整后生成新版基线</span>
@@ -378,7 +378,7 @@ export function buildProfileChangesLedgersHtml(detail, p, m, bl, costCats) {
       ` : ""}
     </div>
 
-    <div class="data-panel detail-data-panel">
+    <div class="data-panel detail-data-panel" data-crud-section="ledger_list">
       <div class="data-panel-header">
         <h2 class="data-panel-title">成本与收支记录（含原始 Excel 来源定位）</h2>
         <span class="muted">共 ${detail.ledgers.length} 条记录</span>
@@ -403,8 +403,8 @@ export function buildProfileChangesLedgersHtml(detail, p, m, bl, costCats) {
       </div>
     </div>
 
-    <details class="data-panel detail-data-panel detail-disclosure">
-      <summary class="data-panel-title detail-disclosure-summary">手工数据修正入口（优先通过「上传 / 更新 Excel」维护数据）</summary>
+    <details class="data-panel detail-data-panel detail-disclosure" data-crud-section="ledger">
+      <summary class="data-panel-title detail-disclosure-summary">手工数据修正入口（批量台账请优先通过「数据中心」更新）</summary>
       <div class="detail-spaced-top">
         ${bl ? `
           <form id="form-progress" class="sub-panel form-grid detail-flush">

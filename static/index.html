@@ -28,11 +28,31 @@
           <span id="nav-badge-risk" class="nav-pill nav-pill-red" style="display:none;"></span>
         </button>
 
-        <button type="button" class="nav-item" data-view="projects">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M3 12h18"/><path d="M3 18h18"/></svg>
-          <span>项目管理</span>
-          <span id="nav-badge-total" class="nav-pill nav-pill-muted" style="display:none;"></span>
-        </button>
+        <div class="nav-group is-open" id="nav-projects-group">
+          <button type="button" class="nav-item" data-view="projects">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M3 12h18"/><path d="M3 18h18"/></svg>
+            <span>项目管理</span>
+            <span id="nav-badge-total" class="nav-pill nav-pill-muted" style="display:none;"></span>
+          </button>
+          <div class="nav-sub-list" id="nav-projects-sub" aria-label="项目快捷分类">
+            <button type="button" class="nav-sub-item" data-proj-nav-preset="high_risk">
+              <span>红橙高风险</span>
+              <span id="nav-badge-proj-high-risk" class="nav-pill nav-pill-red" style="display:none;"></span>
+            </button>
+            <button type="button" class="nav-sub-item" data-proj-nav-preset="margin_alert">
+              <span>毛利异常</span>
+              <span id="nav-badge-proj-margin" class="nav-pill nav-pill-orange" style="display:none;"></span>
+            </button>
+            <button type="button" class="nav-sub-item" data-proj-nav-preset="overdue">
+              <span>有逾期回款</span>
+              <span id="nav-badge-proj-overdue" class="nav-pill nav-pill-orange" style="display:none;"></span>
+            </button>
+            <button type="button" class="nav-sub-item" data-proj-nav-preset="data_gap">
+              <span>数据待补</span>
+              <span id="nav-badge-proj-gap" class="nav-pill nav-pill-muted" style="display:none;"></span>
+            </button>
+          </div>
+        </div>
 
         <button type="button" class="nav-item" data-view="cases">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
@@ -93,10 +113,11 @@
             <span>视角</span>
             <select id="global-role-select" class="erp-role-select" aria-label="切换管理角色视角">
               <option value="executive">公司领导</option>
-              <option value="biz_ops">经营管理部</option>
               <option value="pmo">项目管理部</option>
-              <option value="finance">财务人员</option>
+              <option value="branch">分支机构负责人</option>
               <option value="pm">项目经理</option>
+              <option value="finance">财资部</option>
+              <option value="biz_ops">经营管理部</option>
             </select>
           </label>
           <div class="global-search-wrap">
@@ -296,6 +317,6 @@
   </div>
 
   <script src="/vendor/echarts.min.js"></script>
-  <script type="module" src="/js/main.js?v=3.9.2-rf"></script>
+  <script type="module" src="/js/main.js?v=3.9.9-rf"></script>
 </body>
 </html>

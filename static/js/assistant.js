@@ -24,6 +24,10 @@ const TOOL_LABELS = {
   trace_ontology_skeleton: "沿流程骨架上下游追溯",
   inspect_rule_evidence: "穿透制度规则与字段证据",
   list_object_instances: "检索业务单据对象实例",
+  list_risk_cases: "风险整改与复核台账",
+  get_data_completeness: "18维经营数据完整性评分",
+  find_budget_masking_projects: "预算调整掩盖超支排查",
+  find_acceptance_at_risk_projects: "延期及缺失凭据验收风险排查",
 };
 
 const SKELETON_TOOLS = new Set([
@@ -33,10 +37,14 @@ const SKELETON_TOOLS = new Set([
 ]);
 
 const GLOBAL_QUICK_QUESTIONS = [
-  "挑一个红灯项目，沿流程骨架追溯它卡在哪个前置环节并列出字段证据",
-  "哪些项目逾期超过 3 个月？",
-  "成本超支最严重的前 5 个项目是谁？",
-  "对比各分支机构的经营健康度与逾期总额",
+  "哪些项目最值得我今天关注？",
+  "有哪些回款已经达到督办条件？",
+  "哪些整改已完成但经营风险依然存在？",
+  "哪些项目存在通过调整预算掩盖超支的可能？",
+  "哪些项目发生了成本，但缺少立项依据？",
+  "为什么项目经理说赚钱，财务却说亏损？",
+  "哪些项目可能无法按期验收？",
+  "哪些问题需要公司领导协调？",
 ];
 
 let quickBoxEl = null;
@@ -148,8 +156,9 @@ export function initAIAssistant() {
       history.push({ role: "assistant", content: res.content });
       if (history.length > 10) history.splice(0, history.length - 10);
 
-      const modeLabel = `DeepSeek · ${esc(res.model)}`;
-      const modeCls = "badge-ok";
+      const isRuleMode = res.mode === "deterministic_rules";
+      const modeLabel = isRuleMode ? `确定性规则引擎` : `DeepSeek · ${esc(res.model)}`;
+      const modeCls = isRuleMode ? "badge-蓝" : "badge-ok";
       const latencyHtml = res.latency_ms > 0 ? `<span class="muted">${(res.latency_ms / 1000).toFixed(1)}s</span>` : "";
       const rawTools = res.tool_calls_used || [];
       const toolsHtml = rawTools.length
@@ -177,6 +186,15 @@ export function initAIAssistant() {
         ${reasoningHtml}
         <div class="md-body">${renderMarkdown(res.content)}</div>
       `;
+      loadingEl.querySelectorAll(".md-internal-link").forEach((a) => {
+        a.addEventListener("click", (e) => {
+          const href = a.getAttribute("href");
+          if (href && href.startsWith("#/")) {
+            e.preventDefault();
+            window.location.hash = href;
+          }
+        });
+      });
     } catch (err) {
       loadingEl.innerHTML = `
         <div class="banner banner-red" style="margin:0;">

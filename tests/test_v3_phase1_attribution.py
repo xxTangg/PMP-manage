@@ -380,6 +380,67 @@ class TestV3Phase1Attribution(unittest.TestCase):
         self.assertIn("cost:cross_period_distortion", fkeys)
         self.assertIn("invoice:customer_stalled", fkeys)
 
+    def test_10_full_9sheet_grid_template_project_grid_and_invoice_role(self) -> None:
+        """全套 9 表在线模板/项目导出、空白扩展表自动忽略与 SheetConfigInput(invoice_tracking) 验证。"""
+        from pmp.api.routes.imports import SheetConfigInput
+
+        cfg = SheetConfigInput(sheet_name="发票流转台账", role="invoice_tracking")
+        self.assertEqual(cfg.role, "invoice_tracking")
+
+        core_tpl = self.importer.get_template_grid(include_sample=True, scope="core")
+        self.assertEqual(len(core_tpl), 4)
+
+        full_tpl = self.importer.get_template_grid(include_sample=True, scope="full")
+        self.assertEqual(len(full_tpl), 9)
+
+        parsed = self.importer.parse_grid(full_tpl, filename="full_9sheet_demo.xlsx", operator="测试员")
+        roles = {s["sheet_name"]: s["role"] for s in parsed["sheets"]}
+        self.assertEqual(roles["合同与补充协议"], "contracts")
+        self.assertEqual(roles["人工成本分摊"], "labor_allocation")
+        self.assertEqual(roles["发票流转台账"], "invoice_tracking")
+        self.assertEqual(roles["过程结算台账"], "process_settlement")
+        self.assertEqual(roles["收支明细流水"], "ledger")
+
+        confirmed = self.importer.confirm_import(
+            parsed["draft_token"],
+            data_as_of=date.today().isoformat(),
+            amount_unit="元",
+            amount_scope="cumulative",
+            sheet_configs=[
+                {"sheet_name": s["sheet_name"], "role": s["role"], "mapping": s["mapping"]}
+                for s in parsed["sheets"]
+            ],
+            operator="测试员",
+        )
+        pid = confirmed["projects"][0]["project_id"]
+
+        exported_full = self.importer.get_project_grid(pid, scope="full")
+        self.assertEqual(len(exported_full["sheets"]), 9)
+        self.assertGreaterEqual(len(exported_full["sheets"]["发票流转台账"]), 2)
+        self.assertGreaterEqual(len(exported_full["sheets"]["合同与补充协议"]), 2)
+
+        # 对空扩展表仅保留表头，parse_grid 应自动忽略空扩展表
+        p2 = self.cmd.create_project({
+            "project_code": "MIN-02",
+            "name": "仅核心四表项目",
+            "business_type": "系统运维项目",
+            "contract_amount": 500000,
+            "project_manager": "李工",
+            "status": "已立项执行",
+            "baseline": {"cost_items": {"自有员工成本": 300000}, "planned_duration_days": 90},
+        })
+        pid2 = p2["project"]["id"]
+        min_grid = self.importer.get_project_grid(pid2, scope="full")
+        self.assertEqual(len(min_grid["sheets"]), 9)
+        self.assertEqual(len(min_grid["sheets"]["发票流转台账"]), 1)
+        self.assertEqual(len(min_grid["sheets"]["过程结算台账"]), 1)
+
+        parsed_min = self.importer.parse_grid(min_grid["sheets"], operator="测试员")
+        parsed_min_names = {s["sheet_name"] for s in parsed_min["sheets"]}
+        self.assertNotIn("发票流转台账", parsed_min_names)
+        self.assertNotIn("过程结算台账", parsed_min_names)
+        self.assertIn("项目经营总表", parsed_min_names)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -90,9 +90,10 @@ def evaluate_schedule_alert(
         delay = max(0, (evaluated_end - planned_end).days) if evaluated_end and planned_end else 0
         final = idx in final_indices
         months, ratio = 0, None
+        completion_evidence_missing = (status == "已完成" and actual_end is None)
         if evaluated_end is None:
             level = "蓝"
-            basis = "里程碑已标记完成但缺少实际完成日，暂不按截止日计延期"
+            basis = "里程碑已标记完成但缺少实际完成日，缺完成凭据（待核实）"
         elif final and planned_end:
             months, _ = calendar_months_between(planned_end, evaluated_end)
             level = next((level for limit, level in TERMINAL_MILESTONE_MONTH_TIERS if months >= limit), "蓝")
@@ -118,18 +119,22 @@ def evaluate_schedule_alert(
             "actual_end": actual_end.isoformat() if actual_end else "",
             "planned_days": planned_days, "is_final_acceptance": final, "explicit_final_acceptance": ms.get("is_final_acceptance") is True, "delay_days": delay,
             "delay_calendar_months": months, "delay_ratio_pct": round(ratio, 2) if ratio is not None else None,
+            "completion_evidence_missing": completion_evidence_missing,
+            "data_status": "待核实" if completion_evidence_missing else ("已确认" if status == "已完成" and actual_end else ("数据不足" if not planned_end else "已填报待确认")),
             "is_delayed": delay > 0 or (ratio is not None and ratio > 0) or status == "已滞后",
             "alert_level": level, "calculation_basis": basis,
         })
 
     key_milestones = [ms for ms in milestone_details if ms["is_key"] or ms["is_final_acceptance"]]
     delayed_milestones = [ms for ms in key_milestones if ms["is_delayed"]]
+    unverified_completed_ms = [ms for ms in milestone_details if ms.get("completion_evidence_missing")]
     max_ms_delay_days = max((ms["delay_days"] for ms in delayed_milestones), default=0)
     ms_level = max((ms["alert_level"] for ms in key_milestones), key=ALERT_SEVERITY.get, default="未评估")
     ms_owner = owners[ms_level]
     ms_label = (
         f"关键里程碑延期（最长 {max_ms_delay_days} 天）" if delayed_milestones
-        else ("缺少里程碑计划" if ms_level == "未评估" else "里程碑按期推进")
+        else (f"已完成节点缺日期/凭据（{len(unverified_completed_ms)}个待核实）" if unverified_completed_ms
+              else ("缺少里程碑计划" if ms_level == "未评估" else "里程碑按期推进"))
     )
 
     # 2. 总工期偏差检查
@@ -178,12 +183,14 @@ def evaluate_schedule_alert(
         final_level = ms_level
         final_owner = ms_owner if ALERT_SEVERITY[ms_level] > ALERT_SEVERITY[dur_level] else dur_owner
         final_label = ms_label if ALERT_SEVERITY[ms_level] > ALERT_SEVERITY[dur_level] else (
-            f"{dur_label}；{ms_label}" if delayed_milestones else dur_label
+            f"{dur_label}；{ms_label}" if (delayed_milestones or unverified_completed_ms) else dur_label
         )
     else:
         final_level = dur_level
         final_owner = dur_owner
-        final_label = f"{dur_label}；{ms_label}" if delayed_milestones else dur_label
+        final_label = f"{dur_label}；{ms_label}" if (delayed_milestones or unverified_completed_ms) else dur_label
+    if unverified_completed_ms and final_label == "总工期正常":
+        final_label = f"总工期未超限，但{len(unverified_completed_ms)}个已完成里程碑缺实际完成日期/凭据（待核实）"
 
     return {
         "assessment_status": "evaluated",
@@ -202,6 +209,8 @@ def evaluate_schedule_alert(
         "label": final_label,
         "milestones": milestone_details,
         "delayed_milestones_count": len(delayed_milestones),
+        "missing_evidence_milestones_count": len(unverified_completed_ms),
+        "has_unverified_completions": bool(unverified_completed_ms),
         "max_milestone_delay_days": max_ms_delay_days,
         "policy_clause": "第17条、第44条",
     }

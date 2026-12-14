@@ -166,9 +166,15 @@ class DashboardQueryMixin:
         status_counts = {s: 0 for s in PROJECT_STATUSES}
         by_business_type: Dict[str, Dict[str, Any]] = {}
         branch_projects: Dict[str, list[dict]] = defaultdict(list)
-        totals = {k: 0.0 for k in ("contract", "target_cost", "actual_cost", "eac_cost", "received", "cash_outflow", "overdue", "loan")}
+        totals = {k: 0.0 for k in ("contract", "target_cost", "actual_cost", "eac_cost", "received", "cash_outflow", "overdue", "due_unpaid", "overdue_under_1m", "priority_collection", "loan", "projected_loss")}
         eac_unreliable_count = 0
         data_gap_project_count = 0
+        insufficient_data_count = 0
+        projected_loss_count = 0
+        major_delivery_risk_count = 0
+        executive_decision_count = 0
+        worsening_count = 0
+        long_stagnant_count = 0
         change_stats = {"worsened": 0, "improved": 0, "baseline_only": 0, "tracked_projects": 0}
 
         high_risk_projects, margin_abnormal_projects, overdue_projects = [], [], []
@@ -260,6 +266,30 @@ class DashboardQueryMixin:
                 data_gap_project_count += 1
             if not m["eac_reliable"]:
                 eac_unreliable_count += 1
+            dc = summary.get("data_completeness") or {}
+            if dc.get("credibility_grade") == "低可信" or lvl == "未评估" or not m["has_budget"] or not m["eac_reliable"]:
+                insufficient_data_count += 1
+            if m.get("estimated_gross_profit_reliable") and float(m.get("estimated_gross_profit") or 0.0) < 0:
+                projected_loss_count += 1
+                totals["projected_loss"] += abs(float(m.get("estimated_gross_profit") or 0.0))
+            sch = m.get("schedule") or {}
+            if sch.get("alert_level") in ("红", "橙") or sch.get("has_unverified_completions"):
+                major_delivery_risk_count += 1
+            rec = m.get("receivable") or {}
+            overdue_months = int(rec.get("max_overdue_calendar_months") or 0)
+            if overdue_months >= 3:
+                totals["priority_collection"] += float(rec.get("total_overdue_amount") or 0.0)
+            stagnant = (summary.get("attribution") or {}).get("stagnant_items") or []
+            if stagnant:
+                long_stagnant_count += 1
+            needs_exec_decision = bool(
+                lvl == "红"
+                or overdue_months >= 9
+                or bool(summary.get("process_lifecycle", {}).get("inversions"))
+                or (m.get("estimated_gross_profit_reliable") and float(m.get("estimated_gross_profit") or 0.0) < 0)
+            )
+            if needs_exec_decision:
+                executive_decision_count += 1
 
             lc = summary.get("latest_change")
             if lc:
@@ -267,6 +297,7 @@ class DashboardQueryMixin:
                 tr = lc.get("overall_trend", "")
                 if "恶化" in tr or "新增" in tr:
                     change_stats["worsened"] += 1
+                    worsening_count += 1
                 elif "仅基线调整" in tr:
                     change_stats["baseline_only"] += 1
                 elif "改善" in tr:
@@ -278,7 +309,9 @@ class DashboardQueryMixin:
             totals["eac_cost"] += m["projected_total_cost"]
             totals["received"] += m["received_amount"]
             totals["cash_outflow"] += m["cash_outflow_amount"]
-            totals["overdue"] += m["receivable"]["total_overdue_amount"]
+            totals["overdue"] += rec["total_overdue_amount"]
+            totals["due_unpaid"] += float(rec.get("due_unpaid_amount", rec["total_overdue_amount"]) or 0.0)
+            totals["overdue_under_1m"] += float(rec.get("overdue_under_1m_amount", 0.0) or 0.0)
             totals["loan"] += m["subcontract_loan"]["outstanding_loan_amount"]
 
             business = by_business_type.setdefault(p["business_type"], {
@@ -549,6 +582,16 @@ class DashboardQueryMixin:
                 "total_cash_outflow": round(totals["cash_outflow"], 2),
                 "total_net_cash_flow": round(totals["received"] - totals["cash_outflow"], 2),
                 "total_overdue_amount": round(totals["overdue"], 2),
+                "total_due_unpaid_amount": round(totals["due_unpaid"], 2),
+                "total_overdue_under_1m_amount": round(totals["overdue_under_1m"], 2),
+                "total_priority_collection_amount": round(totals["priority_collection"], 2),
+                "projected_loss_count": projected_loss_count,
+                "projected_loss_amount": round(totals["projected_loss"], 2),
+                "major_delivery_risk_count": major_delivery_risk_count,
+                "executive_decision_count": executive_decision_count,
+                "worsening_count": worsening_count,
+                "long_stagnant_count": long_stagnant_count,
+                "insufficient_data_count": insufficient_data_count,
                 "total_outstanding_loan": round(totals["loan"], 2),
                 "overall_collection_rate_pct": round((totals["received"] / totals["contract"]) * 100.0, 1) if totals["contract"] > 0 else 0.0,
                 "change_stats": change_stats,
@@ -566,10 +609,10 @@ class DashboardQueryMixin:
             "lifecycle_distribution": list(distribution.values()),
             "process_distribution": list(process_distribution.values()),
             "focus_projects": [
-                {**{key: summary[key] for key in ("project", "metrics", "findings", "data_gaps", "latest_change", "attribution")},
+                {**{key: summary[key] for key in ("project", "metrics", "findings", "data_gaps", "data_completeness", "latest_change", "attribution")},
                  "ai_attention_level": (latest_triage_map[int(summary["project"]["id"])].ai_attention_level if int(summary["project"]["id"]) in latest_triage_map else ""),
                  "process_lifecycle": {key: summary["process_lifecycle"][key]
-                                       for key in ("inversions", "evidence_gaps", "sla_alerts", "impact_chains")},
+                                       for key in ("inversions", "evidence_gaps", "sla_alerts", "impact_chains", "current_stage")},
                  "lifecycle_attention": attention}
                 for summary, attention in zip(all_summaries_for_forecast, lifecycle_attention)
             ],
@@ -583,3 +626,19 @@ class DashboardQueryMixin:
             "margin_abnormal_projects": margin_abnormal_projects[:8],
             "overdue_projects": overdue_projects[:8],
         }
+
+    def get_available_as_of_dates(self) -> Dict[str, Any]:
+        """返回全库可用的历史统计截止日（快照日期 + 导入批次截止日 + 今日）。"""
+        with self.db.read_session() as conn:
+            snap_dates = [
+                r[0] for r in conn.execute("SELECT DISTINCT snapshot_date FROM project_snapshots WHERE snapshot_date != '' ORDER BY snapshot_date DESC").fetchall()
+            ]
+            batch_dates = [
+                r[0] for r in conn.execute("SELECT DISTINCT data_as_of FROM import_batches WHERE data_as_of != '' ORDER BY data_as_of DESC").fetchall()
+            ]
+            proj_dates = [
+                r[0] for r in conn.execute("SELECT DISTINCT data_as_of FROM projects WHERE data_as_of != '' ORDER BY data_as_of DESC").fetchall()
+            ]
+        today = date.today().isoformat()
+        all_dates = sorted({today, *snap_dates, *batch_dates, *proj_dates}, reverse=True)
+        return {"today": today, "dates": all_dates, "snapshot_dates": snap_dates}

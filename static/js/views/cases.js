@@ -4,11 +4,11 @@ import { addDaysStr, state } from "../state.js?v=3.9.0-pmap";
 import { alertBadge, api, esc, getOperator, refreshProjectsCache, toast } from "../api.js?v=3.9.0-pmap";
 import { openCaseDrawer } from "../case_drawer.js?v=3.9.0-pmap";
 
-const STATUS_TABS = ["待核实", "处理中", "待复核", "已办结"];
+const STATUS_TABS = ["待核实", "处理中", "待复核", "风险仍存在", "已办结"];
 
 function primaryActionLabel(status) {
   if (status === "待核实") return "核查分派";
-  if (status === "处理中") return "提交复核";
+  if (status === "处理中" || status === "风险仍存在") return "提交复核";
   if (status === "待复核") return "复核裁定";
   return "查看档案";
 }
@@ -17,7 +17,7 @@ function caseStatusBadge(status) {
   const cls =
     status === "待复核"
       ? "badge-橙"
-      : status === "待核实"
+      : status === "待核实" || status === "风险仍存在"
         ? "badge-红"
         : status === "处理中"
           ? "badge-蓝"
@@ -39,16 +39,17 @@ export async function renderCasesView(switchView) {
   });
 }
 
-export async function renderProjectCasesTab(container, detail, reload, switchView) {
+export async function renderProjectCasesTab(container, detail, reload, switchView, openCrudDrawer = null) {
   await renderCasesWorkspace(container, {
     projectId: detail.project.id,
     projectDetail: detail,
     switchView,
     onMutate: reload,
+    openCrudDrawer,
   });
 }
 
-async function renderCasesWorkspace(container, { projectId = null, projectDetail = null, switchView, onMutate }) {
+async function renderCasesWorkspace(container, { projectId = null, projectDetail = null, switchView, onMutate, openCrudDrawer = null }) {
   const qs = new URLSearchParams();
   if (projectId) qs.set("project_id", String(projectId));
   const data = await api(`/api/cases${qs.toString() ? "?" + qs.toString() : ""}`);
@@ -96,6 +97,8 @@ async function renderCasesWorkspace(container, { projectId = null, projectDetail
               <option value="">全部类别</option>
               ${categories.map((c) => `<option value="${esc(c)}" ${c === cat ? "selected" : ""}>${esc(c)}</option>`).join("")}
             </select>
+            ${projectDetail && openCrudDrawer ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-cases-reg-change">+ 登记变更(附件10)</button>` : ""}
+            ${projectDetail && openCrudDrawer ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-cases-extract-clue">粘贴纪要抽线索</button>` : ""}
             <button type="button" class="btn btn-primary btn-sm" id="btn-toggle-new-case">+ 登记问题</button>
           </div>
         </div>
@@ -174,6 +177,7 @@ async function renderCasesWorkspace(container, { projectId = null, projectDetail
                         ${caseStatusBadge(item.case_status)}
                         ${taskStatusBadge(item.task_status)}
                       </div>
+                      <div class="muted" style="font-size:11.5px;margin-top:2px;">风险：${esc(item.risk_status || "经营风险仍存在")}${item.recurrence_count ? ` · 复发${item.recurrence_count}次` : ""}</div>
                       ${item.review_conclusion ? `<div class="muted" style="font-size:11.5px;margin-top:2px;">裁定：${esc(item.review_conclusion)}</div>` : ""}
                     </td>
                     <td>
@@ -218,6 +222,8 @@ async function renderCasesWorkspace(container, { projectId = null, projectDetail
 
   const formWrap = container.querySelector("#new-case-form-wrap");
   container.querySelector("#btn-toggle-new-case")?.addEventListener("click", () => formWrap?.classList.toggle("hidden"));
+  container.querySelector("#btn-cases-reg-change")?.addEventListener("click", () => openCrudDrawer && openCrudDrawer("change"));
+  container.querySelector("#btn-cases-extract-clue")?.addEventListener("click", () => openCrudDrawer && openCrudDrawer("clue"));
   container.querySelector("#btn-cancel-new-case")?.addEventListener("click", () => formWrap?.classList.add("hidden"));
 
   container.querySelector("#form-new-risk-case")?.addEventListener("submit", async (e) => {

@@ -129,6 +129,8 @@ CREATE TABLE IF NOT EXISTS cost_and_cash_ledger (
     batch_as_of TEXT NOT NULL DEFAULT '',
     service_period TEXT NOT NULL DEFAULT '',
     reconciliation_status TEXT NOT NULL DEFAULT '',
+    counterparty TEXT NOT NULL DEFAULT '',
+    voucher_no TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
 );
@@ -225,6 +227,17 @@ CREATE TABLE IF NOT EXISTS settlement_and_closeout (
     typical_project INTEGER NOT NULL DEFAULT 0,
     abnormal_close_approved INTEGER NOT NULL DEFAULT 0,
     abnormal_close_reason TEXT NOT NULL DEFAULT '',
+    abnormal_close_approver TEXT NOT NULL DEFAULT '',
+    abnormal_close_approved_at TEXT NOT NULL DEFAULT '',
+    abnormal_close_followup TEXT NOT NULL DEFAULT '',
+    abnormal_close_uncollected REAL NOT NULL DEFAULT 0,
+    abnormal_close_risk_snapshot_json TEXT NOT NULL DEFAULT '{}',
+    finance_confirmed_cleared INTEGER NOT NULL DEFAULT 0,
+    finance_confirmed_by TEXT NOT NULL DEFAULT '',
+    finance_confirmed_at TEXT NOT NULL DEFAULT '',
+    reconciliation_diff_amount REAL NOT NULL DEFAULT 0,
+    reconciliation_diff_reason TEXT NOT NULL DEFAULT '',
+    reconciliation_diff_evidence TEXT NOT NULL DEFAULT '',
     closed_at TEXT NOT NULL DEFAULT '',
     updated_by TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL,
@@ -470,6 +483,14 @@ CREATE TABLE IF NOT EXISTS risk_cases (
     impact_label TEXT NOT NULL DEFAULT '',
     case_status TEXT NOT NULL DEFAULT '待核实',
     task_status TEXT NOT NULL DEFAULT '待办理',
+    risk_status TEXT NOT NULL DEFAULT '经营风险仍存在',
+    residual_impact_amount REAL NOT NULL DEFAULT 0,
+    residual_impact_days INTEGER NOT NULL DEFAULT 0,
+    residual_summary TEXT NOT NULL DEFAULT '',
+    accepted_by TEXT NOT NULL DEFAULT '',
+    accepted_basis TEXT NOT NULL DEFAULT '',
+    recurrence_count INTEGER NOT NULL DEFAULT 0,
+    verification_detail_json TEXT NOT NULL DEFAULT '{}',
     owner TEXT NOT NULL DEFAULT '',
     co_owner TEXT NOT NULL DEFAULT '',
     due_date TEXT NOT NULL DEFAULT '',
@@ -562,3 +583,42 @@ class Database:
             if has_projects and version != 300:
                 raise ValueError("数据库使用旧版结构，请指定项目经营 SQLite 文件。")
             conn.executescript(SCHEMA_SQL)
+            self._ensure_columns(conn)
+
+    @staticmethod
+    def _ensure_columns(conn: sqlite3.Connection) -> None:
+        """兼容升级 v300 增量字段（幂等添加列，保持 PRAGMA user_version = 300 不变）。"""
+        migrations = {
+            "risk_cases": [
+                ("risk_status", "TEXT NOT NULL DEFAULT '经营风险仍存在'"),
+                ("residual_impact_amount", "REAL NOT NULL DEFAULT 0"),
+                ("residual_impact_days", "INTEGER NOT NULL DEFAULT 0"),
+                ("residual_summary", "TEXT NOT NULL DEFAULT ''"),
+                ("accepted_by", "TEXT NOT NULL DEFAULT ''"),
+                ("accepted_basis", "TEXT NOT NULL DEFAULT ''"),
+                ("recurrence_count", "INTEGER NOT NULL DEFAULT 0"),
+                ("verification_detail_json", "TEXT NOT NULL DEFAULT '{}'"),
+            ],
+            "settlement_and_closeout": [
+                ("abnormal_close_approver", "TEXT NOT NULL DEFAULT ''"),
+                ("abnormal_close_approved_at", "TEXT NOT NULL DEFAULT ''"),
+                ("abnormal_close_followup", "TEXT NOT NULL DEFAULT ''"),
+                ("abnormal_close_uncollected", "REAL NOT NULL DEFAULT 0"),
+                ("abnormal_close_risk_snapshot_json", "TEXT NOT NULL DEFAULT '{}'"),
+                ("finance_confirmed_cleared", "INTEGER NOT NULL DEFAULT 0"),
+                ("finance_confirmed_by", "TEXT NOT NULL DEFAULT ''"),
+                ("finance_confirmed_at", "TEXT NOT NULL DEFAULT ''"),
+                ("reconciliation_diff_amount", "REAL NOT NULL DEFAULT 0"),
+                ("reconciliation_diff_reason", "TEXT NOT NULL DEFAULT ''"),
+                ("reconciliation_diff_evidence", "TEXT NOT NULL DEFAULT ''"),
+            ],
+            "cost_and_cash_ledger": [
+                ("counterparty", "TEXT NOT NULL DEFAULT ''"),
+                ("voucher_no", "TEXT NOT NULL DEFAULT ''"),
+            ],
+        }
+        for table, cols in migrations.items():
+            existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+            for col_name, col_def in cols:
+                if col_name not in existing:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}")

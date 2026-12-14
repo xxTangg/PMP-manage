@@ -11,6 +11,10 @@ from datetime import date, timedelta
 from typing import Any, Dict, Iterator, List, Optional
 
 from pmp.ai.client import AIServiceError, OpenAICompatibleClient
+from pmp.ai.deterministic_qa import (
+    answer_question_deterministically,
+    build_deterministic_briefing,
+)
 from pmp.ai.prompts import (
     ANOMALY_ADVICE_SYSTEM,
     ASSISTANT_QA_SYSTEM,
@@ -23,6 +27,7 @@ from pmp.ai.prompts import (
 )
 from pmp.ai.tools import AIToolRegistry
 from pmp.application.analytics_query import AnalyticsQuery
+from pmp.application.graph_kg_service import GraphKGService
 from pmp.domain.config import AI_ATTENTION_LEVELS, CLUE_TYPES
 from pmp.domain.models import AITriageReport, ExtractedClue
 from pmp.infra.repos import AITriageRepo, ClueRepo
@@ -79,10 +84,18 @@ def _sanitize_rectification(raw: Any, default_owner: str) -> Optional[Dict[str, 
 class AIWorkflows:
     """AI 业务编排入口（严格调用真实 DeepSeek API，无密钥或异常时显式报错）。"""
 
-    def __init__(self, queries: AnalyticsQuery, client: OpenAICompatibleClient | None = None) -> None:
+    def __init__(
+        self,
+        queries: AnalyticsQuery,
+        client: OpenAICompatibleClient | None = None,
+        graph_kg: GraphKGService | None = None,
+        cases: Any = None,
+    ) -> None:
         self.queries = queries
         self.client = client or OpenAICompatibleClient()
-        self.tools = AIToolRegistry(queries)
+        self.graph_kg = graph_kg
+        self.cases = cases
+        self.tools = AIToolRegistry(queries, graph_kg=graph_kg, cases=cases)
 
     def _require_llm(self) -> None:
         if not self.client.enabled:
@@ -93,31 +106,56 @@ class AIWorkflows:
     def get_status(self) -> Dict[str, Any]:
         return {
             "enabled": self.client.enabled,
-            "provider": "deepseek",
-            "model": self.client.config.model,
-            "mode": "llm" if self.client.enabled else "unconfigured",
+            "offline_qa_available": True,
+            "provider": "deepseek" if self.client.enabled else "deterministic_rules",
+            "model": self.client.config.model if self.client.enabled else "确定性规则引擎",
+            "mode": "llm" if self.client.enabled else "deterministic_rules",
             "tool_count": len(self.tools.tool_schemas()),
             "hint": (
                 f"已接入真实 DeepSeek 模型：{self.client.config.model}"
                 if self.client.enabled
-                else "未配置真实 DEEPSEEK_API_KEY（已禁用模拟降级）。"
+                else "未配置外部大模型 API 密钥：经营问答与简报已启用确定性规则引擎离线回答（所有数字与制度依据均来自实时台账）。"
             ),
         }
 
     def test_connection(self) -> Dict[str, Any]:
         return self.client.test_connection()
 
-    def generate_executive_briefing(self) -> Dict[str, Any]:
-        self._require_llm()
+    def _safe_project_graph_evidence(self, project_id: int) -> Optional[Dict[str, Any]]:
+        if not self.graph_kg or not self.graph_kg.client.enabled:
+            return None
+        try:
+            return self.graph_kg.build_project_semantic_evidence(project_id)
+        except Exception:
+            return None
+
+    def _safe_portfolio_graph_evidence(self, limit: int = 8) -> Optional[Dict[str, Any]]:
+        if not self.graph_kg or not self.graph_kg.client.enabled:
+            return None
+        try:
+            return self.graph_kg.build_portfolio_semantic_evidence(limit=limit)
+        except Exception:
+            return None
+
+    def _build_briefing_payload(self) -> Dict[str, Any]:
         dash = self.queries.get_dashboard()
-        payload = {
+        payload: Dict[str, Any] = {
             "kpi": dash["kpi"],
             "top_risks": dash["high_risk_projects"][:3],
             "top_overdue": dash["overdue_projects"][:3],
         }
+        graph_ev = self._safe_portfolio_graph_evidence(limit=8)
+        if graph_ev:
+            payload["graph_portfolio_evidence"] = graph_ev
+        return payload
+
+    def generate_executive_briefing(self) -> Dict[str, Any]:
+        if not self.client.enabled:
+            return build_deterministic_briefing(self.queries, self.tools)
+        payload = self._build_briefing_payload()
         res = self.client.chat_with_meta(
             EXECUTIVE_BRIEFING_SYSTEM,
-            "以下为后端确定性规则引擎实时计算的经营数据，请生成给钱总的经营风险简报：\n"
+            "以下为后端确定性规则引擎与 Neo4j 语义图谱实时计算的经营数据，请生成给钱总的经营风险简报：\n"
             + json.dumps(payload, ensure_ascii=False),
         )
         return {
@@ -135,12 +173,7 @@ class AIWorkflows:
         def _sse(event: Dict[str, Any]) -> str:
             return f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
 
-        dash = self.queries.get_dashboard()
-        payload = {
-            "kpi": dash["kpi"],
-            "top_risks": dash["high_risk_projects"][:3],
-            "top_overdue": dash["overdue_projects"][:3],
-        }
+        payload = self._build_briefing_payload()
         t0 = time.monotonic()
 
         yield _sse({"type": "meta", "mode": "llm", "model": self.client.config.model})
@@ -148,7 +181,7 @@ class AIWorkflows:
             has_content = False
             for ev in self.client.chat_stream(
                 EXECUTIVE_BRIEFING_SYSTEM,
-                "以下为后端确定性规则引擎实时计算的经营数据，请生成给钱总的经营风险简报：\n"
+                "以下为后端确定性规则引擎与 Neo4j 语义图谱实时计算的经营数据，请生成给钱总的经营风险简报：\n"
                 + json.dumps(payload, ensure_ascii=False),
             ):
                 if ev.get("type") == "content":
@@ -163,11 +196,14 @@ class AIWorkflows:
 
     def generate_anomaly_advice(self, project_id: int) -> Dict[str, Any]:
         self._require_llm()
-        panel = self.queries.get_project_anomaly_panel(project_id)
+        panel = dict(self.queries.get_project_anomaly_panel(project_id))
         p = panel["project"]
+        graph_ev = self._safe_project_graph_evidence(project_id)
+        if graph_ev:
+            panel["graph_semantic_evidence"] = graph_ev
         user_prompt = (
             f"今天日期：{date.today().isoformat()}。\n"
-            "以下为该项目的确定性异常归因数据，请按要求输出 JSON：\n"
+            "以下为该项目的确定性异常归因数据与 Neo4j 语义图谱证据，请按要求输出 JSON：\n"
             + json.dumps(panel, ensure_ascii=False)
         )
         res = self.client.chat_with_meta(
@@ -195,11 +231,12 @@ class AIWorkflows:
         }
 
     def ask_assistant(self, question: str, history: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
-        """基于真实 DeepSeek 只读 Tool Calling 的自然语言经营问数助手。"""
+        """基于只读工具的自然语言经营问数助手（未配置大模型时自动由确定性规则引擎作答）。"""
         q_text = (question or "").strip()
         if not q_text:
             raise ValueError("请输入您想查询的经营问题。")
-        self._require_llm()
+        if not self.client.enabled:
+            return answer_question_deterministically(q_text, self.tools, self.queries)
 
         msgs: List[Dict[str, Any]] = [{"role": "system", "content": ASSISTANT_QA_SYSTEM}]
         for h in (history or [])[-6:]:
@@ -263,6 +300,9 @@ class AIWorkflows:
             "settlement": s,
             "changes_count": changes_cnt,
         }
+        graph_ev = self._safe_project_graph_evidence(project_id)
+        if graph_ev:
+            payload["graph_semantic_evidence"] = graph_ev
         res = self.client.chat_with_meta(
             SETTLEMENT_REVIEW_SYSTEM,
             "请基于以下项目全周期确定性数据起草决算复盘摘要与附件 17 偏差归因 JSON：\n"
@@ -334,6 +374,9 @@ class AIWorkflows:
             },
             "layer2_historical_analogues": fc["historical_analogues"],
         }
+        graph_ev = self._safe_project_graph_evidence(project_id)
+        if graph_ev:
+            evidence_payload["graph_semantic_evidence"] = graph_ev
 
         res = self.client.chat_with_meta(
             TREND_FORECAST_SYSTEM,
@@ -499,10 +542,16 @@ class AIWorkflows:
                 }
 
         self._require_llm()
+        graph_ev = self._safe_project_graph_evidence(project_id)
+        triage_input = (
+            {"fact_packet": packet, "graph_semantic_evidence": graph_ev}
+            if graph_ev
+            else packet
+        )
         res = self.client.chat_with_meta(
             CONTEXTUAL_TRIAGE_SYSTEM,
-            "以下为 Layer 1 确定性引擎生成的单项目全维事实包（ProjectFactPacket），请严格按契约输出 JSON：\n"
-            + json.dumps(packet, ensure_ascii=False),
+            "以下为 Layer 1 确定性引擎生成的单项目全维事实包（ProjectFactPacket）及 Neo4j 语义图谱证据，请严格按契约输出 JSON：\n"
+            + json.dumps(triage_input, ensure_ascii=False),
             temperature=0.15,
             response_format={"type": "json_object"},
         )
