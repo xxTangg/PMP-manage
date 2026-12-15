@@ -215,11 +215,31 @@ export function renderLedgerTab(container, detail, reload, switchView, onJumpSta
               </thead>
               <tbody>
                 ${paymentNodes.map((n, idx) => {
+                  const hasPlanned = n.planned_amount != null && n.planned_amount !== "";
                   const recvAmt = Number(n.received_covered ?? n.received_amount ?? 0);
-                  const unpaid = Math.max(0, Number(n.unpaid_amount ?? (Number(n.planned_amount || 0) - recvAmt)));
+                  const unpaid = hasPlanned
+                    ? Math.max(0, Number(n.unpaid_amount ?? (Number(n.planned_amount) - recvAmt)))
+                    : null;
                   const overDays = Number(n.overdue_days || 0);
-                  const stLabel = unpaid <= 0 ? "已收清" : overDays > 0 ? `超计划日 ${overDays} 天` : "未到期";
-                  const stCls = unpaid <= 0 ? "badge-ok" : overDays >= 30 ? "badge-红" : overDays > 0 ? "badge-橙" : "badge-status";
+                  const overCalMonths = Number(n.overdue_calendar_months || 0);
+                  const stLabel = !hasPlanned
+                    ? "待补金额"
+                    : unpaid <= 0
+                      ? "已收清"
+                      : overCalMonths >= 1
+                        ? `${n.supervision_level || "满月逾期"} (${overDays}天)`
+                        : overDays > 0
+                          ? `未满月到期未收 (${overDays}天)`
+                          : "未到期";
+                  const stCls = !hasPlanned
+                    ? "badge-status"
+                    : unpaid <= 0
+                      ? "badge-ok"
+                      : overCalMonths >= 6
+                        ? "badge-红"
+                        : overCalMonths >= 1 || overDays > 0
+                          ? "badge-橙"
+                          : "badge-status";
                   const condText = n.payment_condition || n.precondition_message || n.overdue_root_cause || "";
                   return `
                     <tr class="erp-warn-row" data-drill-payment="${idx}">
@@ -228,9 +248,9 @@ export function renderLedgerTab(container, detail, reload, switchView, onJumpSta
                         ${condText ? `<div class="erp-warn-sub">${esc(condText)}</div>` : ""}
                       </td>
                       <td class="num">${esc(n.planned_date || "—")}</td>
-                      <td class="num" style="text-align:right;">${fmtMoney(n.planned_amount || 0)}</td>
+                      <td class="num" style="text-align:right;">${hasPlanned ? fmtMoney(n.planned_amount) : "待补金额"}</td>
                       <td class="num" style="text-align:right;">${fmtMoney(recvAmt)}</td>
-                      <td class="num" style="text-align:right;font-weight:600;color:${unpaid > 0 && overDays > 0 ? "#cf1322" : "#262626"};">${fmtMoney(unpaid)}</td>
+                      <td class="num" style="text-align:right;font-weight:600;color:${unpaid != null && unpaid > 0 && overDays > 0 ? "#cf1322" : "#262626"};">${unpaid == null ? "待补" : fmtMoney(unpaid)}</td>
                       <td><span class="badge ${stCls}">${esc(stLabel)}</span></td>
                       <td style="text-align:right;"><button type="button" class="link-action" data-drill-payment="${idx}">核查依据</button></td>
                     </tr>

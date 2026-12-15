@@ -110,7 +110,15 @@ class AIToolRegistry:
                 "enabled": False,
                 "message": "Neo4j 知识图谱未启用或未连接，请改用 trace_ontology_skeleton / inspect_rule_evidence。",
             }
-        return fn(self.graph_kg)
+        freshness = self.graph_kg.get_sync_freshness()
+        res = fn(self.graph_kg)
+        if isinstance(res, dict) and not freshness.get("in_sync", True):
+            res = {
+                **res,
+                "graph_stale": True,
+                "stale_notice": freshness.get("notice") or "图谱尚未同步最新 SQLite 变更，请以 SQLite 确定性核算为准。",
+            }
+        return res
 
     def _compact_dashboard(self) -> Dict[str, Any]:
         dash = self.queries.get_dashboard()
@@ -151,9 +159,9 @@ class AIToolRegistry:
                     "contract_amount": m["contract_amount"],
                     "target_cost": m["target_cost"],
                     "actual_cost": m["actual_cost"],
-                    "eac_cost": m["eac_cost"],
-                    "eac_overrun_pct": m["eac_overrun_pct"],
-                    "estimated_margin_rate": m["estimated_margin_rate"],
+                    "eac_cost": m["eac_cost"] if m.get("eac_reliable") else None,
+                    "eac_overrun_pct": m["eac_overrun_pct"] if m.get("eac_reliable") else None,
+                    "estimated_margin_rate": m["estimated_margin_rate"] if m.get("estimated_margin_reliable") else None,
                     "target_margin_rate": m["target_margin_rate"],
                     "received_amount": m["received_amount"],
                     "overdue_amount": rec.get("total_overdue_amount", 0.0),
@@ -166,7 +174,7 @@ class AIToolRegistry:
                     "subcontract_loan_alert": loan.get("alert_level", "蓝"),
                     "unrepaid_loan_amount": loan.get("outstanding_loan_amount", 0.0),
                     "max_loan_days": loan.get("max_loan_days", 0),
-                    "eac_reliable": m.get("eac_reliable", True),
+                    "eac_reliable": bool(m.get("eac_reliable", False)),
                     "data_gaps_count": len(item.get("data_gaps") or []),
                 }
             )

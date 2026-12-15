@@ -253,6 +253,12 @@ class CoreAnalyticsMixin:
             if ("process_settlement", str(row.id)) in refs else row for row in process_settlements or []
         ]
 
+        contract_numbers = {c.id: c.contract_no for c in contracts if c.contract_type in ("主合同", "补充协议")}
+        active_income_sum = round(
+            sum(float(c.amount or 0.0) for c in contracts if c.contract_type in ("主合同", "补充协议") and c.status != "已终止"),
+            2,
+        )
+        eff_contract_amt = active_income_sum if active_income_sum > 0 else float(project.contract_amount or 0.0)
         schedule_eval = evaluate_schedule_alert(
             baseline.planned_duration_days if baseline else 0,
             baseline.actual_elapsed_days if baseline else 0,
@@ -266,13 +272,8 @@ class CoreAnalyticsMixin:
             ledgers,
             as_of=ref_date,
             original_baseline=orig_bl, settlement=settlement,
+            effective_contract_amount=eff_contract_amt,
         )
-        contract_numbers = {c.id: c.contract_no for c in contracts if c.contract_type in ("主合同", "补充协议")}
-        active_income_sum = round(
-            sum(float(c.amount or 0.0) for c in contracts if c.contract_type in ("主合同", "补充协议") and c.status != "已终止"),
-            2,
-        )
-        eff_contract_amt = active_income_sum if active_income_sum > 0 else float(project.contract_amount or 0.0)
         receivable_eval = evaluate_receivable_overdue(
             baseline, ledgers, as_of=ref_date,
             milestones=schedule_eval.get("milestones"), evidences=evidences, contract_numbers=contract_numbers,
@@ -550,7 +551,7 @@ class CoreAnalyticsMixin:
             for s in group_rows:
                 m = s["metrics"]
                 p_margin = m.get("estimated_margin_rate")
-                if p_margin is None or not m.get("has_contract"):
+                if p_margin is None or not m.get("estimated_margin_reliable") or not m.get("has_contract"):
                     continue
                 delta = round(abs(float(p_margin) - float(g_margin)), 2)
                 pa = s["attribution"]["profit_and_cost"]

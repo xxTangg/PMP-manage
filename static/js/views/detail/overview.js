@@ -181,7 +181,7 @@ export function renderOverviewPerspective(container, detail, forecast, projectCa
         <div class="detail-panel-body">
           <ul class="detail-list" style="margin:0;">
             <li>进度综合判断：${alertBadge(sch.alert_level || "未评估")} <strong>${esc(sch.label || "数据不足")}</strong></li>
-            <li>工期消耗：已耗 <strong>${sch.actual_elapsed_days ?? 0}</strong> 天 / 计划 <strong>${sch.planned_duration_days ?? 0}</strong> 天（偏差 ${sch.delay_ratio_reliable ? `${sch.delay_days >= 0 ? "+" : ""}${sch.delay_days}天` : "缺计划"}）</li>
+            <li>工期消耗：已耗 <strong>${sch.actual_elapsed_days != null ? sch.actual_elapsed_days : "—"}</strong> 天 / 计划 <strong>${sch.planned_duration_days > 0 ? sch.planned_duration_days : "待补"}</strong> 天（偏差 ${sch.delay_ratio_reliable ? `${sch.delay_days >= 0 ? "+" : ""}${sch.delay_days}天` : "缺计划"}）</li>
             <li>关键节点：延期 <strong>${delayedMs.length}</strong> 个（最长 ${sch.max_milestone_delay_days || 0} 天） · 缺完成日期/凭据 <strong class="${unverifiedMs.length ? "text-orange" : ""}">${unverifiedMs.length}</strong> 个</li>
             <li>下一重点节点：${nextMilestone ? `<strong>${esc(nextMilestone.name)}</strong>（计划 ${esc(nextMilestone.planned_end || "—")} · ${esc(nextMilestone.status)}）` : "暂未维护里程碑"}</li>
           </ul>

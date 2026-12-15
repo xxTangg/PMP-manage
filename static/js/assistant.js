@@ -310,7 +310,8 @@ export function initAIAssistant() {
     }
   };
 
-  const askInvestigate = async (q) => {
+  const askInvestigate = async (q, opts = {}) => {
+    const scopeOverride = opts.scopeOverride || null;
     setBusy(true, true);
     const controller = new AbortController();
     activeAbort = controller;
@@ -332,6 +333,7 @@ export function initAIAssistant() {
       <div class="hidden" data-inv-charts style="margin-top:8px;"></div>
       <div class="hidden" data-inv-verify style="margin-top:8px;"></div>
       <div class="hidden" data-inv-actions style="margin-top:8px; display:flex; gap:6px; flex-wrap:wrap;"></div>
+      <div class="hidden muted" data-inv-tokens style="margin-top:8px;padding-top:6px;border-top:1px solid #e2e8f0;font-size:11.5px;"></div>
     `;
     msgBox.appendChild(botEl);
     msgBox.scrollTop = msgBox.scrollHeight;
@@ -346,6 +348,7 @@ export function initAIAssistant() {
     const chartsEl = botEl.querySelector("[data-inv-charts]");
     const verifyEl = botEl.querySelector("[data-inv-verify]");
     const actionsEl = botEl.querySelector("[data-inv-actions]");
+    const tokensEl = botEl.querySelector("[data-inv-tokens]");
 
     let fullContent = "";
     let fullReasoning = "";
@@ -371,7 +374,7 @@ export function initAIAssistant() {
       const resp = await fetch("/api/ai/investigate/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: q, history, max_rounds: 12 }),
+        body: JSON.stringify({ question: q, history, max_rounds: 12, scope_override: scopeOverride }),
         signal: controller.signal,
       });
       if (!resp.ok || !resp.body) {
@@ -394,17 +397,30 @@ export function initAIAssistant() {
         if (!ev || !ev.type) return;
         if (ev.type === "meta") {
           currentInvestigationId = ev.investigation_id || "";
-          const isRule = ev.mode === "deterministic_rules";
+          const isRule = ev.mode === "deterministic_rules" || ev.mode === "preflight";
           badgeEl.className = `badge ${isRule ? "badge-蓝" : "badge-ok"}`;
-          badgeEl.textContent = isRule ? "确定性规则引擎（离线）" : `深度调查 · ${ev.model || "DeepSeek"}`;
-          metaEl.textContent = `上限 ${ev.max_rounds || 12} 轮`;
+          badgeEl.textContent =
+            ev.mode === "preflight"
+              ? "数据预检（0 次模型调用）"
+              : isRule
+                ? "确定性规则引擎（离线）"
+                : `深度调查 · ${ev.model || "DeepSeek"}`;
+          metaEl.textContent = ev.max_llm_calls != null ? `上限 ${ev.max_llm_calls} 次模型调用` : `上限 ${ev.max_rounds || 12} 轮`;
           if (ev.offline_notice) {
             noticeEl.className = "banner banner-orange";
             noticeEl.style.margin = "6px 0";
             noticeEl.textContent = ev.offline_notice;
           }
+        } else if (ev.type === "preflight" && ev.preflight) {
+          const pf = ev.preflight;
+          appendStepRow("◎", `范围预检：${pf.scope_label || "全部项目"} · 匹配 ${pf.matched_project_count ?? 0}/${pf.authorized_total_projects ?? 0} 个项目`, "is-ok");
+        } else if (ev.type === "plan" && ev.plan) {
+          appendStepRow("☰", `查询计划：${ev.plan.step_count || 0} 步（${ev.plan.answer_style || "report"}）`, "is-ok");
+        } else if (ev.type === "supplement") {
+          appendStepRow("↻", `针对性补查：${ev.reason || ev.conflict_or_gap || "补充关键证据"}`, "is-warn");
         } else if (ev.type === "step_start") {
-          metaEl.textContent = `第 ${ev.round}/${ev.max_rounds} 轮调查中...`;
+          const batchTxt = ev.batch ? `批次 ${ev.batch} · ` : "";
+          metaEl.textContent = `${batchTxt}第 ${ev.round}/${ev.max_rounds} 阶段执行中...`;
         } else if (ev.type === "warning" && ev.message) {
           appendStepRow("!", ev.message, "is-warn");
         } else if (ev.type === "tool_call") {
@@ -458,10 +474,23 @@ export function initAIAssistant() {
           appendStepRow("✕", `调查异常：${ev.message || "未知错误"}`, "is-err");
         } else if (ev.type === "done") {
           currentInvestigationId = "";
+          const usage = ev.usage_stats || {};
           const sec = ev.latency_ms ? `${(ev.latency_ms / 1000).toFixed(1)}s` : "";
-          const rnd = ev.rounds_used ? `${ev.rounds_used} 轮` : "";
+          const callTxt = usage.llm_calls != null ? `${usage.llm_calls} 次调用` : (ev.rounds_used ? `${ev.rounds_used} 轮` : "");
+          const tokTxt = usage.total_tokens != null ? `${usage.total_tokens} tok` : (usage.llm_calls ? "用量未知" : "");
+          const costTxt = usage.estimated_cost_cny != null ? `¥${Number(usage.estimated_cost_cny).toFixed(4)}` : (usage.llm_calls ? "费用未知" : "");
           const lim = ev.early_stop_reason ? ` · 收敛(${ev.early_stop_reason})` : (ev.hit_round_limit ? " · 达轮次上限收敛" : "");
-          metaEl.textContent = [rnd, sec].filter(Boolean).join(" · ") + lim;
+          metaEl.textContent = [callTxt, tokTxt, costTxt, sec].filter(Boolean).join(" · ") + lim;
+
+          if (tokensEl && usage.llm_calls !== undefined) {
+            const totalTok = usage.total_tokens != null
+              ? usage.total_tokens
+              : (usage.known_total_tokens != null ? `${usage.known_total_tokens}（部分）` : "未知");
+            const inTok = usage.prompt_tokens != null ? usage.prompt_tokens : "未知";
+            const outTok = usage.completion_tokens != null ? usage.completion_tokens : "未知";
+            tokensEl.className = "muted";
+            tokensEl.textContent = `已用 Token 数量：${totalTok}（输入 ${inTok} / 输出 ${outTok}） · 模型调用 ${usage.llm_calls} 次`;
+          }
 
           const charts = ev.charts || [];
           if (charts.length) {
@@ -475,11 +504,16 @@ export function initAIAssistant() {
           }
 
           if (fullContent) {
+            const altExpand = (ev.alternative_actions || []).find((a) => a.action === "expand_to_all_projects");
             actionsEl.className = "";
             actionsEl.innerHTML = `
+              ${altExpand ? `<button type="button" class="btn btn-primary btn-xs" data-expand-all>${esc(altExpand.label || "改看全部项目")}</button>` : ""}
               <button type="button" class="btn btn-secondary btn-xs" data-save-rep>保存为报告</button>
               ${(ev.graph_paths || []).length ? `<button type="button" class="btn btn-ghost btn-xs" data-view-gp>在图谱中查看路径</button>` : ""}
             `;
+            actionsEl.querySelector("[data-expand-all]")?.addEventListener("click", () => {
+              askInvestigate(q, { scopeOverride: "all" });
+            });
             actionsEl.querySelector("[data-save-rep]")?.addEventListener("click", async (e) => {
               const btn = e.currentTarget;
               btn.disabled = true;
@@ -500,6 +534,10 @@ export function initAIAssistant() {
                     graph_paths: ev.graph_paths || [],
                     round_logs: ev.round_logs || [],
                     evidence_index: ev.evidence_index || [],
+                    usage_stats: ev.usage_stats || {},
+                    scope_preflight: ev.scope_preflight || {},
+                    supplement_reason: ev.supplement_reason || "",
+                    coverage_summary: ev.coverage_summary || {},
                   }),
                 });
                 toast(`报告已保存（${saved.report_key}）`);

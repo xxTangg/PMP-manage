@@ -104,7 +104,11 @@ class RiskCaseService:
                         }
                     )
 
+                finding_keys = {str(f.get("finding_key") or "").strip() for f in findings if f.get("finding_key")}
                 for idx, inv in enumerate(inversions):
+                    inv_key = str(inv.get("inversion_key") or "").strip()
+                    if inv_key and inv_key in finding_keys:
+                        continue
                     skey = str(inv.get("stage_key") or idx)
                     amt = float(inv.get("impact_amount") or 0)
                     candidates.append(
@@ -117,7 +121,7 @@ class RiskCaseService:
                             "alert_level": "红",
                             "priority": "P1",
                             "title": inv.get("title") or "流程顺序倒挂",
-                            "confirmed_fact": inv.get("detail") or inv.get("reason") or "未完成前置必要流程即触发后续动作。",
+                            "confirmed_fact": inv.get("fact") or inv.get("detail") or inv.get("reason") or "未完成前置必要流程即触发后续动作。",
                             "missing_evidence": "待核实前置审批、立项或验收签认凭据是否补齐",
                             "possible_causes": inv.get("reason") or "业务执行先于制度前置审批节点",
                             "policy_clause": inv.get("policy_clause") or "销售项目管理办法 · 流程前置控制",
@@ -210,7 +214,8 @@ class RiskCaseService:
                                 SET alert_level = ?, priority = ?, title = ?, confirmed_fact = ?,
                                     missing_evidence = ?, possible_causes = ?, policy_clause = ?,
                                     stage_key = ?, stage_name = ?, impact_amount = ?, impact_days = ?,
-                                    impact_label = ?, residual_impact_amount = CASE WHEN case_status != '已办结' THEN ? ELSE residual_impact_amount END,
+                                    impact_label = ?, risk_status = CASE WHEN case_status != '已办结' THEN '经营风险仍存在' ELSE risk_status END,
+                                    residual_impact_amount = CASE WHEN case_status != '已办结' THEN ? ELSE residual_impact_amount END,
                                     residual_impact_days = CASE WHEN case_status != '已办结' THEN ? ELSE residual_impact_days END,
                                     last_seen_date = ?, updated_at = ?
                                 WHERE id = ?
@@ -288,6 +293,41 @@ class RiskCaseService:
                         new_id = int(cur.lastrowid)
                         case_no = f"RC-{as_of[:4] or '2026'}-{new_id:04d}"
                         conn.execute("UPDATE risk_cases SET case_no = ? WHERE id = ?", (case_no, new_id))
+
+                # 若源数据修正后原有预警不再触发，同步更新未办结风险单的残余事实状态，避免残留虚假在途金额
+                active_keys = [c["business_key"] for c in candidates]
+                if active_keys:
+                    ph = ",".join("?" for _ in active_keys)
+                    conn.execute(
+                        f"""
+                        UPDATE risk_cases
+                        SET risk_status = '经营风险已解除',
+                            residual_impact_amount = 0.0,
+                            residual_impact_days = 0,
+                            residual_summary = '最新经营台账复核显示该预警触发条件已消除，可在复核后办结。',
+                            updated_at = ?
+                        WHERE project_id = ?
+                          AND case_status != '已办结'
+                          AND (business_key LIKE 'finding:%' OR business_key LIKE 'inversion:%')
+                          AND business_key NOT IN ({ph})
+                        """,
+                        (ts, pid, *active_keys),
+                    )
+                else:
+                    conn.execute(
+                        """
+                        UPDATE risk_cases
+                        SET risk_status = '经营风险已解除',
+                            residual_impact_amount = 0.0,
+                            residual_impact_days = 0,
+                            residual_summary = '最新经营台账复核显示该预警触发条件已消除，可在复核后办结。',
+                            updated_at = ?
+                        WHERE project_id = ?
+                          AND case_status != '已办结'
+                          AND (business_key LIKE 'finding:%' OR business_key LIKE 'inversion:%')
+                        """,
+                        (ts, pid),
+                    )
 
     @staticmethod
     def _row_to_dict(row: Any, today: str) -> Dict[str, Any]:

@@ -1,6 +1,6 @@
 /** 视图 6：制度口径、运行态规则活化工作台、管理字段配置与业务流程全景 */
 
-import { state } from "../state.js?v=3.9.0-pmap";
+import { invalidateAllCaches, state } from "../state.js?v=3.9.0-pmap";
 import {
   api,
   confirmAction,
@@ -333,6 +333,7 @@ async function openRuleCompilerModal(ruleItem, onActivated) {
         reason: `全库试跑命中 ${currentDryRun.summary?.matched_projects_count ?? 0} 个项目，批准启用`,
       });
       await refreshProjectsCache();
+      invalidateAllCaches();
       modal.classList.add("hidden");
       toast(`规则「${ruleItem.name}」已启用生效，全站项目体检已更新`);
       onActivated();
@@ -638,6 +639,7 @@ export async function renderGovernanceView(switchView) {
       try {
         await ontologyRulesApi.disable(item.rule_id, { reason: `人工停用规则：${item.name}` });
         await refreshProjectsCache();
+        invalidateAllCaches();
         toast(`已停用「${item.name}」的运行态规则`);
         renderGovernanceView();
       } catch (err) {

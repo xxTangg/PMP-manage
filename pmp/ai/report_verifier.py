@@ -8,12 +8,17 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 _MONEY_WAN_RE = re.compile(r"(?<![A-Za-z0-9])([-+]?)\s*¥?\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*万(?:元)?")
 _MONEY_YUAN_RE = re.compile(r"(?<![A-Za-z0-9万])([-+]?)\s*¥?\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*元")
-_PCT_RE = re.compile(r"(?<![A-Za-z0-9])([-+]?)\s*(\d+(?:\.\d+)?)\s*%")
+_PCT_RE = re.compile(r"(?<![A-Za-z0-9])([-+]?)\s*(\d+(?:\.\d+)?)\s*(?:%|个百分点)")
 _PROJ_LINK_RE = re.compile(r"#/projects/(\d+)(?:/[a-z_]+)?")
 _EV_CITE_RE = re.compile(r"\[E(\d+)\]")
 _CAUSAL_RE = re.compile(r"(直接导致|根本原因确定为|唯一原因|必然导致|完全由.+?造成)")
 _ALT_EXPLAIN_RE = re.compile(r"(备选解释|其他可能|反证|排除|待核实|尚不能排除|假设)")
 _CONFLICT_TEXT_RE = re.compile(r"(证据冲突|口径不一致|互相矛盾|存在冲突|账实不符)")
+_YOY_CLAIM_RE = re.compile(r"(同比(?:下降|上升|增长|减少|提高|下滑|降低)[^\n。；]*?\d+(?:\.\d+)?\s*(?:%|个百分点)|较(?:上年|去年同期)(?:下降|上升|增长|减少)[^\n。；]*?\d)")
+_YOY_UNAVAILABLE_RE = re.compile(r"(无法(?:做|进行|计算)?同比|缺少上年|无上年|不具备同比|同比不可用)")
+_ETC_UP_RE = re.compile(r"(ETC\s*(?:上修|调增|上调|增加|上升)|调高\s*ETC)")
+_NEG_EXCLUDE_CTX_RE = re.compile(r"(排除|并非|不是|未(?:发生)?变化|保持恒定|恒定|不变|未上修|无调整|驳回|证伪)")
+_ACCRUAL_LAG_RE = re.compile(r"(归集滞后|成本滞后归集|入账滞后)")
 
 
 def _collect_signed_numbers_from_obj(
@@ -127,6 +132,7 @@ def _build_evidence_lookup(
                 all_pids.add(int(pid))
         _collect_signed_numbers_from_obj(ev.get("key_numbers") or [], raw_nums, wan_nums)
         _collect_signed_numbers_from_obj(ev.get("sample_values") or {}, raw_nums, wan_nums)
+        _collect_signed_numbers_from_obj(ev.get("structured_facts") or {}, raw_nums, wan_nums)
         all_raw |= raw_nums
         all_wan |= wan_nums
         if ev.get("has_conflict"):
@@ -299,6 +305,79 @@ def _extract_and_verify_findings(
     return findings, agg_numeric_mismatches, agg_invalid_refs
 
 
+def _check_structured_semantics(
+    text: str,
+    ev_list: List[Dict[str, Any]],
+) -> Tuple[List[str], List[str], Dict[str, Any]]:
+    """检查同比口径、恒定 ETC 归因矛盾、无据归集滞后断言以及全量覆盖数核对。"""
+    caliber_issues: List[str] = []
+    contradictions: List[str] = []
+
+    yoy_unavailable = False
+    all_etc_constant = False
+    has_accrual_lag_evidence = False
+    coverage_records: List[Dict[str, Any]] = []
+
+    for ev in ev_list:
+        sf = ev.get("structured_facts") if isinstance(ev.get("structured_facts"), dict) else {}
+        if sf.get("yoy_available") is False or sf.get("prior_period_available") is False:
+            yoy_unavailable = True
+        if sf.get("all_etc_constant") is True:
+            all_etc_constant = True
+        for pt in sf.get("project_trends") or []:
+            if isinstance(pt, dict) and pt.get("etc_changed") is False:
+                all_etc_constant = True
+        cov_map = sf.get("coverage_by_kind") if isinstance(sf.get("coverage_by_kind"), dict) else {}
+        for kind, blk in cov_map.items():
+            if isinstance(blk, dict) and blk.get("total_count") is not None:
+                coverage_records.append(
+                    {
+                        "evidence_id": ev.get("evidence_id"),
+                        "kind": kind,
+                        "total_count": int(blk.get("total_count") or 0),
+                        "shown_count": int(blk.get("shown_count") or 0),
+                        "unshown_count": int(blk.get("unshown_count") or 0),
+                        "group_summary": blk.get("group_summary") or {},
+                    }
+                )
+        summary_str = str(ev.get("summary") or "")
+        if any(tok in summary_str for tok in ("待入账", "未核销", "暂估", "lag")):
+            has_accrual_lag_evidence = True
+
+    if yoy_unavailable and _YOY_CLAIM_RE.search(text) and not _YOY_UNAVAILABLE_RE.search(text):
+        caliber_issues.append("底层证据表明缺少上年可比数据（yoy_available=false），但报告给出了未说明边界的同比趋势断言。")
+
+    if all_etc_constant:
+        for m in _ETC_UP_RE.finditer(text):
+            ctx_window = text[max(0, m.start() - 28) : min(len(text), m.end() + 28)]
+            if not _NEG_EXCLUDE_CTX_RE.search(ctx_window):
+                contradictions.append("底层快照显示各期 ETC 恒定未变（etc_changed=false），报告却将「ETC 上修」当作原因。")
+                break
+
+    for m in _ACCRUAL_LAG_RE.finditer(text):
+        ctx_window = text[max(0, m.start() - 28) : min(len(text), m.end() + 28)]
+        if not _NEG_EXCLUDE_CTX_RE.search(ctx_window) and ("已确认事实" in ctx_window or _CAUSAL_RE.search(ctx_window)) and not has_accrual_lag_evidence:
+            contradictions.append("缺少未核销/待入账流水直接证据，却将「归集滞后」断言为已确认事实或直接因果。")
+            break
+
+    # 覆盖率校验：如果 total_count > shown_count，检查正文是否将 shown_count 误称作全部
+    for cov in coverage_records:
+        tot = cov["total_count"]
+        shown = cov["shown_count"]
+        if tot > shown > 0:
+            false_total_pat = re.compile(rf"(?:共|全部|合计)\s*{shown}\s*条")
+            if false_total_pat.search(text) and str(tot) not in text:
+                caliber_issues.append(
+                    f"证据 {cov['evidence_id']}({cov['kind']}) 总计 {tot} 条（仅展示 {shown} 条），报告误将展示数当作全部总数。"
+                )
+
+    coverage_summary = {
+        "partial_coverage_count": sum(1 for c in coverage_records if c["total_count"] > c["shown_count"]),
+        "records": coverage_records,
+    }
+    return caliber_issues, contradictions, coverage_summary
+
+
 def verify_investigation_report(
     markdown_content: str,
     *,
@@ -368,6 +447,10 @@ def verify_investigation_report(
     has_alt_explanation = bool(_ALT_EXPLAIN_RE.search(text))
     missing_alt = has_causal_claim and not has_alt_explanation
 
+    caliber_issues, evidence_contradictions, coverage_summary = _check_structured_semantics(text, ev_list)
+    if evidence_contradictions:
+        has_conflicts = True
+
     downgrade_reasons: List[str] = []
     if numeric_mismatches:
         downgrade_reasons.append(f"发现 {len(numeric_mismatches)} 处报告数字未能在工具原始返回中精确匹配（含符号与单位核验），相关结论已降级为待核实。")
@@ -375,13 +458,25 @@ def verify_investigation_report(
         downgrade_reasons.append(f"发现 {len(invalid_refs)} 处无效或越权证据/项目引用，已标记拦截。")
     if missing_alt:
         downgrade_reasons.append("报告包含强因果断言但未见备选解释或反证排查，因果结论已降级为「待核实假设」。")
+    if caliber_issues:
+        downgrade_reasons.extend(caliber_issues)
+    if evidence_contradictions:
+        downgrade_reasons.extend(evidence_contradictions)
     if report_unverifiable:
         downgrade_reasons.append("本次回复缺少底层工具取证记录，无法核验为已确认事实。")
-    if early_stop_reason:
+    if early_stop_reason and early_stop_reason != "preflight_zero_sample":
         downgrade_reasons.append(f"调查触发早停条件（{early_stop_reason}），请结合数据缺口复核。")
 
     any_finding_downgraded = any(f.get("verification_status") in ("downgraded", "unverifiable") for f in findings)
-    downgraded = bool(numeric_mismatches or invalid_refs or missing_alt or report_unverifiable or any_finding_downgraded)
+    downgraded = bool(
+        numeric_mismatches
+        or invalid_refs
+        or missing_alt
+        or caliber_issues
+        or evidence_contradictions
+        or report_unverifiable
+        or any_finding_downgraded
+    )
 
     if report_unverifiable:
         status = "unverifiable"
@@ -402,6 +497,9 @@ def verify_investigation_report(
         "invalid_refs": invalid_refs[:20],
         "missing_alt_explanation": missing_alt,
         "missing_alternative_explanations": missing_alt,
+        "comparison_caliber_issues": caliber_issues,
+        "evidence_contradictions": evidence_contradictions,
+        "coverage_summary": coverage_summary,
         "early_stop_reason": early_stop_reason or "natural_finish",
         "downgrade_reasons": downgrade_reasons,
         "findings": findings,

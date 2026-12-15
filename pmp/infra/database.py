@@ -909,7 +909,7 @@ class Database:
                 "SELECT count(*), coalesce(max(id),0) || ':' || coalesce(round(sum(hours),2),0) FROM timesheet_entries"
             )
             inv_cnt, inv_sig = _table_digest(
-                "SELECT count(*), coalesce(max(id),0) || ':' || coalesce(max(updated_at),'') FROM invoice_trackings"
+                "SELECT count(*), coalesce(max(id),0) || ':' || coalesce(max(updated_at),'') FROM invoice_trackings WHERE is_voided = 0"
             )
             chg_cnt, chg_sig = _table_digest(
                 "SELECT count(*), coalesce(max(id),0) || ':' || coalesce(max(updated_at),'') FROM change_and_risk_records"
@@ -964,9 +964,7 @@ class Database:
                 "risk_case_count": risk_case_cnt,
                 "pending_full_sync": pending_full,
                 "pending_project_ids": pending_pids,
-                "contract_count": contract_cnt,
                 "ledger_count": ledger_cnt,
-                "risk_case_count": risk_case_cnt,
                 "timesheet_count": ts_cnt,
                 "project_identity_hash": project_identity_hash,
                 "entity_digest_hash": entity_digest_hash,

@@ -498,7 +498,8 @@ class DashboardQueryMixin:
             totals["contract"] += m["contract_amount"]
             totals["target_cost"] += m["target_cost"]
             totals["actual_cost"] += m["actual_cost"]
-            totals["eac_cost"] += m["projected_total_cost"]
+            if m.get("eac_reliable") and m.get("eac_cost") is not None:
+                totals["eac_cost"] += m["eac_cost"]
             totals["received"] += m["received_amount"]
             totals["cash_outflow"] += m["cash_outflow_amount"]
             totals["overdue"] += rec["total_overdue_amount"]
@@ -531,9 +532,12 @@ class DashboardQueryMixin:
                     "id": p["id"], "project_code": p["project_code"], "name": p["name"],
                     "contract_amount": m["contract_amount"], "recognized_revenue": m["recognized_revenue"],
                     "target_cost": m["target_cost"], "actual_cost": m["actual_cost"],
-                    "eac_cost": m["projected_total_cost"], "eac_reliable": m["eac_reliable"],
-                    "estimated_gross_profit": m["estimated_gross_profit"], "target_gross_profit": m["target_gross_profit"],
-                    "estimated_margin_rate": m["estimated_margin_rate"], "target_margin_rate": m["target_margin_rate"],
+                    "eac_cost": m["eac_cost"] if m.get("eac_reliable") else None,
+                    "eac_reliable": m["eac_reliable"],
+                    "estimated_gross_profit": m["estimated_gross_profit"] if m.get("estimated_gross_profit_reliable") else None,
+                    "target_gross_profit": m["target_gross_profit"],
+                    "estimated_margin_rate": m["estimated_margin_rate"] if m.get("estimated_margin_reliable") else None,
+                    "target_margin_rate": m["target_margin_rate"],
                     "eac_overrun_pct": m["eac_overrun_pct"] if m["eac_reliable"] else m["cost_overrun_pct"],
                 })
 
@@ -633,9 +637,9 @@ class DashboardQueryMixin:
                     if earliest_red <= 90:
                         proj_new_red[90] += 1
 
-            est_margin = float(m.get("estimated_margin_rate") or 0.0)
+            est_margin = m.get("estimated_margin_rate")
             m_0pct = dim_cost.get("months_to_loss_0pct")
-            if est_margin >= 0.0 and m_0pct is not None and 0 < float(m_0pct) <= 2.0:
+            if m.get("estimated_margin_reliable") and est_margin is not None and float(est_margin) >= 0.0 and m_0pct is not None and 0 < float(m_0pct) <= 2.0:
                 proj_new_loss_60d += 1
 
             primary_lesion = (

@@ -100,12 +100,28 @@ def get_portfolio_graph_summary(
     res = c.graph_kg.query_portfolio_loss_and_violations(limit=limit)
     if not ctx.is_full_access and isinstance(res, dict):
         allowed = set(ctx.allowed_project_ids or [])
-        for key in ("projects", "loss_projects", "top_violations"):
+        for key in ("loss_and_overrun_projects", "projects", "loss_projects", "top_violations"):
             if isinstance(res.get(key), list):
                 res[key] = [
                     it for it in res[key]
                     if int(it.get("project_id") or it.get("id") or 0) in allowed
                 ]
+        if isinstance(res.get("policy_violation_hotspots"), list):
+            for hotspot in res["policy_violation_hotspots"]:
+                if isinstance(hotspot.get("projects"), list):
+                    hotspot["projects"] = [
+                        pr for pr in hotspot["projects"]
+                        if int(pr.get("project_id") or pr.get("id") or 0) in allowed
+                    ]
+                    hotspot["project_count"] = len(hotspot["projects"])
+        if isinstance(res.get("problematic_activities"), list):
+            for act in res["problematic_activities"]:
+                if isinstance(act.get("projects"), list):
+                    act["projects"] = [
+                        pr for pr in act["projects"]
+                        if int(pr.get("project_id") or pr.get("id") or 0) in allowed
+                    ]
+                    act["project_count"] = len(act["projects"])
     return res
 
 

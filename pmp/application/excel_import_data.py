@@ -59,14 +59,45 @@ class ProjectImport:
 
     def collect_ledgers(self, default_date: str, default_scope: str) -> tuple[list[dict], list[str]]:
         ledgers = [row.copy() for row in self.ledgers]
-        specific_kinds = {
-            row["entry_type"] for row in ledgers if row["role"] in ("budget_cost", "revenue_ledger")
-        }
         messages = []
-        for kind, label in (("实际成本", "成本"), ("收入确认", "确收")):
-            if kind in specific_kinds and any(row["entry_type"] == kind and row["role"] == "ledger" for row in ledgers):
-                messages.append(f"项目「{self.name or self.code}」已忽略重复的{label}流水，采用制度台账口径。")
-                ledgers = [row for row in ledgers if not (row["entry_type"] == kind and row["role"] == "ledger")]
+
+        # 1) 实际成本：区分正式附件13(is_cost_ledger=True)与在线/总表级「成本预算与实际」(is_cost_ledger=False)
+        bc_cost_rows = [r for r in ledgers if r["role"] == "budget_cost" and r["entry_type"] == "实际成本"]
+        lg_cost_rows = [r for r in ledgers if r["role"] == "ledger" and r["entry_type"] == "实际成本"]
+        if bc_cost_rows and lg_cost_rows:
+            has_formal_cost_ledger = any(r.get("is_cost_ledger") for r in bc_cost_rows)
+            if has_formal_cost_ledger:
+                messages.append(f"项目「{self.name or self.code}」已忽略重复的成本流水，采用制度台账口径。")
+                ledgers = [r for r in ledgers if not (r["role"] == "ledger" and r["entry_type"] == "实际成本")]
+            else:
+                sum_bc = round(sum(float(r.get("amount") or 0.0) for r in bc_cost_rows), 2)
+                sum_lg = round(sum(float(r.get("amount") or 0.0) for r in lg_cost_rows), 2)
+                if abs(sum_bc - sum_lg) <= 0.01:
+                    # 原样重提9表或与流水汇总一致：保留明细流水中的历史发生日期、凭据、入账状态
+                    ledgers = [r for r in ledgers if not (r["role"] == "budget_cost" and r["entry_type"] == "实际成本")]
+                else:
+                    messages.append(
+                        f"项目「{self.name or self.code}」成本预算与实际合计({sum_bc:,.2f})与收支流水({sum_lg:,.2f})不同，采用成本预算与实际累计口径。"
+                    )
+                    ledgers = [r for r in ledgers if not (r["role"] == "ledger" and r["entry_type"] == "实际成本")]
+
+        # 2) 收入确认：采用收入台账口径（如同时存在）
+        if any(r["role"] == "revenue_ledger" and r["entry_type"] == "收入确认" for r in ledgers) and any(
+            r["role"] == "ledger" and r["entry_type"] == "收入确认" for r in ledgers
+        ):
+            messages.append(f"项目「{self.name or self.code}」已忽略重复的确收流水，采用制度台账口径。")
+            ledgers = [r for r in ledgers if not (r["role"] == "ledger" and r["entry_type"] == "收入确认")]
+
+        # 3) 回款到账 / 开票记录：若回款计划与收支流水同时存在且合计一致，保留带实际日期的明细流水
+        for kind in ("回款到账", "开票记录"):
+            pp_rows = [r for r in ledgers if r["role"] == "payment_plan" and r["entry_type"] == kind]
+            lg_rows = [r for r in ledgers if r["role"] == "ledger" and r["entry_type"] == kind]
+            if pp_rows and lg_rows:
+                sum_pp = round(sum(float(r.get("amount") or 0.0) for r in pp_rows), 2)
+                sum_lg = round(sum(float(r.get("amount") or 0.0) for r in lg_rows), 2)
+                if abs(sum_pp - sum_lg) <= 0.01:
+                    ledgers = [r for r in ledgers if not (r["role"] == "payment_plan" and r["entry_type"] == kind)]
+
         for name, kind, category in (
             ("actual_cost", "实际成本", "总表汇总成本"),
             ("recognized_revenue", "收入确认", "阶段结算"),
@@ -85,6 +116,7 @@ class ProjectImport:
             if row["amount_scope"] == "cumulative" and row["role"] == "payment_plan"
         }
         for row in ledgers:
+            row.pop("is_cost_ledger", None)
             if row.pop("role") == "ledger" and row["entry_type"] in preferred:
                 row["amount_scope"] = "transaction"
                 row["batch_as_of"] = ""
@@ -253,11 +285,17 @@ def _collect_detail(project: ProjectImport, role: str, fields: dict, source: str
     service_period = sp_day[:7] if (sp_day and not re.match(r"^\d{4}-Q[1-4]$", raw_sp, re.I)) else raw_sp
     reconciliation_status = text("reconciliation_status")
 
-    def add_ledger(*args, **kwargs):
+    def add_ledger(*args, is_cost_ledger_flag: bool = False, **kwargs):
         kwargs.setdefault("service_period", service_period)
         kwargs.setdefault("reconciliation_status", reconciliation_status)
-        project.ledgers.append({**_ledger(*args, **kwargs), "accounting_status": accounting_status,
-                                "contract_no": text("contract_no")})
+        entry = {
+            **_ledger(*args, **kwargs),
+            "accounting_status": accounting_status,
+            "contract_no": text("contract_no"),
+        }
+        if is_cost_ledger_flag:
+            entry["is_cost_ledger"] = True
+        project.ledgers.append(entry)
 
     if role == "invoice_tracking":
         raw_flow = text("customer_flow_status")
@@ -313,11 +351,12 @@ def _collect_detail(project: ProjectImport, role: str, fields: dict, source: str
         if category in STANDARD_COST_ITEM_NAMES and (budget := money("budget_amount")) is not None:
             _add_amount(project.budget, category, budget)
         for key, entry_scope in (("cumulative_actual_amount", "cumulative"), ("period_actual_amount", "period"),
-                                 ("actual_amount", scope)):
+                                 ("actual_amount", "cumulative" if scope == "transaction" else scope)):
             if (amount := money(key)) is not None:
                 add_ledger(
                     role, "实际成本", category, amount, day("occurred_date") or cutoff, cutoff, source, entry_scope,
                     description=COST_LEDGER_EVIDENCE if is_cost_ledger else "", date_is_actual=bool(day("occurred_date")),
+                    is_cost_ledger_flag=is_cost_ledger,
                 )
                 break
         for key, label in (("period_plan_amount", "planned"), ("period_actual_amount", "actual")):
@@ -392,13 +431,14 @@ def _collect_detail(project: ProjectImport, role: str, fields: dict, source: str
                 node[output] = amount
         if "invoiced_amount" in fields and "amount" not in node:
             node["attachment_15"] = True
+        node_key = key
         for key, kind, category, date_key in (
             ("received_amount", "回款到账", "合同回款", "received_date"),
             ("invoiced_amount", "开票记录", "合同开票", "invoice_date"),
         ):
             if (amount := money(key)) is not None:
                 add_ledger(role, kind, category, amount, day(date_key) or cutoff,
-                                               cutoff, source, "cumulative", key if (contract_no or explicit_id) else name,
+                                               cutoff, source, "cumulative", node_key if (contract_no or explicit_id) else name,
                                                DATED_CUMULATIVE_RECEIPT if kind == "回款到账" and day(date_key) else "",
                                                bool(day(date_key)))
         node["source_ref"] = source

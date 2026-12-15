@@ -308,7 +308,10 @@ def build_cross_risk_correlations(
 
     # 链 6：工时投入 × 实际交付成果偏差
     milestones = schedule_eval.get("milestones") or []
-    completed_ms = sum(1 for m in milestones if m.get("completed") and not m.get("completion_evidence_missing"))
+    completed_ms = sum(
+        1 for m in milestones
+        if (m.get("status") == "已完成" or m.get("completed")) and not m.get("completion_evidence_missing")
+    )
     total_ms = len(milestones)
     completed_ratio = (completed_ms / total_ms * 100.0) if total_ms > 0 else 0.0
     labor_burn_pct = (labor_actual / labor_budget * 100.0) if labor_budget > 0 else 0.0

@@ -23,7 +23,12 @@ function buildProjectSummaryRow(item, projectCases) {
   const dueUnpaidAmt = Number(rec.due_unpaid_amount ?? overdueAmt);
   const overdueUnder1m = Number(rec.overdue_under_1m_amount || 0);
   const maxOverdueMonths = Number(rec.max_overdue_calendar_months || 0);
-  const priorityCollectionAmt = maxOverdueMonths >= 3 ? overdueAmt : 0;
+  const recItems = Array.isArray(rec.items) ? rec.items : [];
+  const priorityCollectionAmt = recItems.length
+    ? recItems
+        .filter((n) => Number(n.unpaid_amount || 0) > 0 && Number(n.overdue_calendar_months || 0) >= 3)
+        .reduce((acc, n) => acc + Number(n.unpaid_amount || 0), 0)
+    : (maxOverdueMonths >= 3 ? overdueAmt : 0);
   const estProfit = m.estimated_gross_profit_reliable ? Number(m.estimated_gross_profit) : null;
   const isLoss = estProfit !== null && estProfit < 0;
   const projectedLossAmt = isLoss ? Math.abs(estProfit) : 0;
@@ -104,9 +109,10 @@ export async function renderDashboard(switchView) {
     (f) => f.status !== "dismissed" && f.status !== "retracted"
   );
   const pBadge = document.getElementById("nav-badge-proactive");
-  if (pBadge) {
-    pBadge.textContent = String(proactiveFindings.length);
-    pBadge.style.display = proactiveFindings.length > 0 ? "inline-block" : "none";
+  if (pBadge && proactiveResp.total != null) {
+    const totalActive = Number(proactiveResp.total || proactiveFindings.length);
+    pBadge.textContent = String(totalActive);
+    pBadge.style.display = totalActive > 0 ? "inline-block" : "none";
   }
 
   const k = data.kpi || {};
@@ -184,6 +190,10 @@ export async function renderDashboard(switchView) {
   });
 
   const scopedIds = new Set(scoped.map((r) => r.id));
+  const scopedOpenCases = allCases.filter((c) => c.case_status !== "已办结" && scopedIds.has(c.project_id));
+  const scopedPendingVerify = scopedOpenCases.filter((c) => c.case_status === "待核实").length;
+  const scopedInProgress = scopedOpenCases.filter((c) => c.case_status === "处理中" || c.case_status === "风险仍存在").length;
+  const scopedOverdueCases = scopedOpenCases.filter((c) => c.is_overdue).length;
   const opName = (getOperator().split("/")[0] || "").trim();
   const todoCases = allCases
     .filter((c) => c.case_status !== "已办结" && scopedIds.has(c.project_id))
@@ -261,8 +271,8 @@ export async function renderDashboard(switchView) {
         </button>
         <button type="button" class="kpi-card kpi-interactive ${flt === "insufficient" ? "is-active" : ""}" data-wb-kpi="insufficient">
           <span class="kpi-label">数据不足 / 未办结问题</span>
-          <strong class="kpi-value num ${insufficientProjects.length > 0 ? "text-orange" : ""}">${insufficientProjects.length} 缺数 · ${counts.active || 0} 问题</strong>
-          <span class="kpi-sub">待认领 ${counts["待核实"] || 0} · 跟进中 ${(counts["处理中"] || 0) + (counts["风险仍存在"] || 0)} · 超期 ${counts.overdue || 0}</span>
+          <strong class="kpi-value num ${insufficientProjects.length > 0 ? "text-orange" : ""}">${insufficientProjects.length} 缺数 · ${scopedOpenCases.length} 问题</strong>
+          <span class="kpi-sub">待认领 ${scopedPendingVerify} · 跟进中 ${scopedInProgress} · 超期 ${scopedOverdueCases}</span>
         </button>
       </div>
 
@@ -364,7 +374,7 @@ export async function renderDashboard(switchView) {
                 </tbody>
               </table>
             </div>
-          ` : `<div class="detail-panel-body"><div class="empty-state">当前筛选条件下无待干预项目。</div></div>`}
+          ` : `<div class="detail-panel-body"><div class="empty-state">${allProjects.length === 0 ? "当前数据库暂无项目数据，请先前往「数据中心」导入 9 张经营表或新建项目。" : "当前筛选条件下无待干预项目。"}</div></div>`}
         </section>
       ` : `
         <section class="data-panel" aria-label="我的待办清单">

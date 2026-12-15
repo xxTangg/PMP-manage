@@ -112,6 +112,7 @@ export const state = {
   projectsPreset: "all",
   aiForecastCache: {},
   projectsCache: [],
+  clientRevision: 0,
   filters: {
     business_type: "",
     scale_level: "",
@@ -124,3 +125,13 @@ export const state = {
     { project_id: "", employee_name: "", staff_type: "自有人员", work_date: todayStr(), hours: 8, daily_rate: 1400, work_content: "" },
   ],
 };
+
+export function invalidateAllCaches() {
+  state.impactPortfolioCache = null;
+  state.casesCache = null;
+  state.aiForecastCache = {};
+  state.clientRevision = (state.clientRevision || 0) + 1;
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+    window.dispatchEvent(new CustomEvent("pmp:data-mutated"));
+  }
+}

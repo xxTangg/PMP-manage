@@ -6,6 +6,12 @@ import { initChart } from "./base.js?v=3.9.0-pmap";
 
 /** 图 1：项目风险矩阵气泡图 */
 export function renderRiskMatrixChart(domId, matrixItems, onSelectProject) {
+  if (!Array.isArray(matrixItems) || !matrixItems.length) {
+    initChart(domId, {
+      title: { text: "暂无可绘制的项目风险矩阵数据", left: "center", top: "center", textStyle: { color: "#94a3b8", fontSize: 13, fontWeight: "normal" } },
+    });
+    return;
+  }
   const levels = [
     { key: "红", name: "红灯" },
     { key: "橙", name: "橙灯" },
@@ -38,7 +44,7 @@ export function renderRiskMatrixChart(domId, matrixItems, onSelectProject) {
       type: "scatter",
       data: items,
       itemStyle: { color: ALERT_COLORS[lvl.key], opacity: 0.86 },
-      symbolSize: (val) => Math.max(16, Math.min(48, Math.sqrt(val[2]) * 1.8)),
+      symbolSize: (val) => Math.max(16, Math.min(48, Math.sqrt(val[2] || 0) * 1.8)),
       label: {
         show: true,
         position: "top",
@@ -95,6 +101,12 @@ export function renderRiskMatrixChart(domId, matrixItems, onSelectProject) {
 
 /** 图 2：回款逾期账龄柱状图（自然月 4 档） */
 export function renderOverdueAgingChart(domId, agingBuckets, onSelectProject) {
+  if (!Array.isArray(agingBuckets) || !agingBuckets.length) {
+    initChart(domId, {
+      title: { text: "暂无逾期账龄数据", left: "center", top: "center", textStyle: { color: "#94a3b8", fontSize: 13, fontWeight: "normal" } },
+    });
+    return;
+  }
   const agingColors = ["#eab308", "#f97316", "#ef4444", "#991b1b"];
   const xLabels = agingBuckets.map((b) => String(b.label || "").replace(" · ", "\n"));
 
@@ -153,6 +165,14 @@ export function renderOverdueAgingChart(domId, agingBuckets, onSelectProject) {
 
 /** 图 3：驾驶舱双组同口径成本与利润预测图 */
 export function renderDashboardForecastCharts(costDomId, profitDomId, cpList, onSelectProject) {
+  if (!Array.isArray(cpList) || !cpList.length) {
+    const emptyOpt = {
+      title: { text: "暂无成本与利润预测数据", left: "center", top: "center", textStyle: { color: "#94a3b8", fontSize: 13, fontWeight: "normal" } },
+    };
+    initChart(costDomId, emptyOpt);
+    initChart(profitDomId, emptyOpt);
+    return;
+  }
   const names = cpList.map((x) => shortName(x.name, 7));
 
   initChart(
@@ -170,7 +190,7 @@ export function renderDashboardForecastCharts(costDomId, profitDomId, cpList, on
           name: "预计完工成本(EAC)",
           type: "bar",
           data: cpList.map((x) => ({
-            value: toWan(x.eac_cost),
+            value: x.eac_reliable ? toWan(x.eac_cost) : null,
             itemStyle: { color: !x.eac_reliable ? "#94a3b8" : x.eac_overrun_pct > 10 ? "#dc2626" : x.eac_overrun_pct > 5 ? "#f97316" : "#16a34a" },
           })),
         },
@@ -197,8 +217,8 @@ export function renderDashboardForecastCharts(costDomId, profitDomId, cpList, on
           name: "预计完工毛利",
           type: "bar",
           data: cpList.map((x) => ({
-            value: toWan(x.estimated_gross_profit),
-            itemStyle: { color: x.estimated_gross_profit < 0 ? "#dc2626" : x.estimated_margin_rate < x.target_margin_rate ? "#f97316" : "#16a34a" },
+            value: x.eac_reliable && x.estimated_gross_profit != null ? toWan(x.estimated_gross_profit) : null,
+            itemStyle: { color: !x.eac_reliable ? "#94a3b8" : x.estimated_gross_profit < 0 ? "#dc2626" : x.estimated_margin_rate < x.target_margin_rate ? "#f97316" : "#16a34a" },
           })),
         },
         { name: "控制线毛利", type: "line", data: cpList.map((x) => toWan(x.target_gross_profit)), itemStyle: { color: "#7c3aed" }, lineStyle: { type: "dashed", width: 2 } },
@@ -213,6 +233,12 @@ export function renderDashboardForecastCharts(costDomId, profitDomId, cpList, on
 
 /** 图 4：月度权责与现金流双口径趋势图 */
 export function renderMonthlyTrendChart(domId, trend) {
+  if (!Array.isArray(trend) || !trend.length) {
+    initChart(domId, {
+      title: { text: "暂无月度收支趋势数据", left: "center", top: "center", textStyle: { color: "#94a3b8", fontSize: 13, fontWeight: "normal" } },
+    });
+    return;
+  }
   initChart(domId, {
     tooltip: { trigger: "axis", confine: true },
     legend: { top: 0, textStyle: { fontSize: 12 } },

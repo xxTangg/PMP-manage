@@ -265,8 +265,10 @@ def evaluate_data_completeness(
 
     score_weights = {"已确认": 1.0, "已填报待确认": 0.7, "待核实": 0.4, "数据过期": 0.4, "数据冲突": 0.3, "数据不足": 0.0}
     total_pts = sum(score_weights.get(it["status"], 0.0) for it in applicable)
-    credibility_score = round((total_pts / len(applicable)) * 100.0, 1) if applicable else 100.0
-    if credibility_score >= 80 and missing_cnt <= 2 and conflict_cnt == 0:
+    credibility_score: Optional[float] = round((total_pts / len(applicable)) * 100.0, 1) if applicable else None
+    if credibility_score is None:
+        grade = "暂不可评估"
+    elif credibility_score >= 80 and missing_cnt <= 2 and conflict_cnt == 0:
         grade = "高可信"
     elif credibility_score >= 55:
         grade = "部分可信"

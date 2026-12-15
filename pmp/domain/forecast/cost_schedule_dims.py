@@ -7,6 +7,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from pmp.domain.config import (
     ALERT_SEVERITY,
+    DEFAULT_MARGIN_BY_BUSINESS_TYPE,
+    DEFAULT_TARGET_MARGIN_RATE,
     RECEIVABLE_OVERDUE_MONTH_TIERS,
     SCALE_LEVELS,
 )
@@ -33,8 +35,12 @@ def _compute_cost_burn_dimension(
     eac_reliable = bool(metrics.get("eac_reliable"))
     eac_overrun_pct = _safe_float(metrics.get("eac_overrun_pct"))
     cost_overrun_pct = _safe_float(metrics.get("cost_overrun_pct"))
-    target_margin_rate = _safe_float(metrics.get("target_margin_rate"), 20.0)
-    est_margin_rate = _safe_float(metrics.get("estimated_margin_rate"))
+    target_margin_rate = _safe_float(
+        metrics.get("target_margin_rate"),
+        DEFAULT_MARGIN_BY_BUSINESS_TYPE.get(str(metrics.get("business_type") or ""), DEFAULT_TARGET_MARGIN_RATE),
+    )
+    est_margin_reliable = bool(metrics.get("estimated_margin_reliable"))
+    est_margin_rate = _safe_float(metrics.get("estimated_margin_rate")) if est_margin_reliable else None
     margin_cost_ceiling = round(contract_amount * (1.0 - target_margin_rate / 100.0), 2) if contract_amount > 0 else 0.0
     floor_3pct_ceiling = round(contract_amount * 0.97, 2) if contract_amount > 0 else 0.0
     loss_0pct_ceiling = round(contract_amount, 2) if contract_amount > 0 else 0.0

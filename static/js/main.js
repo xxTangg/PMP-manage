@@ -1,13 +1,13 @@
 /** 前端入口引导：稳定 5+1 ERP 导航、角色视角切换、统一问题抽屉、Hash 路由与全局 ⌘K 项目速查 */
 
-import { ROLE_PRESETS, selectWorkflow, state, VIEW_META } from "./state.js?v=3.9.0-pmap";
+import { invalidateAllCaches, ROLE_PRESETS, selectWorkflow, state, VIEW_META } from "./state.js?v=3.9.0-pmap";
 import { alertBadge, api, esc, refreshProjectsCache, toast } from "./api.js?v=3.9.0-pmap";
 import { initAnomalyDrawer, openAnomalyDrawer } from "./anomaly_drawer.js?v=3.9.0-pmap";
 import { initCaseDrawer } from "./case_drawer.js?v=3.9.0-pmap";
 import { initAIAssistant, refreshAIAssistantContext } from "./assistant.js?v=3.9.0-pmap";
 import { setupAIBriefingModal, setupNewProjectModal } from "./modals.js?v=3.9.0-pmap";
 import { renderDashboard } from "./views/dashboard.js?v=3.9.0-pmap";
-import { renderAIWorkbench } from "./views/ai_workbench.js?v=4.0.0";
+import { renderAIWorkbench } from "./views/ai_workbench.js?v=4.1.1";
 import { renderProjectsList } from "./views/projects.js?v=3.9.9-rf";
 import { renderEntityGraphSection } from "./views/entity_graph.js?v=3.9.0-pmap";
 import { renderCasesView, syncCasesSidebarBadge } from "./views/cases.js?v=3.9.0-pmap";
@@ -629,11 +629,15 @@ async function boot() {
   });
 
   document.getElementById("btn-refresh")?.addEventListener("click", async () => {
-    state.impactPortfolioCache = null;
-    state.casesCache = null;
+    invalidateAllCaches();
     await refreshProjectsCache();
+    updateSidebarBadges();
     renderCurrentView();
     toast("数据已刷新", "info");
+  });
+
+  window.addEventListener("pmp:data-mutated", () => {
+    updateSidebarBadges();
   });
 
   window.addEventListener("hashchange", () => {

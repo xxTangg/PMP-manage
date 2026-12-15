@@ -447,15 +447,18 @@ class InvestigationToolRegistry:
         self,
         section: str = "all",
         keyword: str = "",
+        tables: Optional[List[str]] = None,
+        compact: bool = False,
         *,
         access_context: Optional[AccessContext] = None,
     ) -> Dict[str, Any]:
         sec = (section or "all").strip().lower()
         kw = (keyword or "").strip().lower()
+        requested_tables = {str(t).strip().lower() for t in (tables or []) if str(t).strip()}
         out: Dict[str, Any] = {"section": sec}
 
         if sec in ("all", "sql"):
-            tables: List[Dict[str, Any]] = []
+            table_items: List[Dict[str, Any]] = []
             with self.queries.db.read_session() as conn:
                 t_rows = conn.execute(
                     "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
@@ -464,16 +467,23 @@ class InvestigationToolRegistry:
                     tname = str(tr["name"])
                     if tname in ("system_meta", "investigation_audit_logs"):
                         continue
+                    if requested_tables and tname.lower() not in requested_tables:
+                        continue
                     desc = _TABLE_DESCRIPTIONS.get(tname, "")
+                    if compact and not requested_tables:
+                        if kw and kw not in f"{tname} {desc}".lower():
+                            continue
+                        table_items.append({"table": tname, "description": desc})
+                        continue
                     cols = [
                         {"name": str(c["name"]), "type": str(c["type"] or "")}
                         for c in conn.execute(f"PRAGMA table_info({tname})").fetchall()
                     ]
-                    if kw:
+                    if kw and not requested_tables:
                         hay = f"{tname} {desc} " + " ".join(c["name"] for c in cols)
                         if kw not in hay.lower():
                             continue
-                    tables.append(
+                    table_items.append(
                         {
                             "table": tname,
                             "description": desc,
@@ -508,7 +518,8 @@ class InvestigationToolRegistry:
                     "金额字段在 SQLite 中单位均为【元】，输出给管理者时折算为万元保留两位小数",
                     "严禁用裸 SQL 自行重新定义毛利率、自然月逾期督办等级、EAC 或关闭合规口径——权威经营指标与跨期对比必须调用 calculate_project_metrics",
                 ],
-                "tables": tables,
+                "tables": table_items,
+                "on_demand_filtered": bool(requested_tables),
             }
 
         if sec in ("all", "graph"):
@@ -626,10 +637,13 @@ class InvestigationToolRegistry:
         self,
         scope: str = "portfolio",
         project_id: Optional[int] = None,
+        project_ids: Optional[List[int]] = None,
+        include_sections: Optional[List[str]] = None,
         as_of: str = "",
         compare_as_of: str = "",
         filters: Optional[Dict[str, Any]] = None,
         include_company_benchmark: bool = False,
+        target_year: Optional[int] = None,
         *,
         access_context: Optional[AccessContext] = None,
     ) -> Dict[str, Any]:
@@ -705,10 +719,318 @@ class InvestigationToolRegistry:
                 "project_count": len(projects),
                 "projects": projects,
             }
-            if include_company_benchmark and ctx.is_full_access:
+            # 零样本时不附带全公司基准，避免无效跨范围查数
+            if include_company_benchmark and ctx.is_full_access and len(projects) > 0:
                 all_rows = self.queries.list_projects(as_of=as_of_date)
                 result["company_benchmark_kpi"] = compute_portfolio_kpi(all_rows, as_of=as_of_date)
             return result
+
+        if sc == "batch_projects":
+            raw_pids = [int(x) for x in (project_ids or []) if str(x).isdigit()]
+            if not raw_pids and project_id is not None:
+                raw_pids = [int(project_id)]
+            if raw_pids:
+                for pid in raw_pids:
+                    self._check_project_access(pid, ctx)
+                target_pids = list(dict.fromkeys(raw_pids))
+            else:
+                rows = self._filter_rows_by_access(
+                    self.queries.list_projects(
+                        business_type=str(flt.get("business_type") or ""),
+                        scale_level=str(flt.get("scale_level") or ""),
+                        branch=str(flt.get("branch") or ""),
+                        status=str(flt.get("status") or ""),
+                        alert_level=str(flt.get("alert_level") or ""),
+                        keyword=str(flt.get("keyword") or ""),
+                        as_of=as_of_date,
+                    ),
+                    allowed_ids,
+                )
+                target_pids = [int(r["project"]["id"]) for r in rows]
+
+            secs = {str(s).strip().lower() for s in (include_sections or ["metrics"]) if str(s).strip()}
+            items: List[Dict[str, Any]] = []
+            for pid in target_pids[:40]:
+                try:
+                    d = self.queries.get_project_detail(pid, as_of=as_of_date)
+                except KeyError:
+                    continue
+                entry: Dict[str, Any] = {
+                    "project_id": pid,
+                    "project": {
+                        "id": d["project"]["id"],
+                        "project_code": d["project"].get("project_code"),
+                        "name": d["project"].get("name"),
+                        "business_type": d["project"].get("business_type"),
+                        "branch": d["project"].get("branch"),
+                        "status": d["project"].get("status"),
+                        "project_manager": d["project"].get("project_manager"),
+                    },
+                    "links": {
+                        "overview": f"#/projects/{pid}/overview",
+                        "ledger": f"#/projects/{pid}/ledger",
+                        "issues": f"#/projects/{pid}/issues",
+                        "settlement": f"#/projects/{pid}/settlement",
+                    },
+                }
+                if "metrics" in secs:
+                    entry["metrics"] = d["metrics"]
+                if "snapshots" in secs:
+                    entry["snapshots"] = self.queries.get_project_snapshots_and_diff(pid)
+                if "cost_trace" in secs:
+                    entry["cost_trace"] = self.queries.get_project_cost_trace(pid, as_of=as_of_date)
+                if "profit_bridge" in secs:
+                    entry["profit_bridge"] = self.queries.get_project_profit_bridge(pid)
+                if "completeness" in secs:
+                    entry["data_completeness"] = d.get("data_completeness") or {}
+                    entry["data_gaps"] = d.get("data_gaps") or []
+                items.append(entry)
+            return {
+                "scope": "batch_projects",
+                "as_of_date": (as_of_date or date.today()).isoformat(),
+                "applied_filters": {k: v for k, v in flt.items() if v},
+                "project_count": len(items),
+                "projects": items,
+            }
+
+        if sc == "snapshot_trend":
+            import json as _json
+
+            ref_date = as_of_date or date.today()
+            yr = int(target_year) if target_year else ref_date.year
+            raw_pids = [int(x) for x in (project_ids or []) if str(x).isdigit()]
+            if raw_pids:
+                for pid in raw_pids:
+                    self._check_project_access(pid, ctx)
+                matched_rows = [
+                    r for r in self._filter_rows_by_access(self.queries.list_projects(as_of=as_of_date), allowed_ids)
+                    if int(r["project"]["id"]) in set(raw_pids)
+                ]
+            else:
+                matched_rows = self._filter_rows_by_access(
+                    self.queries.list_projects(
+                        business_type=str(flt.get("business_type") or ""),
+                        scale_level=str(flt.get("scale_level") or ""),
+                        branch=str(flt.get("branch") or ""),
+                        status=str(flt.get("status") or ""),
+                        alert_level=str(flt.get("alert_level") or ""),
+                        keyword=str(flt.get("keyword") or ""),
+                        as_of=as_of_date,
+                    ),
+                    allowed_ids,
+                )
+
+            scoped_pids = [int(r["project"]["id"]) for r in matched_rows]
+            proj_meta_by_id = {int(r["project"]["id"]): r for r in matched_rows}
+            if not scoped_pids:
+                return {
+                    "scope": "snapshot_trend",
+                    "target_year": yr,
+                    "applied_filters": {k: v for k, v in flt.items() if v},
+                    "matched_project_count": 0,
+                    "comparable_project_count": 0,
+                    "missing_snapshot_project_count": 0,
+                    "intra_year_available": False,
+                    "yoy_available": False,
+                    "yoy_unavailable_reason": "当前筛选范围内匹配 0 个项目，无法进行跨期或同比分析。",
+                    "projects": [],
+                }
+
+            yr_start = f"{yr:04d}-01-01"
+            yr_end = min(ref_date.isoformat(), f"{yr:04d}-12-31") if as_of_date else f"{yr:04d}-12-31"
+            prev_yr_end = f"{yr - 1:04d}-12-31"
+            ph = ",".join("?" for _ in scoped_pids)
+
+            with self.queries.db.read_session() as conn:
+                snap_rows = conn.execute(
+                    f"""
+                    SELECT project_id, snapshot_date, metrics_json
+                    FROM project_snapshots
+                    WHERE project_id IN ({ph}) AND snapshot_date >= ? AND snapshot_date <= ?
+                    ORDER BY project_id ASC, snapshot_date ASC, id ASC
+                    """,
+                    (*scoped_pids, yr_start, yr_end),
+                ).fetchall()
+                prior_snap_cnt = int(
+                    conn.execute(
+                        f"SELECT COUNT(*) AS cnt FROM project_snapshots WHERE project_id IN ({ph}) AND snapshot_date <= ?",
+                        (*scoped_pids, prev_yr_end),
+                    ).fetchone()["cnt"]
+                )
+                prior_ledger_cnt = int(
+                    conn.execute(
+                        f"SELECT COUNT(*) AS cnt FROM cost_and_cash_ledger WHERE project_id IN ({ph}) AND is_voided = 0 AND occurred_date <= ?",
+                        (*scoped_pids, prev_yr_end),
+                    ).fetchone()["cnt"]
+                )
+
+            snaps_by_pid: Dict[int, List[Dict[str, Any]]] = {pid: [] for pid in scoped_pids}
+            for sr in snap_rows:
+                pid = int(sr["project_id"])
+                try:
+                    m_obj = _json.loads(sr["metrics_json"] or "{}")
+                except Exception:
+                    m_obj = {}
+                snaps_by_pid.setdefault(pid, []).append(
+                    {"snapshot_date": str(sr["snapshot_date"]), "metrics": m_obj}
+                )
+
+            def _snap_margin(m_obj: Dict[str, Any]) -> Optional[float]:
+                if m_obj.get("eac_reliable") is False:
+                    return m_obj.get("estimated_margin_rate_nullable")
+                val = m_obj.get("estimated_margin_rate")
+                return float(val) if isinstance(val, (int, float)) else None
+
+            project_trends: List[Dict[str, Any]] = []
+            declined_cnt = 0
+            flat_cnt = 0
+            increased_cnt = 0
+            missing_cnt = 0
+            w_start_num = 0.0
+            w_end_num = 0.0
+            w_den = 0.0
+            start_dates: List[str] = []
+            end_dates: List[str] = []
+
+            for pid in scoped_pids:
+                p_snaps = snaps_by_pid.get(pid) or []
+                p_info = proj_meta_by_id[pid]["project"]
+                cur_m = proj_meta_by_id[pid]["metrics"]
+                if len(p_snaps) < 2:
+                    missing_cnt += 1
+                    project_trends.append(
+                        {
+                            "project_id": pid,
+                            "project_code": p_info.get("project_code"),
+                            "name": p_info.get("name"),
+                            "business_type": p_info.get("business_type"),
+                            "comparable": False,
+                            "snapshot_count": len(p_snaps),
+                            "reason": "年内可比快照不足 2 期",
+                            "link": f"#/projects/{pid}/overview",
+                        }
+                    )
+                    continue
+
+                first_s = p_snaps[0]
+                last_s = p_snaps[-1]
+                fm = first_s["metrics"]
+                lm = last_s["metrics"]
+                start_dates.append(first_s["snapshot_date"])
+                end_dates.append(last_s["snapshot_date"])
+
+                s_margin = _snap_margin(fm)
+                e_margin = _snap_margin(lm)
+                t_margin = lm.get("target_margin_rate")
+                if not isinstance(t_margin, (int, float)):
+                    t_margin = cur_m.get("target_margin_rate")
+
+                margin_delta = round(e_margin - s_margin, 2) if (s_margin is not None and e_margin is not None) else None
+                vs_target_pp = round(e_margin - float(t_margin), 2) if (e_margin is not None and isinstance(t_margin, (int, float))) else None
+
+                etc_vals = [
+                    round(float(s["metrics"]["etc_cost"]), 2)
+                    for s in p_snaps
+                    if isinstance(s["metrics"].get("etc_cost"), (int, float))
+                ]
+                etc_changed: Optional[bool] = (len(set(etc_vals)) > 1) if len(etc_vals) >= 2 else None
+
+                s_actual = fm.get("actual_cost")
+                e_actual = lm.get("actual_cost")
+                s_eac = fm.get("eac_cost")
+                e_eac = lm.get("eac_cost")
+                s_contract = fm.get("contract_amount")
+                e_contract = lm.get("contract_amount")
+
+                direction = "unknown"
+                if margin_delta is not None:
+                    if margin_delta < -0.01:
+                        declined_cnt += 1
+                        direction = "declined"
+                    elif margin_delta > 0.01:
+                        increased_cnt += 1
+                        direction = "increased"
+                    else:
+                        flat_cnt += 1
+                        direction = "flat"
+
+                c_amt = float(e_contract or cur_m.get("contract_amount") or 0.0)
+                if s_margin is not None and e_margin is not None and c_amt > 0:
+                    w_start_num += c_amt * float(s_margin)
+                    w_end_num += c_amt * float(e_margin)
+                    w_den += c_amt
+
+                project_trends.append(
+                    {
+                        "project_id": pid,
+                        "project_code": p_info.get("project_code"),
+                        "name": p_info.get("name"),
+                        "business_type": p_info.get("business_type"),
+                        "comparable": True,
+                        "snapshot_count": len(p_snaps),
+                        "start_date": first_s["snapshot_date"],
+                        "end_date": last_s["snapshot_date"],
+                        "start_margin_rate": s_margin,
+                        "end_margin_rate": e_margin,
+                        "margin_change_pp": margin_delta,
+                        "target_margin_rate": float(t_margin) if isinstance(t_margin, (int, float)) else None,
+                        "vs_target_pp": vs_target_pp,
+                        "direction": direction,
+                        "start_contract_amount": s_contract,
+                        "end_contract_amount": e_contract,
+                        "contract_amount_delta": _safe_diff(e_contract, s_contract),
+                        "start_actual_cost": s_actual,
+                        "end_actual_cost": e_actual,
+                        "actual_cost_delta": _safe_diff(e_actual, s_actual),
+                        "start_etc": fm.get("etc_cost"),
+                        "end_etc": lm.get("etc_cost"),
+                        "etc_changed": etc_changed,
+                        "start_eac": s_eac,
+                        "end_eac": e_eac,
+                        "eac_delta": _safe_diff(e_eac, s_eac),
+                        "link": f"#/projects/{pid}/overview",
+                    }
+                )
+
+            comparable_cnt = len(scoped_pids) - missing_cnt
+            etc_flags = [pt["etc_changed"] for pt in project_trends if pt.get("comparable") and pt.get("etc_changed") is not None]
+            all_etc_constant = bool(etc_flags) and all(flag is False for flag in etc_flags)
+            w_start = round(w_start_num / w_den, 2) if w_den > 0 else None
+            w_end = round(w_end_num / w_den, 2) if w_den > 0 else None
+            w_delta = round(w_end - w_start, 2) if (w_start is not None and w_end is not None) else None
+            declined_ratio = round((declined_cnt / comparable_cnt) * 100.0, 2) if comparable_cnt > 0 else None
+
+            yoy_available = prior_snap_cnt > 0 or prior_ledger_cnt > 0
+            yoy_reason = (
+                ""
+                if yoy_available
+                else f"当前范围项目缺少 {yr - 1} 年历史快照或流水记录，无法进行同比（仅支持年内可观察区间趋势对比）。"
+            )
+            obs_window = f"{min(start_dates)} ~ {max(end_dates)}" if start_dates and end_dates else ""
+
+            return {
+                "scope": "snapshot_trend",
+                "target_year": yr,
+                "observable_window": obs_window,
+                "applied_filters": {k: v for k, v in flt.items() if v},
+                "matched_project_count": len(scoped_pids),
+                "comparable_project_count": comparable_cnt,
+                "missing_snapshot_project_count": missing_cnt,
+                "intra_year_available": comparable_cnt > 0,
+                "declined_count": declined_cnt,
+                "flat_count": flat_cnt,
+                "increased_count": increased_cnt,
+                "declined_ratio_pct": declined_ratio,
+                "weighted_start_margin_pct": w_start,
+                "weighted_end_margin_pct": w_end,
+                "weighted_margin_change_pp": w_delta,
+                "all_etc_constant": all_etc_constant,
+                "yoy_available": yoy_available,
+                "prior_year_snapshot_count": prior_snap_cnt,
+                "prior_year_ledger_count": prior_ledger_cnt,
+                "yoy_unavailable_reason": yoy_reason,
+                "projects": project_trends,
+            }
 
         if sc == "period_comparison":
             curr_date = as_of_date or date.today()
@@ -831,11 +1153,31 @@ class InvestigationToolRegistry:
         if sc == "correlations":
             corr = self.queries.get_portfolio_correlations(as_of=as_of_date)
             if allowed_ids is not None:
-                # 对受限视角过滤返回中的项目列表
+                filtered_corr = dict(corr)
+                for key in (
+                    "shared_customer_risks",
+                    "shared_manager_overload",
+                    "systemic_cost_overruns",
+                    "systemic_lifecycle_gaps",
+                    "labor_allocation_anomalies",
+                    "high_risk_inventory_projects",
+                ):
+                    if isinstance(filtered_corr.get(key), list):
+                        next_groups = []
+                        for g in filtered_corr[key]:
+                            if isinstance(g.get("projects"), list):
+                                projs = [p for p in g["projects"] if int(p.get("id") or p.get("project_id") or 0) in allowed_ids]
+                                if projs:
+                                    next_groups.append({**g, "projects": projs, "project_count": len(projs)})
+                            else:
+                                pid = g.get("project_id") or g.get("id")
+                                if pid is not None and int(pid) in allowed_ids:
+                                    next_groups.append(g)
+                        filtered_corr[key] = next_groups
                 return {
                     "scope": "correlations",
                     "restricted_scope": True,
-                    **corr,
+                    **filtered_corr,
                 }
             return {"scope": "correlations", **corr}
 
@@ -1045,7 +1387,7 @@ class InvestigationToolRegistry:
 
     def _get_source_evidence(
         self,
-        project_id: int,
+        project_id: Optional[int] = None,
         evidence_kind: str = "all",
         record_ids: Optional[List[int]] = None,
         limit: int = 30,
@@ -1053,84 +1395,138 @@ class InvestigationToolRegistry:
         access_context: Optional[AccessContext] = None,
     ) -> Dict[str, Any]:
         ctx = access_context or DEFAULT_FULL_ACCESS
-        pid = int(project_id)
-        self._check_project_access(pid, ctx)
+        allowed_ids = self._allowed_project_ids(ctx)
+        pid: Optional[int] = int(project_id) if project_id is not None else None
+        if pid is not None:
+            self._check_project_access(pid, ctx)
 
         kind = (evidence_kind or "all").strip().lower()
         lim = max(1, min(100, int(limit or 30)))
         id_filter = [int(x) for x in (record_ids or []) if str(x).isdigit()]
 
         table_specs: Dict[str, Dict[str, Any]] = {
-            "contracts": {"table": "contracts", "void_col": False, "order": "id DESC"},
-            "ledger": {"table": "cost_and_cash_ledger", "void_col": True, "order": "occurred_date DESC, id DESC"},
-            "timesheets": {"table": "timesheet_entries", "void_col": False, "order": "work_date DESC, id DESC"},
-            "labor_allocations": {"table": "labor_allocations", "void_col": True, "order": "allocation_month DESC, id DESC"},
-            "changes_and_risks": {"table": "change_and_risk_records", "void_col": True, "order": "id DESC"},
-            "risk_cases": {"table": "risk_cases", "void_col": False, "order": "id DESC"},
-            "settlement": {"table": "settlement_and_closeout", "void_col": False, "order": "id DESC"},
-            "invoices": {"table": "invoice_trackings", "void_col": True, "order": "invoice_date DESC, id DESC"},
-            "evidence_items": {"table": "evidence_items", "void_col": False, "order": "id DESC"},
-            "clues": {"table": "extracted_clues", "void_col": False, "order": "id DESC"},
-            "entity_links": {"table": "entity_links", "void_col": False, "order": "id DESC"},
+            "contracts": {"table": "contracts", "void_col": False, "order": "id DESC", "group_cols": ["contract_type", "status"]},
+            "ledger": {"table": "cost_and_cash_ledger", "void_col": True, "order": "occurred_date DESC, id DESC", "group_cols": ["entry_type", "accounting_status"]},
+            "timesheets": {"table": "timesheet_entries", "void_col": False, "order": "work_date DESC, id DESC", "group_cols": ["review_status", "staff_type"]},
+            "labor_allocations": {"table": "labor_allocations", "void_col": True, "order": "allocation_month DESC, id DESC", "group_cols": ["dual_signed"]},
+            "changes_and_risks": {"table": "change_and_risk_records", "void_col": True, "order": "id DESC", "group_cols": ["record_type", "approval_status"]},
+            "risk_cases": {"table": "risk_cases", "void_col": False, "order": "id DESC", "group_cols": ["case_status", "risk_status", "alert_level"]},
+            "settlement": {"table": "settlement_and_closeout", "void_col": False, "order": "id DESC", "group_cols": ["settlement_status"]},
+            "invoices": {"table": "invoice_trackings", "void_col": True, "order": "invoice_date DESC, id DESC", "group_cols": ["customer_flow_status"]},
+            "evidence_items": {"table": "evidence_items", "void_col": False, "order": "id DESC", "group_cols": ["verification_status"]},
+            "clues": {"table": "extracted_clues", "void_col": False, "order": "id DESC", "group_cols": ["clue_type", "review_status"]},
+            "entity_links": {"table": "entity_links", "void_col": False, "order": "id DESC", "group_cols": ["rel_type"]},
         }
 
         target_kinds = list(table_specs.keys()) if kind == "all" else [kind]
         invalid = [k for k in target_kinds if k not in table_specs]
         if invalid:
             return {"ok": False, "error": f"不支持的 evidence_kind：{invalid}，可选值：{list(table_specs.keys()) + ['all']}"}
+        if pid is None and kind == "all":
+            return {"ok": False, "error": "查询全项目汇总证据时必须指定具体的 evidence_kind（如 risk_cases、ledger）。"}
 
         per_kind_limit = min(lim, 10) if kind == "all" else lim
         evidence: Dict[str, Any] = {}
         total_rows = 0
+        total_available_rows = 0
         restricted = {f.lower() for f in ctx.restricted_fields}
 
         with self.queries.db.read_session() as conn:
-            proj = conn.execute(
-                "SELECT id, project_code, name, branch, project_manager, status FROM projects WHERE id = ?",
-                (pid,),
-            ).fetchone()
-            if not proj:
-                return {"ok": False, "error": f"未找到项目 ID {pid}。"}
+            proj_dict: Optional[Dict[str, Any]] = None
+            if pid is not None:
+                proj = conn.execute(
+                    "SELECT id, project_code, name, branch, project_manager, status FROM projects WHERE id = ?",
+                    (pid,),
+                ).fetchone()
+                if not proj:
+                    return {"ok": False, "error": f"未找到项目 ID {pid}。"}
+                proj_dict = dict(proj)
 
             for k in target_kinds:
                 spec = table_specs[k]
                 tbl = spec["table"]
-                clauses = ["project_id = ?"]
-                params: List[Any] = [pid]
+                clauses: List[str] = []
+                params: List[Any] = []
+                if pid is not None:
+                    clauses.append("project_id = ?")
+                    params.append(pid)
+                elif allowed_ids is not None:
+                    if not allowed_ids:
+                        evidence[k] = {
+                            "count": 0,
+                            "total_count": 0,
+                            "shown_count": 0,
+                            "unshown_count": 0,
+                            "group_summary": {},
+                            "entry_link": _EVIDENCE_ROUTES[k](0) if pid else {"hash": "#/cases", "label": "全授权范围"},
+                            "records": [],
+                        }
+                        continue
+                    ph = ",".join("?" for _ in allowed_ids)
+                    clauses.append(f"project_id IN ({ph})")
+                    params.extend(sorted(allowed_ids))
                 if spec["void_col"]:
                     clauses.append("is_voided = 0")
                 if id_filter and kind != "all":
                     placeholders = ",".join("?" for _ in id_filter)
                     clauses.append(f"id IN ({placeholders})")
                     params.extend(id_filter)
-                sql = f"SELECT * FROM {tbl} WHERE {' AND '.join(clauses)} ORDER BY {spec['order']} LIMIT ?"
-                params.append(per_kind_limit)
+
+                where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+                total_cnt = int(
+                    conn.execute(f"SELECT COUNT(*) AS cnt FROM {tbl} {where_sql}", params).fetchone()["cnt"]
+                )
+                group_summary: Dict[str, Any] = {}
+                for gcol in spec.get("group_cols") or []:
+                    if gcol.lower() in restricted:
+                        continue
+                    g_rows = conn.execute(
+                        f"SELECT COALESCE(NULLIF({gcol}, ''), '(空)') AS val, COUNT(*) AS cnt FROM {tbl} {where_sql} GROUP BY val ORDER BY cnt DESC",
+                        params,
+                    ).fetchall()
+                    if g_rows:
+                        group_summary[gcol] = {str(gr["val"]): int(gr["cnt"]) for gr in g_rows}
+
+                sql = f"SELECT * FROM {tbl} {where_sql} ORDER BY {spec['order']} LIMIT ?"
                 rows = []
-                for r in conn.execute(sql, params).fetchall():
+                for r in conn.execute(sql, [*params, per_kind_limit]).fetchall():
                     row_dict = dict(r)
                     if restricted:
                         row_dict = {rk: rv for rk, rv in row_dict.items() if rk.lower() not in restricted}
                     rows.append(row_dict)
-                route_info = _EVIDENCE_ROUTES[k](pid)
+                route_info = _EVIDENCE_ROUTES[k](pid) if pid is not None else {"hash": "#/cases", "label": "授权范围明细"}
                 evidence[k] = {
                     "count": len(rows),
+                    "total_count": total_cnt,
+                    "shown_count": len(rows),
+                    "unshown_count": max(0, total_cnt - len(rows)),
+                    "group_summary": group_summary,
                     "entry_link": route_info,
                     "records": rows,
                 }
                 total_rows += len(rows)
+                total_available_rows += total_cnt
 
-        return {
-            "ok": True,
-            "project": dict(proj),
-            "evidence_kind": kind,
-            "total_records": total_rows,
-            "links": {
+        links = (
+            {
                 "overview": f"#/projects/{pid}/overview",
                 "ledger": f"#/projects/{pid}/ledger",
                 "process": f"#/projects/{pid}/process",
                 "issues": f"#/projects/{pid}/issues",
                 "settlement": f"#/projects/{pid}/settlement",
-            },
+            }
+            if pid is not None
+            else {"cases": "#/cases", "projects": "#/projects"}
+        )
+
+        return {
+            "ok": True,
+            "project": proj_dict,
+            "evidence_kind": kind,
+            "total_records": total_rows,
+            "total_available_records": total_available_rows,
+            "unshown_records": max(0, total_available_rows - total_rows),
+            "links": links,
             "evidence": evidence,
         }
 
@@ -1317,6 +1713,14 @@ class InvestigationToolRegistry:
             if sc == "portfolio":
                 cnt = int(result.get("project_count") or 0)
                 return {"summary": f"已核算 {cnt} 个项目的权威经营指标与预警状态", "row_count": cnt}
+            if sc == "batch_projects":
+                cnt = int(result.get("project_count") or 0)
+                return {"summary": f"已批量核算 {cnt} 个项目的全维指标与明细断面", "row_count": cnt}
+            if sc == "snapshot_trend":
+                comp = int(result.get("comparable_project_count") or 0)
+                dec = int(result.get("declined_count") or 0)
+                yoy = "可同比" if result.get("yoy_available") else "缺上年不可同比"
+                return {"summary": f"已核算 {comp} 个项目快照趋势（下降 {dec} 个 · {yoy}）", "row_count": comp}
             if sc == "period_comparison":
                 return {
                     "summary": f"已执行跨期对比（{result.get('current_as_of')} vs {result.get('compare_as_of')}）",
@@ -1339,10 +1743,13 @@ class InvestigationToolRegistry:
             return {"summary": f"已探索 Neo4j 知识图谱{desc}（返回 {rc} 条结果）", "row_count": rc}
 
         if tool_name == "get_source_evidence":
-            pname = ((result.get("project") or {}).get("name") or f"项目#{arguments.get('project_id')}")
+            proj_obj = result.get("project") or {}
+            pname = proj_obj.get("name") or ("授权范围" if arguments.get("project_id") is None else f"项目#{arguments.get('project_id')}")
             rc = int(result.get("total_records") or 0)
+            tot = int(result.get("total_available_records") or rc)
             kind = result.get("evidence_kind") or "all"
-            return {"summary": f"已调取「{pname}」原始凭据 [{kind}]（{rc} 条记录）", "row_count": rc}
+            cov = f"{rc}/{tot}" if tot > rc else f"{rc}"
+            return {"summary": f"已调取「{pname}」原始凭据 [{kind}]（展示/总计 {cov} 条记录）", "row_count": tot}
 
         if tool_name == "search_policy":
             rc = int(result.get("matched_rules_count") or 0)
@@ -1374,6 +1781,15 @@ class InvestigationToolRegistry:
                                 "type": "string",
                                 "description": "可选过滤关键词，如 ledger、timesheet、contract",
                             },
+                            "tables": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "description": "按需指定只查看哪些表结构（避免返回全库 29 张表）",
+                            },
+                            "compact": {
+                                "type": "boolean",
+                                "description": "是否仅返回表名与一句话简介，默认 false",
+                            },
                         },
                     },
                 },
@@ -1382,7 +1798,7 @@ class InvestigationToolRegistry:
                 "type": "function",
                 "function": {
                     "name": "calculate_project_metrics",
-                    "description": "调用后端确定性财务与风控规则引擎，获取权威经营指标（五口径毛利、四算联动、EAC、三层回款逾期口径、7态数据状态、18维完整性、关闭合规校验、预算掩盖排查、跨项目关联及跨期对比）。所有财务/预警数字必须以此工具为准，严禁用裸 SQL 自算毛利率或逾期督办等级。",
+                    "description": "调用后端确定性财务与风控规则引擎，获取权威经营指标（五口径毛利、四算联动、EAC、三层回款逾期口径、7态数据状态、18维完整性、关闭合规校验、预算掩盖排查、跨项目关联、批量项目与快照趋势）。所有财务/预警数字必须以此工具为准，严禁用裸 SQL 自算毛利率或逾期督办等级。",
                     "parameters": {
                         "type": "object",
                         "properties": {
@@ -1391,6 +1807,8 @@ class InvestigationToolRegistry:
                                 "enum": [
                                     "portfolio",
                                     "period_comparison",
+                                    "snapshot_trend",
+                                    "batch_projects",
                                     "project",
                                     "cost_trace",
                                     "closeout",
@@ -1401,11 +1819,21 @@ class InvestigationToolRegistry:
                                     "budget_masking",
                                     "acceptance_risk",
                                 ],
-                                "description": "核算范围；查全局/筛选项目群用 portfolio，查跨期同比/环比用 period_comparison，查单项目用 project/cost_trace/closeout/completeness/profit_bridge/change_history",
+                                "description": "核算范围；查全局/筛选项目群用 portfolio，查同项目年内快照趋势及同比可用性用 snapshot_trend，批量多项目核算用 batch_projects，查跨期双时点用 period_comparison，查单项目用 project/cost_trace/closeout/completeness/profit_bridge/change_history",
                             },
                             "project_id": {
                                 "type": "integer",
                                 "description": "单项目核算时必填的项目 ID",
+                            },
+                            "project_ids": {
+                                "type": "array",
+                                "items": {"type": "integer"},
+                                "description": "batch_projects 或 snapshot_trend 时的项目 ID 列表",
+                            },
+                            "include_sections": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "description": "batch_projects 时可选附带的明细断面：metrics, snapshots, cost_trace, profit_bridge, completeness",
                             },
                             "as_of": {
                                 "type": "string",
@@ -1417,7 +1845,7 @@ class InvestigationToolRegistry:
                             },
                             "filters": {
                                 "type": "object",
-                                "description": "scope=portfolio/period_comparison 时的可选筛选条件：business_type, scale_level, branch, status, alert_level, keyword",
+                                "description": "scope=portfolio/period_comparison/snapshot_trend/batch_projects 时的可选筛选条件：business_type, scale_level, branch, status, alert_level, keyword",
                             },
                             "include_company_benchmark": {
                                 "type": "boolean",
@@ -1516,7 +1944,7 @@ class InvestigationToolRegistry:
                             },
                             "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                         },
-                        "required": ["project_id"],
+                        "required": [],
                     },
                 },
             },

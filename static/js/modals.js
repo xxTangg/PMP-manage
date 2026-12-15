@@ -1,6 +1,6 @@
 /** 两阶段建档弹窗（商机立项 / 正式立项 + 自动规模划档 + 动态管理字段 + 里程碑与回款计划） & AI 经营简报弹窗 */
 
-import { addDaysStr, state } from "./state.js?v=3.9.0-pmap";
+import { addDaysStr, invalidateAllCaches, state } from "./state.js?v=3.9.0-pmap";
 import { api, confirmAction, esc, getOperator, refreshProjectsCache, toast } from "./api.js?v=3.9.0-pmap";
 import { renderMarkdown } from "./markdown.js?v=3.9.0-pmap";
 
@@ -229,7 +229,7 @@ export function setupNewProjectModal(onProjectCreated) {
       decision_type: fd.get("decision_type"),
       branch: fd.get("branch"),
       contract_amount: Number(fd.get("contract_amount")),
-      target_margin_rate: Number(fd.get("target_margin_rate")),
+      target_margin_rate: fd.get("target_margin_rate") ? Number(fd.get("target_margin_rate")) : null,
       project_manager: fd.get("project_manager"),
       sales_owner: fd.get("sales_owner"),
       tech_owner: fd.get("tech_owner"),
@@ -249,9 +249,9 @@ export function setupNewProjectModal(onProjectCreated) {
           "其他直接费(差旅/招待/交通)": Number(fd.get("ci_travel") || 0),
           "税费": Number(fd.get("ci_tax") || 0),
         },
-        planned_duration_days: Number(fd.get("planned_duration_days") || 120),
+        planned_duration_days: fd.get("planned_duration_days") ? Number(fd.get("planned_duration_days")) : 0,
         actual_elapsed_days: 0,
-        etc_cost: 0,
+        etc_cost: null,
         milestones: milestones.filter((m) => m.name.trim()),
         payment_plan: payments.filter((p) => p.name.trim() && p.amount > 0),
         change_reason: "立项评审首版基线 v1（含里程碑与回款计划）",
@@ -264,6 +264,7 @@ export function setupNewProjectModal(onProjectCreated) {
       close();
       form.reset();
       await refreshProjectsCache();
+      invalidateAllCaches();
       onProjectCreated(created.project.id);
     } catch (err) { toast(err.message, "err"); }
   });

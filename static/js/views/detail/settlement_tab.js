@@ -100,7 +100,7 @@ export function renderSettlementTab(container, detail, bl, reload, switchView) {
         <div class="kpi-card"><span class="kpi-label">有效合同应收 / 已确收</span><strong class="kpi-value">${fmtMoney(chk.effective_contract_amount ?? m.contract_amount)}</strong><span class="kpi-sub">已确认收入 ${fmtMoney(m.recognized_revenue)}</span></div>
         <div class="kpi-card"><span class="kpi-label">累计实际成本</span><strong class="kpi-value">${fmtMoney(m.actual_cost)}</strong><span class="kpi-sub">目标成本 ${fmtMoney(m.target_cost)}</span></div>
         <div class="kpi-card"><span class="kpi-label">实际到账 / 未收余额</span><strong class="kpi-value ${(chk.uncollected_amount ?? m.uncollected_amount) > 0 ? "text-red" : ""}">${fmtMoney(chk.actual_received ?? m.received_amount)}</strong><span class="kpi-sub">未收 ${fmtMoney(chk.uncollected_amount ?? m.uncollected_amount)}（待核销 ${fmtMoney(chk.unreconciled_received || 0)}）</span></div>
-        <div class="kpi-card"><span class="kpi-label">决算利润 / 未结风险</span><strong class="kpi-value">${fmtMoney(s.final_profit)}</strong><span class="kpi-sub">决算毛利率 ${s.final_margin_rate}% · 未办结风险 ${chk.unresolved_risk_count ?? 0} 项</span></div>
+        <div class="kpi-card"><span class="kpi-label">决算利润 / 未结风险</span><strong class="kpi-value">${s.settlement_status === "已完成" || s.final_revenue > 0 ? fmtMoney(s.final_profit) : "待决算"}</strong><span class="kpi-sub">决算毛利率 ${s.settlement_status === "已完成" && s.final_margin_rate != null ? `${s.final_margin_rate}%` : "待决算"} · 未办结风险 ${chk.unresolved_risk_count ?? 0} 项</span></div>
       </div>
 
       ${chk.has_reconciliation_diff ? `

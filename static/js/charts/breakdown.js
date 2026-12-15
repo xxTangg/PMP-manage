@@ -15,7 +15,7 @@ export function renderCostStructureChart(structureDomId, m) {
         return `<strong>${esc(item.category)}</strong><br/>
           目标预算：${fmtMoney(item.budget)}<br/>
           已发生成本：${fmtMoney(item.actual)}<br/>
-          偏差：<strong style="color:${item.is_overrun ? "#dc2626" : "#15803d"}">${item.variance >= 0 ? "+" : ""}${fmtMoney(item.variance)} (${item.variance_pct >= 0 ? "+" : ""}${item.variance_pct}%)</strong>`;
+          偏差：<strong style="color:${item.is_overrun ? "#dc2626" : "#15803d"}">${item.variance >= 0 ? "+" : ""}${fmtMoney(item.variance)} (${item.variance_pct != null ? `${item.variance_pct >= 0 ? "+" : ""}${item.variance_pct}%` : "无预算基准"})</strong>`;
       },
     },
     legend: { top: 0, textStyle: { fontSize: 12 } },
@@ -125,7 +125,7 @@ const DIM_SHORT_NAMES = {
 const DIM_RISK_SCORE = {
   "恶化": 92,
   "关注": 58,
-  "数据不足": 40,
+  "数据不足": 0,
   "可控": 18,
 };
 
@@ -140,7 +140,7 @@ export function renderSixDimRadarChart(domId, dimensions, options = {}) {
   const strokeColor = hasBad ? "#dc2626" : hasWarn ? "#ea580c" : "#16a34a";
   const areaColor = hasBad ? "rgba(220, 38, 38, 0.16)" : hasWarn ? "rgba(234, 88, 12, 0.15)" : "rgba(22, 163, 74, 0.14)";
 
-  const values = list.map((d) => DIM_RISK_SCORE[d.status] ?? 40);
+  const values = list.map((d) => DIM_RISK_SCORE[d.status] ?? 0);
   const indicators = list.map((d) => {
     const short = DIM_SHORT_NAMES[d.dimension] || d.dimension;
     const tag = d.status === "恶化" ? "bad" : d.status === "关注" ? "warn" : d.status === "可控" ? "ok" : "muted";

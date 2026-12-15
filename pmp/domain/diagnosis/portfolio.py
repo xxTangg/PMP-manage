@@ -94,7 +94,7 @@ def build_portfolio_correlations(
                 "budget": round(float(item.get("budget", 0.0) or 0.0), 2),
                 "actual": round(float(item.get("actual", 0.0) or 0.0), 2),
                 "variance": round(var, 2),
-                "overrun_pct": round(float(item.get("overrun_pct", 0.0) or 0.0), 1),
+                "overrun_pct": round(float(item.get("variance_pct") or 0.0), 1) if item.get("variance_pct") is not None else None,
             })
 
         seen_checks = set()

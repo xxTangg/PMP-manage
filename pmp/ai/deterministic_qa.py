@@ -12,10 +12,12 @@ if TYPE_CHECKING:
 
 
 def _wan(val: Any) -> str:
+    if val is None or val == "":
+        return "数据不足"
     try:
-        num = float(val or 0.0)
+        num = float(val)
     except (TypeError, ValueError):
-        return "0.00万"
+        return "数据不足"
     w = num / 10000.0
     if w < 0:
         return f"-¥{abs(w):.2f}万"
@@ -23,10 +25,12 @@ def _wan(val: Any) -> str:
 
 
 def _wan_pos(val: Any) -> str:
+    if val is None or val == "":
+        return "数据不足"
     try:
-        num = abs(float(val or 0.0))
+        num = abs(float(val))
     except (TypeError, ValueError):
-        return "¥0.00万"
+        return "数据不足"
     return f"¥{num / 10000.0:.2f}万"
 
 
@@ -182,7 +186,9 @@ def _answer_loss_reason(question: str, rows: List[Dict[str, Any]], tools: "AIToo
         "利润归因采用可核对加和拆解（成本分项偏差、剩余成本估计ETC调整、合同额变动），不将预算调增视为真实经营改善。",
     ]
     facts = [
-        f"{c['category']}：实际/预计 {_wan(c.get('actual'))} vs 预算 {_wan(c.get('budget'))}，超支 {_wan_pos(c.get('variance'))}（{c.get('variance_pct'):+.1f}%）"
+        f"{c['category']}：实际/预计 {_wan(c.get('actual'))} vs 预算 {_wan(c.get('budget'))}，"
+        f"超支 {_wan_pos(c.get('variance'))}"
+        + (f"（{float(c['variance_pct']):+.1f}%）" if c.get("variance_pct") is not None else "（无预算基准）")
         for c in top_overruns[:4]
     ]
     for f in (detail.get("findings") or [])[:4]:
@@ -228,6 +234,19 @@ def _answer_loss_reason(question: str, rows: List[Dict[str, Any]], tools: "AIToo
 
 
 def _answer_today_focus(rows: List[Dict[str, Any]], tools: "AIToolRegistry", queries: "AnalyticsQuery") -> Tuple[str, List[str]]:
+    if not rows:
+        return _render_10_sections(
+            conclusion="当前台账暂无在管项目数据，暂无法生成重点项目聚焦清单。",
+            numbers=["在管项目数：0"],
+            calibers=["系统基于实际导入或建档的项目与 9 张经营表实时计算，空库不填充模拟指标。"],
+            facts=["当前数据库为空（projects 表 0 条记录）。"],
+            causes=["尚未在数据中心导入经营台账或新建项目。"],
+            uncertainties=["数据不足，无法进行经营指标与风险评估。"],
+            clauses=["《销售项目管理办法》第37条（预警分级）、第49条（回款分级督办）。"],
+            actions=["请前往数据中心导入 9 张经营表或新建项目后再发起分析。"],
+            owners=["项目管理部"],
+            links=["[前往数据中心导入数据](#/imports/overview)"],
+        ), ["list_projects"]
     dash = queries.get_dashboard()
     kpi = dash.get("kpi") or {}
     ranked = sorted(
@@ -240,8 +259,9 @@ def _answer_today_focus(rows: List[Dict[str, Any]], tools: "AIToolRegistry", que
     )
     top = ranked[:5]
     conc = (
-        f"公司当前在管 {kpi.get('total_projects', len(rows))} 个项目，其中红灯 {kpi.get('red_count', 0)} 个、橙灯 {kpi.get('orange_count', 0)} 个，"
-        f"预计亏损 {kpi.get('projected_loss_count', 0)} 个（预计损失 {_wan_pos(kpi.get('projected_loss_amount'))}），"
+        f"当前可见范围内共 {len(rows)} 个项目，其中红灯 {sum(1 for r in rows if r['metrics'].get('overall_alert_level') == '红')} 个、"
+        f"橙灯 {sum(1 for r in rows if r['metrics'].get('overall_alert_level') == '橙')} 个；"
+        f"全库统计预计亏损 {kpi.get('projected_loss_count', 0)} 个（预计损失 {_wan_pos(kpi.get('projected_loss_amount'))}），"
         f"到期未收总额 {_wan_pos(kpi.get('total_due_unpaid_amount'))}，需领导协调决策 {kpi.get('executive_decision_count', 0)} 项。"
     )
     numbers = [
@@ -255,6 +275,7 @@ def _answer_today_focus(rows: List[Dict[str, Any]], tools: "AIToolRegistry", que
         "同时区分满1个月进入第49条督办的逾期回款与未满1个月逾期金额，防止漏看近期风险。",
     ]
     facts = []
+    cause_items: List[str] = []
     links = ["[查看全局经营驾驶舱](#/dashboard/focus)", "[查看风险与督办中心](#/cases)"]
     for it in top:
         p = it["project"]
@@ -265,14 +286,19 @@ def _answer_today_focus(rows: List[Dict[str, Any]], tools: "AIToolRegistry", que
             f"[{m.get('overall_alert_level')}] {p['project_code']} · {p['name']}（{p.get('branch')} / {p.get('project_manager')}）："
             f"到期未收 {_wan_pos(rec.get('due_unpaid_amount'))}，督办：{rec.get('supervision_level', '正常')}，主要问题：{reasons}"
         )
+        for f in (it.get("findings") or [])[:1]:
+            if f.get("title") and f.get("fact"):
+                cause_items.append(f"{p['name']}：{f['title']}（{f['fact']}）")
         links.append(f"[进入「{p['name']}」工作台](#/projects/{p['id']}/overview)")
+    if not cause_items:
+        cause_items = ["当前重点关注项目均处于蓝/黄常规受控区间，暂无触发红/橙高风险共振项。"]
     return _render_10_sections(
         conclusion=conc,
         numbers=numbers,
         calibers=calibers,
         facts=facts,
-        causes=["重点聚焦项目主要集中在合同回款满月督办、同期成本超10%红线及关键里程碑未闭环三类风险共振。"],
-        uncertainties=[f"全公司有 {kpi.get('insufficient_data_count', 0)} 个项目因缺少基线、ETC或进度凭据导致部分指标可信度受限。"],
+        causes=cause_items[:5],
+        uncertainties=[f"可见范围内有 {sum(1 for r in rows if r['metrics'].get('overall_alert_level') == '未评估' or not r['metrics'].get('eac_reliable'))} 个项目因缺少基线、ETC或进度凭据导致部分指标可信度受限。"],
         clauses=["《销售项目管理办法》第37条（预警分级）、第44条（综合评定）、第49条（回款分级督办）。"],
         actions=["对满1个月以上回款立即按第49条升级督办并推送责任人；对数据不足项目限期补齐ETC与验收凭据后再做关闭或利润结论。"],
         owners=["公司经营管理层（领导级督办协调）、项目管理部（督办与基线核查）、各相关项目经理与分支机构负责人"],
@@ -341,6 +367,24 @@ def _answer_pm_vs_finance(question: str, rows: List[Dict[str, Any]], queries: "A
     if len(candidates) > 1:
         facts.append("其他存在账实口径差异项目：" + "；".join(f"{x['project']['name']}(差额 {_wan((x['metrics'].get('dual_profit_view') or {}).get('profit_gap'))})" for x in candidates[1:4]))
 
+    dynamic_causes: List[str] = []
+    if unbooked > 1.0:
+        dynamic_causes.append(
+            f"成本入账滞后/未双签：存在 {_wan_pos(unbooked)} 业务已发生成本尚未进入财务成本账，导致财务账面成本偏低。"
+        )
+    fin_rev = float(fin.get("revenue") or 0.0)
+    mgmt_rev = float(mgmt.get("revenue") or 0.0)
+    if abs(mgmt_rev - fin_rev) > 1.0:
+        dynamic_causes.append(
+            f"收入确认节奏差异：财务已确认收入 {_wan(fin_rev)} vs 经营预测收入 {_wan(mgmt_rev)}（差额 {_wan(mgmt_rev - fin_rev)}）。"
+        )
+    if m.get("eac_reliable") and float(m.get("etc_cost") or 0.0) > 1.0:
+        dynamic_causes.append(
+            f"后续剩余成本(ETC)差异：经营测算已计入 {_wan(m.get('etc_cost'))} 预估剩余成本，尚未发生于当期财务利润表。"
+        )
+    if not dynamic_causes:
+        dynamic_causes.append("当前业务发生成本、财务入账与确认收入口径基本一致，未见显著账实差异。")
+
     return _render_10_sections(
         conclusion=conc,
         numbers=numbers,
@@ -348,12 +392,8 @@ def _answer_pm_vs_finance(question: str, rows: List[Dict[str, Any]], queries: "A
             "财务账面利润 = 财务已确认收入 - 财务已入账成本（严格以会计凭据和财务确认状态为准，不重复计入未入账成本）。",
             "项目经营测算利润 = 合同预期可实现收入 - (业务已发生成本 + 预计尚需发生成本ETC)。",
         ],
-        facts=facts or ["两套口径差异来源于成本入账时间差及收入确认进度差。"],
-        causes=[
-            f"1. 成本入账滞后/未双签：存在 {_wan_pos(unbooked)} 业务已发生成本（如人工工时未完成附件9双签或采购未到票暂估）尚未进入财务成本账，导致财务账面成本偏低。",
-            "2. 收入确认节奏差异：项目经理往往按合同总额或已完工工作量测算盈利，而财务必须待客户验收单、结算确认或开票满足准则后方能确认收入，导致阶段性账面亏损。",
-            "3. 后续成本预估(ETC)差异：业务尚未入账的在途分包/返工成本已计入经营EAC，尚未进入当期财务利润表。",
-        ],
+        facts=facts or ["当前两套口径未检出超阈值的差异明细项。"],
+        causes=dynamic_causes,
         uncertainties=[
             "未入账成本明细若缺乏供应商暂估单或附件9双签确认，暂以业务台账作为「待核实/已填报待确认」披露。"
         ],
@@ -414,7 +454,7 @@ def _answer_monthly_profit_drop(
         "overdue_amount": "满月逾期回款",
     }
     facts = [
-        f"{label_map.get(k, k)}：{v.get('prev')} → {v.get('curr')}（变动 {v.get('delta')}）"
+        f"{label_map.get(k, k)}：{_wan(v.get('prev'))} → {_wan(v.get('curr'))}（变动 {_wan(v.get('delta'))}）"
         for k, v in (comp.get("metric_deltas") or {}).items()
         if v.get("delta") not in (None, 0, 0.0)
     ][:6]
@@ -431,9 +471,15 @@ def _answer_monthly_profit_drop(
         numbers=numbers,
         calibers=["基于连续两期固化经营快照（ProjectSnapshot），拆分为真实经营变动、历史数据补录、批准基线调整及核算口径变化四类归因。"],
         facts=facts or ["两期快照核心经营指标已完成对比。"],
-        causes=[
-            "；".join(real_changes) if real_changes else "本期人工/分包成本增量或ETC上调导致预计完工利润下修。"
-        ],
+        causes=(
+            ["；".join(real_changes)]
+            if real_changes
+            else (
+                ["；".join(backfill_changes + base_changes)]
+                if (backfill_changes or base_changes)
+                else ["两期快照期间未检出明确新增经营变动归因，建议核对明细流水及 ETC 调整说明。"]
+            )
+        ),
         uncertainties=["历史未留痕的线下口径变化仅可在快照说明与变更审批记录中追溯，不能回溯修改已固化快照。"],
         clauses=["《销售项目管理办法》第37条 · 跨期经营复核与四算联动"],
         actions=["针对真实经营恶化部分下达成本压降措施；若因补充数据导致利润下修，应补充审计说明并更新ETC。"],
@@ -497,7 +543,11 @@ def _answer_supervision_receivables(rows: List[Dict[str, Any]]) -> Tuple[str, Li
             "第49条督办严格区分：1) 到期未收事实（超过约定收款日即揭示，不显示正常）；2) 逾期未满1个自然月（项目经理跟进，未达督办条件）；3) 满1/3/6/12个自然月（逐级触发PMO/机构领导/公司领导督办）。"
         ],
         facts=facts or ["当前无逾期未收回款节点。"],
-        causes=["常见滞后原因包括前置客户验收未完成、过程结算未核定、发票未流转或客户付款审批延期（详见各项目已确认/可能原因拆解）。"],
+        causes=(
+            ["已达督办/到期未收节点关联的前置验收、结算核定、开票流转或客户付款审批进度滞后（详见各项目台账）。"]
+            if (supervised or under_1m)
+            else ["当前台账无逾期未收款项，回款状态正常。"]
+        ),
         uncertainties=["若部分项目缺少合同收款计划节点，系统标记为「数据不足」而非回款正常。"],
         clauses=["《销售项目管理办法》第46条（收款条件核查）、第49条（四级自然月督办制度）。"],
         actions=["已达督办条件项目按对应督办层级下发督办通知并锁定责任人；未满月项目由项目经理提前对账开票避免滑入满月督办。"],
@@ -607,7 +657,11 @@ def _answer_budget_masking(tools: "AIToolRegistry") -> Tuple[str, List[str]]:
         ],
         calibers=["对比原始目标成本基线 vs 当前批准目标成本基线 vs 实际成本与EAC；系统严格禁止将预算增额表述为经营改善。"],
         facts=facts or ["当前在管项目未发现通过调增预算掩盖超支的异常情况。"],
-        causes=["部分项目通过立项后变更审批抬高成本上限，若合同收入未同步等额增加，实质为压缩项目毛利而非改善经营效率。"],
+        causes=(
+            ["部分项目通过立项后变更审批抬高成本上限，若合同收入未同步等额增加，实质为压缩项目毛利而非改善经营效率。"]
+            if flagged
+            else ["当前在管项目基线未出现目标成本调增掩盖超支的情况。"]
+        ),
         uncertainties=["需结合变更记录核查预算调增是否对应客户签认的增量收入（补充协议），如无对应收入增量则属纯利润侵蚀。"],
         clauses=["《销售项目管理办法》第12条（基线变更管理）、第36条（目标成本基线考核）。"],
         actions=["经营管理部与项目管理部联审预算调增项目的对应客户变更合同及审批依据，坚持原始目标 vs 当前目标双基线考核。"],
@@ -641,7 +695,11 @@ def _answer_acceptance_risk(tools: "AIToolRegistry") -> Tuple[str, List[str]]:
         ],
         calibers=["综合关键里程碑延期天数、已勾选完成但缺 actual_end 校验、及验收资料完整性评估。"],
         facts=facts or ["当前在途项目关键验收节点均按期且具备完成凭据。"],
-        causes=["前置交付/试运行测试滞后、范围变更未闭环或项目经理仅勾选完成状态而未上传客户签章验收单。"],
+        causes=(
+            ["在途项目存在关键里程碑延期、或仅标记完工但缺少实际完成日期/验收签章凭据。"]
+            if flagged
+            else ["当前在途项目关键里程碑均按期推进且具备完成凭据，未检出验收阻塞。"]
+        ),
         uncertainties=["缺少客户签认日期的里程碑不得判定为整体进度正常，需待现场验收单据归档后重新评估。"],
         clauses=["《销售项目管理办法》第38条（进度与关键里程碑控制）、第46–48条（初验/终验管理）。"],
         actions=["逐项梳理剩余未交付物清单，提前与客户对齐验收测试标准并补齐缺失完成日期与签章凭据。"],
@@ -687,7 +745,11 @@ def _answer_leadership_coordination(rows: List[Dict[str, Any]], tools: "AIToolRe
         ],
         calibers=["汇总满足第49条满3/6/12个月督办、红灯预计亏损、异常关闭审批及重大跨部门僵局的项目。"],
         facts=facts or ["当前暂无必须提级至公司总经理层协调的红线异常事项。"],
-        causes=["单靠项目经理已无法解决客户高管层催收、重大亏损止损或异常关闭授权边界问题。"],
+        causes=(
+            ["部分项目存在第49条满月升级回款督办、红灯预计亏损或异常关闭专项审批需求，需公司级协调决策。"]
+            if (lead_projects or lead_cases)
+            else ["当前可见项目均未触发公司高层督办升级条件。"]
+        ),
         uncertainties=["异常关闭项目仍保留历史未收款项与残余风险，不得因关闭流程结束而停止追偿监控。"],
         clauses=["《销售项目管理办法》第49条（督办升级机制）、第50条（异常关闭与授权审批）。"],
         actions=["召开经营专题协调会，对满6个月以上回款明确高管拜访与法务函节奏；对亏损项目锁定止损上限并核定授权。"],
@@ -707,11 +769,16 @@ def answer_question_deterministically(
     question: str,
     tools: "AIToolRegistry",
     queries: "AnalyticsQuery",
+    *,
+    access_context: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """根据自然语言经营问题路由至确定性规则分析，输出 10 段式结构化结果。"""
     t0 = time.monotonic()
     q = (question or "").strip()
     rows = queries.list_projects()
+    if access_context is not None and not getattr(access_context, "is_full_access", True):
+        allowed = set(getattr(access_context, "allowed_project_ids", []) or [])
+        rows = [r for r in rows if int(r["project"]["id"]) in allowed]
 
     if any(k in q for k in ("项目经理说赚钱", "财务却说亏损", "账面", "未入账", "经营与财务", "财务差异", "两套口径")):
         content, used = _answer_pm_vs_finance(q, rows, queries)
@@ -757,7 +824,8 @@ def build_deterministic_briefing(queries: "AnalyticsQuery", tools: "AIToolRegist
 
     risk_lines = [
         f"- [{x.get('overall_alert_level')}] **{x.get('project_code') or ''} {x.get('name')}**（{x.get('branch')} / {x.get('project_manager')}）："
-        f"{'、'.join((x.get('alert_reasons') or [])[:2]) or '综合风险预警'}（预计毛利率 {x.get('estimated_margin_rate', '数据不足')}%）"
+        f"{'、'.join((x.get('alert_reasons') or [])[:2]) or '综合风险预警'}（预计毛利率 "
+        f"{_pct(x.get('estimated_margin_rate')) if x.get('eac_reliable', True) else '待补ETC'}）"
         for x in top_risks
     ] or ["- 当前无红/橙高风险项目。"]
 

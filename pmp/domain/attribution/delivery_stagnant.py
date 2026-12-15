@@ -10,6 +10,7 @@ from pmp.domain.config import (
     ALERT_SEVERITY,
     CHURN_ALERT_PCT,
     STAGNANT_SNAPSHOT_THRESHOLD,
+    normalize_cost_category,
 )
 from pmp.domain.models import (
     BaselinePlan,
@@ -194,7 +195,7 @@ def evaluate_delivery_process_signals(
     ]
     labor_sub_monthly: Dict[str, float] = defaultdict(float)
     for r in cost_rows:
-        if r.category in ("自有员工成本", "劳务派遣成本", "外协服务费"):
+        if normalize_cost_category(r.category)[0] in ("自有员工成本", "劳务派遣成本", "外协服务费"):
             ym = (r.service_period or r.occurred_date or "")[:7]
             if ym:
                 labor_sub_monthly[ym] += float(r.amount or 0.0)

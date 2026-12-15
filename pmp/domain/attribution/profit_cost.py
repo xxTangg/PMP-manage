@@ -10,6 +10,7 @@ from pmp.domain.config import (
     ALERT_SEVERITY,
     CHURN_ALERT_PCT,
     STAGNANT_SNAPSHOT_THRESHOLD,
+    normalize_cost_category,
 )
 from pmp.domain.models import (
     BaselinePlan,
@@ -88,7 +89,7 @@ def evaluate_profit_and_cost_attribution(
     if program_group_consolidation and program_group_consolidation.get("project_count", 0) >= 2:
         group_margin_rate = program_group_consolidation.get("group_margin_rate_pct")
         proj_margin = cost_eval.get("estimated_margin_rate")
-        if group_margin_rate is not None and proj_margin is not None and cost_eval.get("has_contract"):
+        if group_margin_rate is not None and proj_margin is not None and cost_eval.get("estimated_margin_reliable") and cost_eval.get("has_contract"):
             scope_margin_delta_pct = round(abs(float(proj_margin) - float(group_margin_rate)), 2)
 
     if (len(contracts) >= 2 and unassigned_contract_cost > 0) or scope_margin_delta_pct >= 10.0:
@@ -262,7 +263,12 @@ def evaluate_profit_and_cost_attribution(
     sub_contract_total = round(sum(float(c.amount) for c in sub_contracts), 2)
     sub_proc_budget = float(baseline.subcontract_budget + baseline.procurement_budget) if baseline else 0.0
     sub_proc_actual = round(
-        sum(float(r.amount) for r in cost_rows if r.category in ("外协服务费", "软硬件采购/租赁费")), 2
+        sum(
+            float(r.amount)
+            for r in cost_rows
+            if normalize_cost_category(r.category)[0] in ("外协服务费", "软硬件采购/租赁费")
+        ),
+        2,
     )
     has_unbooked_accrual = any(
         (r.accounting_status or "") in ("已发生未入账", "已结算未入账", "暂估") for r in cost_rows

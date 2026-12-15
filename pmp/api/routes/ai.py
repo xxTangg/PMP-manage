@@ -25,8 +25,11 @@ class InvestigateRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=1000)
     history: List[Dict[str, str]] = Field(default_factory=list)
     max_rounds: int = Field(default=12, ge=1, le=20)
+    max_llm_calls: int = Field(default=3, ge=1, le=5)
     scope_project_ids: Optional[List[int]] = None
     scope_branches: Optional[List[str]] = None
+    scope_override: Optional[str] = None
+    response_mode: str = Field(default="auto", max_length=16)
     request_id: str = Field(default="", max_length=80)
 
 
@@ -49,6 +52,10 @@ class SaveReportRequest(BaseModel):
     round_logs: List[Dict[str, Any]] = Field(default_factory=list)
     evidence_index: List[Dict[str, Any]] = Field(default_factory=list)
     findings: List[Dict[str, Any]] = Field(default_factory=list)
+    usage_stats: Dict[str, Any] = Field(default_factory=dict)
+    scope_preflight: Dict[str, Any] = Field(default_factory=dict)
+    supplement_reason: str = ""
+    coverage_summary: Dict[str, Any] = Field(default_factory=dict)
 
 
 class FollowupReportRequest(BaseModel):
@@ -88,7 +95,6 @@ def executive_briefing(request: Request):
 
 @router.post("/briefing/stream")
 def executive_briefing_stream(request: Request):
-    request.app.state.container.ai._require_llm()
     return StreamingResponse(
         request.app.state.container.ai.stream_executive_briefing(),
         media_type="text/event-stream",
@@ -131,8 +137,11 @@ def assistant_investigate(request: Request, payload: InvestigateRequest):
         q,
         payload.history,
         max_rounds=payload.max_rounds,
+        max_llm_calls=payload.max_llm_calls,
         access_context=ctx,
         request_id=payload.request_id,
+        scope_override=payload.scope_override,
+        response_mode=payload.response_mode,
     )
 
 
@@ -151,8 +160,11 @@ def assistant_investigate_stream(request: Request, payload: InvestigateRequest):
             q,
             payload.history,
             max_rounds=payload.max_rounds,
+            max_llm_calls=payload.max_llm_calls,
             access_context=ctx,
             request_id=payload.request_id,
+            scope_override=payload.scope_override,
+            response_mode=payload.response_mode,
         ),
         media_type="text/event-stream",
         headers={
@@ -195,8 +207,16 @@ def batch_contextual_triage(request: Request, payload: BatchTriageRequest):
 
 @router.get("/triage/{project_id}")
 def get_cached_triage(request: Request, project_id: int):
-    report = request.app.state.container.queries.get_latest_ai_triage(project_id)
-    return {"cached": bool(report), "report": report}
+    queries = request.app.state.container.queries
+    report = queries.get_latest_ai_triage(project_id)
+    is_stale = False
+    if report:
+        try:
+            current = queries.build_project_fact_packet(project_id)
+            is_stale = str(report.get("fact_packet_hash") or "") != str(current.get("fact_packet_hash") or "")
+        except Exception:
+            is_stale = False
+    return {"cached": bool(report), "report": report, "is_stale": is_stale}
 
 
 @router.post("/triage/{project_id}")

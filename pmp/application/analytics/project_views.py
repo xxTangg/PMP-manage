@@ -27,6 +27,7 @@ from pmp.domain.config import (
     RISK_MEASURE_STATUSES,
     SCALE_LEVELS,
     STANDARD_COST_ITEMS,
+    normalize_cost_category,
 )
 from pmp.domain.attribution import (
     build_program_group_consolidation,
@@ -167,7 +168,16 @@ class ProjectViewsQueryMixin:
                         g_ledgers = LedgerRepo.list_by_project(conn, gpid)
                         g_sett = SettlementRepo.get(conn, gpid)
                         g_ref = self._resolve_as_of(gp, as_of)
-                        g_cost = evaluate_cost_and_margin(gp, g_bl, g_ledgers, as_of=g_ref, settlement=g_sett)
+                        g_contracts = ContractRepo.list_by_project(conn, gpid)
+                        g_active_sum = round(
+                            sum(float(c.amount or 0.0) for c in g_contracts if c.contract_type in ("主合同", "补充协议") and c.status != "已终止"),
+                            2,
+                        )
+                        g_eff_amt = g_active_sum if g_active_sum > 0 else float(gp.contract_amount or 0.0)
+                        g_cost = evaluate_cost_and_margin(
+                            gp, g_bl, g_ledgers, as_of=g_ref, settlement=g_sett,
+                            effective_contract_amount=g_eff_amt,
+                        )
                         group_summaries_mini.append({"project": gp.to_dict(), "metrics": g_cost})
                     pg_consolidation = build_program_group_consolidation(pg_name, group_summaries_mini)
 
@@ -252,6 +262,47 @@ class ProjectViewsQueryMixin:
             baseline=cur_bl, project_status=detail["project"]["status"],
         )
         with (nullcontext(connection) if connection is not None else self.db.transaction()) as conn:
+            if import_batch_id is not None:
+                existing_same_day = [
+                    s for s in SnapshotRepo.list_by_project(conn, project_id, limit=5)
+                    if s.snapshot_date == ref_str
+                ]
+                if existing_same_day:
+                    latest = existing_same_day[0]
+                    lm = latest.metrics or {}
+                    nm = detail["metrics"] or {}
+                    same_core = (
+                        latest.rule_version == RULE_ENGINE_VERSION
+                        and int(latest.current_baseline_version) == int(cur_bl.get("version") or 1)
+                        and round(float(lm.get("actual_cost") or 0.0), 2) == round(float(nm.get("actual_cost") or 0.0), 2)
+                        and round(float(lm.get("contract_amount") or 0.0), 2) == round(float(nm.get("contract_amount") or 0.0), 2)
+                        and round(float(lm.get("received_amount") or 0.0), 2) == round(float(nm.get("received_amount") or 0.0), 2)
+                        and lm.get("overall_alert_level") == nm.get("overall_alert_level")
+                        and len(latest.findings or []) == len(detail["findings"] or [])
+                    )
+                    if same_core:
+                        conn.execute(
+                            """UPDATE project_snapshots
+                               SET import_batch_id = ?, amount_scope = ?, metrics_json = ?,
+                                   findings_json = ?, data_gaps_json = ?, source_summary_json = ?,
+                                   note = ?, baseline_json = ?, project_status = ?
+                               WHERE id = ?""",
+                            (
+                                import_batch_id,
+                                amount_scope,
+                                json.dumps(snap.metrics or {}, ensure_ascii=False),
+                                json.dumps(snap.findings or [], ensure_ascii=False),
+                                json.dumps(snap.data_gaps or [], ensure_ascii=False),
+                                json.dumps(snap.source_summary or {}, ensure_ascii=False),
+                                note or latest.note,
+                                json.dumps(snap.baseline, ensure_ascii=False),
+                                snap.project_status,
+                                latest.id,
+                            ),
+                        )
+                        reused = SnapshotRepo.get(conn, int(latest.id))
+                        assert reused is not None
+                        return reused.to_dict()
             created = SnapshotRepo.create(conn, snap)
         return created.to_dict()
 
@@ -512,8 +563,21 @@ class ProjectViewsQueryMixin:
         p = detail["project"]
         m = detail["metrics"]
         ledgers = detail.get("ledgers") or []
-        cost_rows = [l for l in ledgers if l.get("entry_type") == "实际成本"]
-        cash_rows = [l for l in ledgers if l.get("entry_type") in ("现金支出", "分包借款", "借款冲抵")]
+        from types import SimpleNamespace
+        ledger_ns = [
+            SimpleNamespace(
+                raw=l,
+                entry_type=l.get("entry_type", ""),
+                amount_scope=l.get("amount_scope", "transaction"),
+                batch_as_of=l.get("batch_as_of", ""),
+                occurred_date=l.get("occurred_date", ""),
+                import_batch_id=l.get("import_batch_id") or 0,
+            )
+            for l in ledgers if not l.get("is_voided")
+        ]
+        eff_cost_ns, _, _ = effective_ledgers_for_type(ledger_ns, "实际成本")  # type: ignore[arg-type]
+        cost_rows = [item.raw for item in eff_cost_ns]
+        cash_rows = [l for l in ledgers if not l.get("is_voided") and l.get("entry_type") in ("现金支出", "分包借款", "借款冲抵")]
         contracts = detail.get("contracts") or []
         contract_map = {c["id"]: c for c in contracts if c.get("id") is not None}
         timesheets = detail.get("timesheets") or []
@@ -526,7 +590,9 @@ class ProjectViewsQueryMixin:
             acct_status = row.get("accounting_status") or (
                 "财务已入账" if row.get("data_source_trust") == "财资部确认" else "已发生未入账"
             )
-            by_cat[row.get("category") or "其他未归类成本"].append({
+            norm_cat, _ = normalize_cost_category(row.get("category") or "")
+            cat_key = norm_cat or row.get("category") or "其他未归类成本"
+            by_cat[cat_key].append({
                 "id": row.get("id"),
                 "occurred_date": row.get("occurred_date"),
                 "service_period": row.get("service_period") or str(row.get("occurred_date") or "")[:7],
@@ -575,7 +641,7 @@ class ProjectViewsQueryMixin:
                 "booked_cost_amount": booked_cost,
                 "paid_amount": paid,
                 "unpaid_amount": round(max(0.0, amt - paid), 2),
-                "payment_terms": sc.get("payment_terms_summary") or "按客户回款比例背靠背支付",
+                "payment_terms": sc.get("payment_terms_summary") or "未填写",
                 "status": sc.get("status"),
             })
 

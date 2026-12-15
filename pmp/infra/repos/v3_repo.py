@@ -85,9 +85,32 @@ class InvoiceTrackingRepo:
             ).fetchone()
             if row:
                 existing = cls._from_row(row)
+        else:
+            row = conn.execute(
+                """
+                SELECT * FROM invoice_trackings
+                WHERE project_id = ? AND payment_milestone = ? AND invoice_date = ? AND ROUND(amount, 2) = ? AND is_voided = 0
+                LIMIT 1
+                """,
+                (
+                    item.project_id,
+                    (item.payment_milestone or "").strip(),
+                    (item.invoice_date or "").strip(),
+                    round(float(item.amount or 0.0), 2),
+                ),
+            ).fetchone()
+            if row:
+                existing = cls._from_row(row)
 
         if existing:
             before = existing.to_dict()
+            new_flow_status = item.customer_flow_status or existing.customer_flow_status
+            status_changed = bool(new_flow_status and new_flow_status != existing.customer_flow_status)
+            eff_status_updated_at = (
+                (item.status_updated_at or ts[:10])
+                if (status_changed or not existing.status_updated_at)
+                else existing.status_updated_at
+            )
             conn.execute(
                 """
                 UPDATE invoice_trackings SET
@@ -103,8 +126,8 @@ class InvoiceTrackingRepo:
                     item.invoice_date or existing.invoice_date,
                     round(float(item.amount if item.amount else existing.amount), 2),
                     item.customer_recipient if item.customer_recipient != "" else existing.customer_recipient,
-                    item.customer_flow_status or existing.customer_flow_status,
-                    item.status_updated_at or ts[:10],
+                    new_flow_status,
+                    eff_status_updated_at,
                     item.follow_up_owner if item.follow_up_owner != "" else existing.follow_up_owner,
                     item.note if item.note != "" else existing.note,
                     item.source_ref or existing.source_ref,

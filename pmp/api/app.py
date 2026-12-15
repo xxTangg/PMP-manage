@@ -48,7 +48,7 @@ def create_app(
             response.headers["Pragma"] = "no-cache"
         return response
 
-    _project_sub_re = re.compile(r"^/api/projects/(\d+)/")
+    _project_sub_re = re.compile(r"^/api/projects/(\d+)(?:/|$)")
 
     @app.middleware("http")
     async def auto_sync_graph_on_mutation(request: Request, call_next):
@@ -56,7 +56,7 @@ def create_app(
         is_business_mutation = (
             request.method in ("POST", "PUT", "PATCH", "DELETE")
             and path.startswith("/api/")
-            and not path.startswith("/api/ai/")
+            and (not path.startswith("/api/ai/") or path.startswith("/api/ai/extract-clues/"))
             and not path.startswith("/api/graph/")
             and not path.startswith("/api/imports/parse")
             and path != "/api/imports/preview"

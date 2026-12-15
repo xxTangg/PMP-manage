@@ -10,11 +10,16 @@ export function getOperator() {
 }
 
 export function toWan(val) {
-  return Number((Number(val || 0) / 10000).toFixed(2));
+  if (val === null || val === undefined || val === "") return null;
+  const num = Number(val);
+  if (Number.isNaN(num)) return null;
+  return Number((num / 10000).toFixed(2));
 }
 
 export function fmtMoney(val) {
-  const num = Number(val || 0);
+  if (val === null || val === undefined || val === "") return "—";
+  const num = Number(val);
+  if (Number.isNaN(num)) return "—";
   const sign = num < 0 ? "-" : "";
   const abs = Math.abs(num);
   if (abs >= 10000) {
@@ -24,7 +29,9 @@ export function fmtMoney(val) {
 }
 
 export function fmtFullMoney(val) {
-  const num = Number(val || 0);
+  if (val === null || val === undefined || val === "") return "—";
+  const num = Number(val);
+  if (Number.isNaN(num)) return "—";
   const sign = num < 0 ? "-" : "";
   const abs = Math.abs(num);
   return `${sign}¥${abs.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;

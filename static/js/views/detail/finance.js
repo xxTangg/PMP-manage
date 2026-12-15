@@ -41,7 +41,7 @@ export function renderFinanceCard(container, detail, onJumpStage = null) {
     } else if (key === "funnel") {
       panel.innerHTML = `
         <h3>成本四算</h3>
-        ${steps([["投标预算", m.bid_budget || null], ["立项目标成本", m.has_budget ? m.target_cost : null],
+        ${steps([["投标预算", m.bid_budget != null && m.bid_budget > 0 ? m.bid_budget : null], ["立项目标成本", m.has_budget ? m.target_cost : null],
           ["累计同期计划", m.period_plan.cum_planned_cost_to_date], ["累计实际成本", m.actual_cost]])}
         <h3>商业回款</h3>
         ${steps([["申报结算", m.commercial_funnel.submitted_settlement_amount], ["审定结算", m.commercial_funnel.approved_settlement_amount],
@@ -152,7 +152,7 @@ function openPillarDrawer(pl, detail, { pa, ra, da, pg }, onJumpStage) {
     extraHtml = `
       <dl class="finance-totals finance-totals-pair">
         <div><dt>未确权存货敞口</dt><dd>${fmtMoney(pa.unconfirmed_inventory_amount || 0)}</dd></div>
-        <div><dt>跨期成本占比</dt><dd>${Number(pa.cross_period_ratio_pct || 0)}%</dd></div>
+        <div><dt>跨期成本占比</dt><dd>${pa.cross_period_ratio_pct != null ? `${Number(pa.cross_period_ratio_pct)}%` : "—"}</dd></div>
       </dl>
       ${rows.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>月份</th><th class="num">财务记账月</th><th class="num">实际干活月</th><th class="num">差额</th></tr></thead><tbody>${rows.map((cp) => `<tr><td>${esc(cp.month)}</td><td class="num">${fmtMoney(cp.booked_amount)}</td><td class="num">${fmtMoney(cp.service_amount)}</td><td class="num ${cp.delta !== 0 ? "text-orange" : ""}">${cp.delta >= 0 ? "+" : ""}${fmtMoney(cp.delta)}</td></tr>`).join("")}</tbody></table></div>` : ""}
     `;
@@ -165,7 +165,7 @@ function openPillarDrawer(pl, detail, { pa, ra, da, pg }, onJumpStage) {
   } else if (["delivery", "schedule", "quality"].some((key) => domains.has(key))) {
     extraHtml = `
       <dl class="finance-totals finance-totals-pair">
-        <div><dt>团队月度离出率</dt><dd>${Number(da.monthly_churn_rate_pct || 0)}%</dd></div>
+        <div><dt>团队月度离出率</dt><dd>${da.monthly_churn_rate_pct != null ? `${Number(da.monthly_churn_rate_pct)}%` : "—"}</dd></div>
         <div><dt>口头进度核验</dt><dd>${da.unverified_progress_flag ? "缺佐证" : "正常"}</dd></div>
       </dl>
     `;

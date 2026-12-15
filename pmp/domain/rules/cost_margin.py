@@ -50,6 +50,7 @@ def evaluate_cost_and_margin(
     as_of: Optional[date] = None,
     original_baseline: Optional[BaselinePlan] = None,
     settlement: Optional[SettlementAndCloseout] = None,
+    effective_contract_amount: Optional[float] = None,
 ) -> Dict[str, Any]:
     """第三十七条 + 第四十四条 + 附件 5/13/17：
     - 严禁未来流水污染历史截止日 as_of；
@@ -61,7 +62,11 @@ def evaluate_cost_and_margin(
     ref_date = as_of or date.today()
     scoped_ledgers, excluded_future_count = filter_ledgers_as_of(ledgers, ref_date)
 
-    contract_amount = float(project.contract_amount or 0.0)
+    contract_amount = (
+        float(effective_contract_amount)
+        if (effective_contract_amount is not None and effective_contract_amount > 0)
+        else float(project.contract_amount or 0.0)
+    )
     has_contract = contract_amount > 0.0
     target_cost = float(baseline.total_target_cost) if (baseline and baseline.total_target_cost > 0) else 0.0
     has_budget = target_cost > 0.0
@@ -193,7 +198,7 @@ def evaluate_cost_and_margin(
                     "budget": b_amt,
                     "actual": a_amt,
                     "variance": var_amt,
-                    "variance_pct": var_pct if var_pct is not None else 100.0,
+                    "variance_pct": var_pct,
                     "budget_missing": b_amt <= 0 and a_amt > 0,
                     "is_overrun": is_over,
                 }
@@ -212,7 +217,7 @@ def evaluate_cost_and_margin(
                 "budget": 0.0,
                 "actual": total_unmapped,
                 "variance": total_unmapped,
-                "variance_pct": 100.0,
+                "variance_pct": None,
                 "budget_missing": True,
                 "is_overrun": False,  # 未归类科目不直接认定超支，提示核对归口
             }

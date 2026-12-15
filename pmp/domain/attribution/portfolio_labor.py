@@ -33,11 +33,17 @@ def build_program_group_consolidation(
     """A1：同一 program_group 下的多项目/多合同合并口径 vs 单项目口径盈亏对照。"""
     group_contract = round(sum(float(s["metrics"].get("contract_amount", 0.0) or 0.0) for s in group_summaries), 2)
     group_actual = round(sum(float(s["metrics"].get("actual_cost", 0.0) or 0.0) for s in group_summaries), 2)
-    group_projected = round(sum(float(s["metrics"].get("projected_total_cost", 0.0) or 0.0) for s in group_summaries), 2)
+    reliable_summaries = [s for s in group_summaries if s["metrics"].get("eac_reliable") and s["metrics"].get("eac_cost") is not None]
+    all_eac_reliable = bool(group_summaries) and len(reliable_summaries) == len(group_summaries)
+    group_projected: Optional[float] = (
+        round(sum(float(s["metrics"].get("eac_cost", 0.0) or 0.0) for s in reliable_summaries), 2)
+        if all_eac_reliable
+        else None
+    )
     group_rev = round(sum(float(s["metrics"].get("recognized_revenue", 0.0) or 0.0) for s in group_summaries), 2)
     group_recv = round(sum(float(s["metrics"].get("received_amount", 0.0) or 0.0) for s in group_summaries), 2)
-    group_profit = round(group_contract - group_projected, 2)
-    group_margin_pct = round((group_profit / group_contract) * 100.0, 2) if group_contract > 0 else None
+    group_profit = round(group_contract - group_projected, 2) if group_projected is not None else None
+    group_margin_pct = round((group_profit / group_contract) * 100.0, 2) if (group_contract > 0 and group_profit is not None) else None
 
     items = []
     for s in group_summaries:

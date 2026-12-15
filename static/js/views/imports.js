@@ -1,7 +1,7 @@
 /** 视图：数据中心（数据资产全景盘点 / 全表在线编表 / 批量导入 / 工时补录与归集） */
 
 import { alertBadge, api, esc, getOperator, refreshProjectsCache, toast } from "../api.js?v=3.9.0-pmap";
-import { state } from "../state.js?v=3.9.0-pmap";
+import { invalidateAllCaches, state } from "../state.js?v=3.9.0-pmap";
 import { mountSheetEditor } from "../sheet_editor.js?v=3.9.0-pmap";
 import { renderTimesheetView } from "./timesheet.js?v=3.9.0-pmap";
 import { renderGovernanceView } from "./governance.js?v=3.9.0-pmap";
@@ -1099,7 +1099,9 @@ export async function renderImportsView(switchView) {
         lastImportResult = result;
         currentDraft = null;
         draftEditedSheets = {};
+        onlineGridSheets = null;
         await refreshProjectsCache();
+        invalidateAllCaches();
         toast("经营数据已入库并生成新一期体检快照");
         renderImportsView(switchView);
       } catch (err) {

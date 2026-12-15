@@ -61,6 +61,7 @@ from pmp.infra.repos import (
     SettlementRepo,
     TimesheetRepo,
 )
+from pmp.infra.repos.process_repo import sync_project_contract_amount
 from pmp.infra.repos.settlement_repo import ProcessSettlementRepo
 
 
@@ -199,6 +200,20 @@ class ProjectCommands:
                 amt = float(updates["contract_amount"])
                 updates["scale_level"] = determine_scale_level(amt)
             ProjectRepo.update(conn, project_id, updates, operator=operator, reason=str(payload.get("reason") or "更新项目主档与管理字段"))
+            if "contract_amount" in updates and updates["contract_amount"] is not None:
+                amt = round(float(updates["contract_amount"]), 2)
+                active_contracts = [
+                    c for c in ContractRepo.list_by_project(conn, project_id)
+                    if c.contract_type in ("主合同", "补充协议") and c.status != "已终止"
+                ]
+                main_contracts = [c for c in active_contracts if c.contract_type == "主合同"]
+                supplements = [c for c in active_contracts if c.contract_type == "补充协议"]
+                if len(main_contracts) == 1 and not supplements and abs(float(main_contracts[0].amount or 0.0) - amt) > 0.005:
+                    ContractRepo.upsert(
+                        conn,
+                        replace(main_contracts[0], amount=amt),
+                        operator=operator,
+                    )
         return self.queries.get_project_detail(project_id)
 
     def delete_opportunity_project(self, project_id: int, operator: str, reason: str = "删除误建商机项目") -> Dict[str, Any]:
@@ -820,6 +835,7 @@ class ProjectCommands:
                 ),
                 operator=operator,
             )
+            sync_project_contract_amount(conn, project_id, operator, reason="合同台账更新同步项目合同额")
         return self.queries.get_project_lifecycle(project_id)
 
     @property

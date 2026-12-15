@@ -179,8 +179,10 @@ def _build_breach_timeline(
         )
 
     contract_amount = _safe_float(metrics.get("contract_amount"))
-    target_margin = _safe_float(metrics.get("target_margin_rate"), 20.0)
-    est_margin = _safe_float(metrics.get("estimated_margin_rate"))
+    target_margin = _safe_float(metrics.get("target_margin_rate"), 18.0)
+    est_margin_reliable = bool(metrics.get("estimated_margin_reliable"))
+    est_margin = _safe_float(metrics.get("estimated_margin_rate")) if est_margin_reliable else None
+    est_margin_label = f"{est_margin:.1f}%" if est_margin is not None else "待补ETC暂不可算"
     waterline_pct = _safe_float(dim_cost.get("budget_waterline_pct"))
     burn = _safe_float(dim_cost.get("monthly_burn_rate"))
 
@@ -202,7 +204,7 @@ def _build_breach_timeline(
                 max(1, int(round(m_tgt * 30))),
                 "第44条",
                 f"预计跌破 {target_margin:.1f}% 行业毛利控制线",
-                f"当前预计毛利 {est_margin:.1f}%（预算水位 {waterline_pct:.1f}%）",
+                f"当前预计毛利 {est_margin_label}（预算水位 {waterline_pct:.1f}%）",
                 "触及行业毛利控制线，须分支机构/项目管理部预警核查",
                 round(contract_amount * (target_margin / 100.0), 2),
                 "黄",
@@ -213,7 +215,7 @@ def _build_breach_timeline(
                 max(1, int(round(m_3pct * 30))),
                 "第44条",
                 "毛利率预计跌破 3% 底线",
-                f"当前预计毛利 {est_margin:.1f}%（预算水位 {waterline_pct:.1f}%）",
+                f"当前预计毛利 {est_margin_label}（预算水位 {waterline_pct:.1f}%）",
                 "触发三级橙灯，须项目管理部专项会督办",
                 round(contract_amount * 0.03, 2),
                 "橙",

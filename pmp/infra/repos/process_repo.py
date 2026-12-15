@@ -7,8 +7,51 @@ from collections import defaultdict
 from typing import Dict, List, Optional
 
 from pmp.domain.models import Contract, EntityLink, EvidenceItem, ExtractedClue
+from pmp.domain.rules import determine_scale_level
 from pmp.infra.database import now_iso
 from pmp.infra.repos.audit_repo import AuditRepo
+from pmp.infra.repos.project_repo import ProjectRepo
+
+
+def sync_project_contract_amount(
+    conn: sqlite3.Connection,
+    project_id: int,
+    operator: str,
+    reason: str = "同步合同台账金额至项目主档",
+) -> None:
+    """以生效主合同与补充协议台账为准，同步项目主档 contract_amount、scale_level 及签署信息。"""
+    proj = ProjectRepo.get(conn, project_id)
+    if not proj:
+        return
+    rows = conn.execute(
+        """
+        SELECT contract_no, contract_type, amount, amount_excl_tax, signed_date
+        FROM contracts
+        WHERE project_id = ? AND contract_type IN ('主合同', '补充协议') AND status != '已终止'
+        ORDER BY id ASC
+        """,
+        (project_id,),
+    ).fetchall()
+    if not rows:
+        return
+    sum_amt = round(sum(float(r["amount"] or 0.0) for r in rows), 2)
+    sum_excl = round(sum(float(r["amount_excl_tax"] or 0.0) for r in rows), 2)
+    updates: Dict[str, object] = {}
+    if sum_amt > 0 and abs(sum_amt - round(float(proj.contract_amount or 0.0), 2)) > 0.005:
+        updates["contract_amount"] = sum_amt
+        new_scale = determine_scale_level(sum_amt)
+        if new_scale != proj.scale_level:
+            updates["scale_level"] = new_scale
+    if sum_excl > 0 and abs(sum_excl - round(float(proj.contract_amount_excl_tax or 0.0), 2)) > 0.005:
+        updates["contract_amount_excl_tax"] = sum_excl
+    main_contracts = [r for r in rows if r["contract_type"] == "主合同"]
+    if main_contracts:
+        mc = main_contracts[0]
+        mc_no = str(mc["contract_no"] or "").strip()
+        if mc_no and not (proj.contract_no or "").strip():
+            updates["contract_no"] = mc_no
+    if updates:
+        ProjectRepo.update(conn, project_id, updates, operator=operator, reason=reason)
 
 
 class ContractRepo:
@@ -67,9 +110,21 @@ class ContractRepo:
                 (item.project_id, item.contract_no.strip()),
             ).fetchone()
             existing = cls._from_row(row) if row else None
+        else:
+            row = conn.execute(
+                """
+                SELECT * FROM contracts
+                WHERE project_id = ? AND contract_type = ? AND title = ? AND counterparty = ?
+                ORDER BY id ASC LIMIT 1
+                """,
+                (item.project_id, item.contract_type, item.title.strip(), item.counterparty.strip()),
+            ).fetchone()
+            existing = cls._from_row(row) if row else None
 
         if existing:
             before = existing.to_dict()
+            new_excl = round(float(item.amount_excl_tax or 0.0), 2)
+            eff_excl = new_excl if new_excl > 0 else round(float(existing.amount_excl_tax or 0.0), 2)
             conn.execute(
                 """
                 UPDATE contracts
@@ -79,18 +134,18 @@ class ContractRepo:
                 WHERE id = ?
                 """,
                 (
-                    item.contract_no.strip(),
+                    item.contract_no.strip() or existing.contract_no,
                     item.contract_type,
-                    item.title.strip(),
-                    item.counterparty.strip(),
+                    item.title.strip() or existing.title,
+                    item.counterparty.strip() or existing.counterparty,
                     round(float(item.amount), 2),
-                    round(float(item.amount_excl_tax), 2),
-                    item.signed_date.strip(),
-                    item.effective_date.strip(),
-                    item.status,
-                    item.payment_terms_summary.strip(),
-                    item.oa_ref.strip(),
-                    item.source_ref.strip(),
+                    eff_excl,
+                    item.signed_date.strip() or existing.signed_date,
+                    item.effective_date.strip() or existing.effective_date,
+                    item.status or existing.status,
+                    item.payment_terms_summary.strip() or existing.payment_terms_summary,
+                    item.oa_ref.strip() or existing.oa_ref,
+                    item.source_ref.strip() or existing.source_ref,
                     ts,
                     existing.id,
                 ),

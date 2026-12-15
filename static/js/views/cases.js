@@ -1,6 +1,6 @@
 /** 风险与督办中心：事实驱动的经营风险台账（以最新业务数据自动核验消警，记录跟进备忘与责任人） */
 
-import { addDaysStr, state } from "../state.js?v=3.9.0-pmap";
+import { addDaysStr, invalidateAllCaches, state } from "../state.js?v=3.9.0-pmap";
 import { alertBadge, api, esc, getOperator, refreshProjectsCache, toast } from "../api.js?v=3.9.0-pmap";
 import { openCaseDrawer } from "../case_drawer.js?v=3.9.0-pmap";
 
@@ -247,8 +247,8 @@ async function renderCasesWorkspace(container, { projectId = null, projectDetail
         }),
       });
       toast("已登记新的经营问题");
-      state.casesCache = null;
       await refreshProjectsCache();
+      invalidateAllCaches();
       if (typeof onMutate === "function") onMutate();
     } catch (err) {
       toast(err.message, "err");

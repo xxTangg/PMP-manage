@@ -1,7 +1,7 @@
 /** 统一经营问题抽屉（事实驱动的经营管控台：实时事实核验 → 直达业务纠偏 / AI 排查 → 轻量跟进备忘 → 折叠例外处置） */
 
-import { addDaysStr, state } from "./state.js?v=3.9.0-pmap";
-import { alertBadge, api, esc, fmtMoney, getOperator, toast } from "./api.js?v=3.9.0-pmap";
+import { addDaysStr, invalidateAllCaches, state } from "./state.js?v=3.9.0-pmap";
+import { alertBadge, api, esc, fmtMoney, getOperator, refreshProjectsCache, toast } from "./api.js?v=3.9.0-pmap";
 
 let drawerHooks = {
   navigateToDetail: () => {},
@@ -240,7 +240,8 @@ function renderCaseDrawerContent(data, opts = {}) {
 
 function bindCaseActionForms(bodyEl, c, ver, opts) {
   const reloadAfter = async () => {
-    state.casesCache = null;
+    await refreshProjectsCache();
+    invalidateAllCaches();
     await openCaseDrawer(c.id, opts);
     if (typeof opts.onUpdated === "function") opts.onUpdated();
     if (typeof drawerHooks.afterMutate === "function") drawerHooks.afterMutate();

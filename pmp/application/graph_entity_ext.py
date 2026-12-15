@@ -41,16 +41,65 @@ def _safe_float(val: Any) -> float:
         return 0.0
 
 
+def _load_canonical_alias_map(queries: AnalyticsQuery) -> Dict[Tuple[str, str], List[Dict[str, str]]]:
+    """从 canonical_entities / entity_aliases 读取已确认实体别名映射。"""
+    mapping: Dict[Tuple[str, str], List[Dict[str, str]]] = defaultdict(list)
+    try:
+        with queries.db.read_session() as conn:
+            rows = conn.execute(
+                """
+                SELECT ea.entity_type, ea.alias_name, ea.context_branch, ea.context_staff_type,
+                       ce.canonical_name, ce.branch, ce.staff_type
+                FROM entity_aliases ea
+                JOIN canonical_entities ce ON ce.id = ea.canonical_entity_id
+                WHERE ea.match_status = '已明确关联' AND ce.status = 'active'
+                """
+            ).fetchall()
+        for r in rows:
+            mapping[(str(r["entity_type"]), str(r["alias_name"]).strip())].append({
+                "canonical_name": str(r["canonical_name"]).strip(),
+                "branch": str(r["branch"] or r["context_branch"] or "").strip(),
+                "staff_type": str(r["staff_type"] or r["context_staff_type"] or "").strip(),
+            })
+    except Exception:
+        pass
+    return mapping
+
+
+def _resolve_canonical_name(
+    alias_map: Dict[Tuple[str, str], List[Dict[str, str]]],
+    entity_type: str,
+    raw_name: Any,
+    *,
+    branch: str = "",
+    staff_type: str = "",
+) -> str:
+    cleaned = _clean_name(raw_name)
+    if not cleaned:
+        return ""
+    cands = alias_map.get((entity_type, cleaned)) or []
+    for c in cands:
+        if entity_type == "Person":
+            if branch and c["branch"] and branch != c["branch"]:
+                continue
+            if staff_type and c["staff_type"] and staff_type != c["staff_type"]:
+                continue
+        return c["canonical_name"] or cleaned
+    return cleaned
+
+
 def extract_project_business_entities(
     queries: AnalyticsQuery, pid: int, detail: Dict[str, Any]
 ) -> Dict[str, List[Dict[str, Any]]]:
     """从单项目详情与 SQLite 表中提取 Phase 2 业务实体节点及关联边载荷。"""
     p = detail["project"]
-    customer_name = _clean_name(p.get("customer_name"))
-    branch_name = _clean_name(p.get("branch"))
-    pm_name = _clean_name(p.get("project_manager"))
-    sales_name = _clean_name(p.get("sales_owner"))
-    tech_name = _clean_name(p.get("tech_owner"))
+    alias_map = _load_canonical_alias_map(queries)
+    raw_branch = _clean_name(p.get("branch"))
+    branch_name = _resolve_canonical_name(alias_map, "Branch", raw_branch)
+    customer_name = _resolve_canonical_name(alias_map, "Customer", p.get("customer_name"))
+    pm_name = _resolve_canonical_name(alias_map, "Person", p.get("project_manager"), branch=branch_name)
+    sales_name = _resolve_canonical_name(alias_map, "Person", p.get("sales_owner"), branch=branch_name)
+    tech_name = _resolve_canonical_name(alias_map, "Person", p.get("tech_owner"), branch=branch_name)
 
     customers_set: Set[str] = set()
     branches_set: Set[str] = set()
@@ -79,8 +128,8 @@ def extract_project_business_entities(
     for idx, c in enumerate(detail.get("contracts") or []):
         cid = int(c.get("id") or (idx + 1))
         ctype = str(c.get("contract_type") or "主合同").strip()
-        cp = _clean_name(c.get("counterparty"))
         is_main = ctype == "主合同"
+        cp = _resolve_canonical_name(alias_map, "Customer" if is_main else "Vendor", c.get("counterparty"))
         if cp:
             if is_main:
                 customers_set.add(cp)
@@ -111,7 +160,7 @@ def extract_project_business_entities(
         etype = str(row.get("entry_type") or "").strip()
         if etype in _INFLOW_ENTRY_TYPES:
             continue
-        cp = _clean_name(row.get("counterparty"))
+        cp = _resolve_canonical_name(alias_map, "Vendor", row.get("counterparty"))
         if not cp or (customer_name and cp == customer_name):
             continue
         vendors_set.add(cp)
@@ -151,7 +200,8 @@ def extract_project_business_entities(
     # 人员工时 + 人工分摊聚合
     person_agg: Dict[str, Dict[str, Any]] = {}
     for ts in detail.get("timesheets") or []:
-        emp = _clean_name(ts.get("employee_name"))
+        st = str(ts.get("staff_type") or "自有人员")
+        emp = _resolve_canonical_name(alias_map, "Person", ts.get("employee_name"), branch=branch_name, staff_type=st)
         if not emp:
             continue
         persons_set.add(emp)
@@ -177,7 +227,8 @@ def extract_project_business_entities(
     for la in detail.get("labor_allocations") or []:
         if la.get("is_voided"):
             continue
-        emp = _clean_name(la.get("employee_name"))
+        st = str(la.get("staff_type") or "自有人员")
+        emp = _resolve_canonical_name(alias_map, "Person", la.get("employee_name"), branch=branch_name, staff_type=st)
         if not emp:
             continue
         persons_set.add(emp)
@@ -1199,7 +1250,7 @@ def query_project_entity_network_sqlite(
         "status": p.get("status") or "",
         "overall_alert_level": m.get("overall_alert_level") or "未知",
         "contract_amount": _safe_float(m.get("contract_amount")),
-        "estimated_margin_rate": _safe_float(m.get("estimated_margin_rate")),
+        "estimated_margin_rate": _safe_float(m.get("estimated_margin_rate")) if m.get("estimated_margin_reliable") else None,
         "overdue_amount": _safe_float((m.get("receivable") or {}).get("total_overdue_amount")),
     }
 
@@ -1890,18 +1941,24 @@ def query_cross_project_entity_links_sqlite(
         p = item["project"]
         m = item["metrics"]
         pid = int(p["id"])
+        eac_reliable = bool(m.get("eac_reliable"))
+        est_margin_reliable = bool(m.get("estimated_margin_reliable"))
         est_profit = _safe_float(m.get("estimated_gross_profit"))
         eac_var = _safe_float(m.get("eac_variance"))
+        has_contract = bool(m.get("has_contract"))
+        actual_cost = _safe_float(m.get("actual_cost"))
+        contract_amt = _safe_float(m.get("contract_amount"))
+        is_loss = (est_profit < 0 or eac_var > 0) if eac_reliable else (has_contract and actual_cost > contract_amt)
         proj_meta[pid] = {
             "id": pid,
             "project_code": p.get("project_code") or "未编号",
             "name": p["name"],
             "status": p.get("status") or "",
             "overall_alert_level": m.get("overall_alert_level") or "未知",
-            "contract_amount": _safe_float(m.get("contract_amount")),
+            "contract_amount": contract_amt,
             "overdue_amount": _safe_float((m.get("receivable") or {}).get("total_overdue_amount")),
-            "estimated_margin_rate": _safe_float(m.get("estimated_margin_rate")),
-            "is_loss": est_profit < 0 or eac_var > 0,
+            "estimated_margin_rate": _safe_float(m.get("estimated_margin_rate")) if est_margin_reliable else None,
+            "is_loss": is_loss,
             "customer_name": _clean_name(p.get("customer_name")),
             "branch": _clean_name(p.get("branch")),
             "project_manager": _clean_name(p.get("project_manager")),
@@ -2242,8 +2299,8 @@ def query_project_evidence_chain_trace(
         {"stage": "开票流转", "count": len(invoices), "items": invoices[:20]},
         {
             "stage": "回款到账",
-            "count": sum(1 for lg in ledgers if lg.get("entry_type") == "回款到账"),
-            "items": [lg for lg in ledgers if lg.get("entry_type") == "回款到账"][:20],
+            "count": sum(1 for lg in ledgers if lg.get("entry_type") in ("回款到账", "实际回款")),
+            "items": [lg for lg in ledgers if lg.get("entry_type") in ("回款到账", "实际回款")][:20],
         },
         {"stage": "变更与风险", "count": len(changes), "items": changes[:20]},
         {"stage": "签认凭据与交付物", "count": len(evidences), "items": evidences[:20]},
@@ -2252,8 +2309,8 @@ def query_project_evidence_chain_trace(
     backward_chain = [
         {
             "stage": "实际成本与资金支出明细",
-            "count": sum(1 for lg in ledgers if lg.get("entry_type") in ("实际成本", "资金支出", "分包借款")),
-            "items": [lg for lg in ledgers if lg.get("entry_type") in ("实际成本", "资金支出", "分包借款")][:30],
+            "count": sum(1 for lg in ledgers if lg.get("entry_type") in ("实际成本", "现金支出", "资金支出", "分包借款")),
+            "items": [lg for lg in ledgers if lg.get("entry_type") in ("实际成本", "现金支出", "资金支出", "分包借款")][:30],
         },
         {"stage": "逐笔工时明细", "count": len(timesheets), "items": timesheets[:30]},
         {"stage": "合同与供应商依据", "count": len(contracts), "items": contracts[:20]},

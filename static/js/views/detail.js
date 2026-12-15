@@ -1,6 +1,6 @@
 /** 单项目工作区：固定 5 个 ERP 页签（项目概况 / 经营账 / 流程与进度 / 问题与整改 / 验收与决算） */
 
-import { selectWorkflow, state } from "../state.js?v=3.9.0-pmap";
+import { invalidateAllCaches, selectWorkflow, state } from "../state.js?v=3.9.0-pmap";
 import { alertBadge, api, esc, fmtMoney, refreshProjectsCache } from "../api.js?v=3.9.0-pmap";
 import { projectVerdictParts } from "../project_summary.js?v=3.9.0-pmap";
 import { openVizDrawer } from "../viz_drawer.js?v=3.9.0-pmap";
@@ -109,11 +109,15 @@ export async function renderProjectDetail(switchView) {
     </div>
   `;
 
-  bindDetailHeaderActions(p, detail, bl, switchView, () => renderProjectDetail(switchView));
+  const reload = async () => {
+    await refreshProjectsCache();
+    invalidateAllCaches();
+    return renderProjectDetail(switchView);
+  };
+
+  bindDetailHeaderActions(p, detail, bl, switchView, reload);
 
   const body = document.getElementById("detail-tab-body");
-  const reload = () => renderProjectDetail(switchView);
-
   const openJumpStage = (stageKey) => {
     if (stageKey) selectWorkflow(projectId, { activity: stageKey, view: "swimlane" });
     switchView("detail", projectId, { detailTab: "process", preserveReturn: true });

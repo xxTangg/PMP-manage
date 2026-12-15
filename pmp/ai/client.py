@@ -10,6 +10,8 @@ from typing import Any, Dict, Iterator, List, Optional
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from pmp.ai.usage_budget import ExecutionBudget, extract_usage_metrics
+
 
 DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com"
 DEFAULT_DEEPSEEK_MODEL = "deepseek-flash"
@@ -202,6 +204,64 @@ class OpenAICompatibleClient:
             "reasoning_content": str(msg.get("reasoning_content") or "").strip(),
             "model": str(data.get("model") or self.config.model),
             "usage": data.get("usage") or {},
+            "usage_metrics": extract_usage_metrics(data.get("usage")),
+            "finish_reason": str(choices[0].get("finish_reason") or ""),
+            "latency_ms": int((time.monotonic() - t0) * 1000),
+        }
+
+    def chat_messages_with_meta(
+        self,
+        messages: List[Dict[str, Any]],
+        *,
+        temperature: float = 0.2,
+        max_tokens: Optional[int] = None,
+        response_format: Optional[Dict[str, Any]] = None,
+        timeout_sec: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """执行单轮无工具消息对话，返回正文、推理内容、模型、原始/标准化用量及结束原因。"""
+        self._ensure_enabled()
+
+        t0 = time.monotonic()
+        payload: Dict[str, Any] = {
+            "model": self.config.model,
+            "messages": [dict(m) for m in messages],
+            "stream": False,
+        }
+        if self.config.reasoning_effort in {"low", "high", "max"}:
+            payload["reasoning_effort"] = self.config.reasoning_effort
+        if temperature is not None:
+            payload["temperature"] = temperature
+        if max_tokens is not None:
+            payload["max_tokens"] = max_tokens
+        if response_format:
+            payload["response_format"] = response_format
+
+        req = self._build_request(payload)
+        req_timeout = max(1.0, float(timeout_sec)) if timeout_sec is not None else self.config.timeout_sec
+        try:
+            with urlopen(req, timeout=req_timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except HTTPError as exc:
+            raise AIServiceError(_format_http_error(exc)) from exc
+        except (URLError, TimeoutError) as exc:
+            reason = getattr(exc, "reason", str(exc))
+            raise AIServiceError(f"无法连接 DeepSeek 接口（网络或超时错误）：{reason}") from exc
+
+        choices: List[Dict[str, Any]] = data.get("choices") or []
+        if not choices:
+            raise AIServiceError("DeepSeek 返回为空，请稍后重试。")
+        msg = choices[0].get("message") or {}
+        content = str(msg.get("content") or "").strip()
+        if not content:
+            raise AIServiceError("DeepSeek 返回正文为空，请稍后重试。")
+        raw_usage = data.get("usage") or {}
+        return {
+            "content": content,
+            "reasoning_content": str(msg.get("reasoning_content") or "").strip(),
+            "model": str(data.get("model") or self.config.model),
+            "usage": raw_usage,
+            "usage_metrics": extract_usage_metrics(raw_usage),
+            "finish_reason": str(choices[0].get("finish_reason") or ""),
             "latency_ms": int((time.monotonic() - t0) * 1000),
         }
 
@@ -514,6 +574,12 @@ class OpenAICompatibleClient:
         evidence_by_call_id: Dict[str, Dict[str, Any]] = {}
         charts: List[Dict[str, Any]] = []
         graph_paths: List[Dict[str, Any]] = []
+        budget = ExecutionBudget(
+            max_llm_calls=rounds_cap + 1,
+            max_tool_calls=tool_calls_cap,
+            max_total_timeout_sec=timeout_cap,
+        )
+        rounds_executed = 0
 
         def _is_cancelled() -> bool:
             if cancel_event is None:
@@ -525,11 +591,12 @@ class OpenAICompatibleClient:
         for round_no in range(1, rounds_cap + 1):
             if _is_cancelled():
                 early_stop_reason = "user_cancelled"
+                wall_ms = int((time.monotonic() - t0) * 1000)
                 yield {
                     "type": "done",
                     "model": last_model,
-                    "latency_ms": int((time.monotonic() - t0) * 1000),
-                    "rounds_used": round_no - 1,
+                    "latency_ms": wall_ms,
+                    "rounds_used": rounds_executed,
                     "tool_calls_used": list(dict.fromkeys(tools_used)),
                     "total_tool_calls": total_tool_calls,
                     "hit_round_limit": False,
@@ -539,6 +606,7 @@ class OpenAICompatibleClient:
                     "evidence_index": evidence_index,
                     "charts": charts,
                     "graph_paths": graph_paths,
+                    "usage_stats": budget.summary(stop_reason=early_stop_reason, total_latency_ms=wall_ms),
                 }
                 return
 
@@ -571,6 +639,7 @@ class OpenAICompatibleClient:
                 payload["reasoning_effort"] = self.config.reasoning_effort
 
             req = self._build_request(payload)
+            t_req = time.monotonic()
             try:
                 with urlopen(req, timeout=self.config.timeout_sec) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
@@ -580,10 +649,19 @@ class OpenAICompatibleClient:
                 reason = getattr(exc, "reason", str(exc))
                 raise AIServiceError(f"无法连接 DeepSeek 接口（网络或超时错误）：{reason}") from exc
 
+            rounds_executed = round_no
+            req_ms = int((time.monotonic() - t_req) * 1000)
             last_model = str(data.get("model") or self.config.model)
             choices = data.get("choices") or []
             if not choices:
                 raise AIServiceError("DeepSeek 返回为空，请稍后重试。")
+            budget.record_call(
+                stage=f"react_round_{round_no}",
+                model=last_model,
+                raw_usage=data.get("usage"),
+                latency_ms=req_ms,
+                finish_reason=str(choices[0].get("finish_reason") or ""),
+            )
             msg = choices[0].get("message") or {}
             reasoning = str(msg.get("reasoning_content") or "").strip()
             if reasoning:
@@ -594,12 +672,13 @@ class OpenAICompatibleClient:
                 content = str(msg.get("content") or "").strip()
                 if not content:
                     raise AIServiceError("DeepSeek 返回正文为空，请稍后重试。")
+                wall_ms = int((time.monotonic() - t0) * 1000)
                 yield {"type": "content", "delta": content}
                 yield {
                     "type": "done",
                     "model": last_model,
-                    "latency_ms": int((time.monotonic() - t0) * 1000),
-                    "rounds_used": round_no,
+                    "latency_ms": wall_ms,
+                    "rounds_used": rounds_executed,
                     "tool_calls_used": list(dict.fromkeys(tools_used)),
                     "total_tool_calls": total_tool_calls,
                     "hit_round_limit": False,
@@ -609,6 +688,7 @@ class OpenAICompatibleClient:
                     "evidence_index": evidence_index,
                     "charts": charts,
                     "graph_paths": graph_paths,
+                    "usage_stats": budget.summary(stop_reason="natural_finish", total_latency_ms=wall_ms),
                 }
                 return
 
@@ -692,6 +772,7 @@ class OpenAICompatibleClient:
                     tool_output = json.dumps(result, ensure_ascii=False)
                 tool_ms = int((time.monotonic() - t_tool) * 1000)
                 total_tool_calls += 1
+                budget.record_tool_execution(tool_ms, len(tool_output))
 
                 if callable(step_summarizer):
                     step_meta = step_summarizer(fn_name, parsed_args, result, ok)
@@ -807,6 +888,7 @@ class OpenAICompatibleClient:
         if self.config.reasoning_effort in {"low", "high", "max"}:
             final_payload["reasoning_effort"] = self.config.reasoning_effort
         req = self._build_request(final_payload)
+        t_final = time.monotonic()
         try:
             with urlopen(req, timeout=self.config.timeout_sec) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
@@ -816,19 +898,30 @@ class OpenAICompatibleClient:
             reason = getattr(exc, "reason", str(exc))
             raise AIServiceError(f"无法连接 DeepSeek 接口（网络或超时错误）：{reason}") from exc
 
-        msg = (data.get("choices") or [{}])[0].get("message") or {}
+        final_ms = int((time.monotonic() - t_final) * 1000)
+        final_model = str(data.get("model") or last_model)
+        final_choices = data.get("choices") or [{}]
+        budget.record_call(
+            stage="react_final",
+            model=final_model,
+            raw_usage=data.get("usage"),
+            latency_ms=final_ms,
+            finish_reason=str((final_choices[0] or {}).get("finish_reason") or ""),
+        )
+        msg = (final_choices[0] or {}).get("message") or {}
         reasoning = str(msg.get("reasoning_content") or "").strip()
         if reasoning:
-            yield {"type": "reasoning", "round": rounds_cap + 1, "delta": reasoning}
+            yield {"type": "reasoning", "round": rounds_executed + 1, "delta": reasoning}
         content = str(msg.get("content") or "").strip()
         if not content:
             raise AIServiceError("DeepSeek 多轮自主调查收敛后返回为空，请稍后重试。")
+        wall_ms = int((time.monotonic() - t0) * 1000)
         yield {"type": "content", "delta": content}
         yield {
             "type": "done",
-            "model": str(data.get("model") or last_model),
-            "latency_ms": int((time.monotonic() - t0) * 1000),
-            "rounds_used": rounds_cap,
+            "model": final_model,
+            "latency_ms": wall_ms,
+            "rounds_used": rounds_executed,
             "tool_calls_used": list(dict.fromkeys(tools_used)),
             "total_tool_calls": total_tool_calls,
             "hit_round_limit": early_stop_reason == "hit_round_limit",
@@ -838,6 +931,7 @@ class OpenAICompatibleClient:
             "evidence_index": evidence_index,
             "charts": charts,
             "graph_paths": graph_paths,
+            "usage_stats": budget.summary(stop_reason=early_stop_reason, total_latency_ms=wall_ms),
         }
 
     def chat_stream(

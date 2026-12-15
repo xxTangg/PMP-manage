@@ -1043,7 +1043,7 @@ class GraphKGService:
                     "budget": float(cv.get("budget") or 0.0),
                     "actual": float(cv.get("actual") or 0.0),
                     "variance": float(cv.get("variance") or 0.0),
-                    "variance_pct": float(cv.get("variance_pct") or 0.0),
+                    "variance_pct": round(float(cv["variance_pct"]), 2) if cv.get("variance_pct") is not None else None,
                     "is_overrun": bool(cv.get("is_overrun", False)),
                     "budget_missing": bool(cv.get("budget_missing", False)),
                     "activity_code": _cost_category_activity(cat),
@@ -1549,40 +1549,37 @@ class GraphKGService:
             }
         )
 
-        # P0.2 安全代际切换：绝不认领或删除外部应用的无 scope 节点；先单事务完整构建新代并提交 :PMPGraphMeta，成功后再清理本应用旧代
+        # P0.2 安全代际切换：在单事务开头原子清理本应用旧代及未打标的历史 PMP 节点（绝不触碰外部业务节点），随后重建新代，失败则整事务回滚
+        known_labels_expr = " OR ".join(f"n:{lbl}" for lbl in PMP_KNOWN_LABELS if lbl != "PMPGraphMeta")
+        pre_cleanup_stmt = (
+            f"MATCH (n) WHERE NOT n:PMPGraphMeta AND ({known_labels_expr}) "
+            "AND (n.pmp_scope = $app_scope OR n.pmp_scope IS NULL) "
+            "DETACH DELETE n",
+            {"app_scope": APP_SCOPE},
+        )
         tag_runtime_stmt = (
-            "MATCH (p:Project) WHERE p.pmp_scope = $app_scope OR p.pmp_gen IS NULL "
+            "MATCH (p:Project) WHERE p.pmp_gen IS NULL "
             "SET p.pmp_scope = $app_scope, p.pmp_gen = $pmp_gen "
             "WITH p "
-            f"OPTIONAL MATCH (p)-[:EXECUTES_STAGE|HAS_RULE_ALERT|HAS_COST_ITEM|HAS_EVENT|HAS_FIELD_GAP|FOR_CUSTOMER|IN_BRANCH|MANAGED_BY|SALES_OWNED_BY|TECH_OWNED_BY|TRANSACTED_WITH|{ENTITY_CHILD_RELS}]-(n) "
+            f"OPTIONAL MATCH (p)-[:EXECUTES_STAGE|HAS_RULE_ALERT|HAS_COST_ITEM|HAS_EVENT|HAS_FIELD_GAP|FOR_CUSTOMER|IN_BRANCH|MANAGED_BY|SALES_OWNED_BY|TECH_OWNED_BY|WORKED_ON|TRANSACTED_WITH|{ENTITY_CHILD_RELS}]-(n) "
             "WHERE NOT n:PMPGraphMeta "
-            "SET n.pmp_scope = $app_scope, n.pmp_gen = $pmp_gen",
+            "SET n.pmp_scope = $app_scope, n.pmp_gen = $pmp_gen "
+            "WITH p "
+            "OPTIONAL MATCH (p)-[:HAS_CONTRACT]->(:Contract)-[:SIGNED_WITH|SIGNED_WITH_CUSTOMER]->(se) "
+            "WHERE se.pmp_gen IS NULL "
+            "SET se.pmp_scope = $app_scope, se.pmp_gen = $pmp_gen",
             {"app_scope": APP_SCOPE, "pmp_gen": pmp_gen},
         )
-        cleanup_old_stmt = (
-            "MATCH (n) "
-            "WHERE NOT n:PMPGraphMeta "
-            "  AND n.pmp_scope = $app_scope "
-            "  AND coalesce(n.pmp_gen, '') <> $pmp_gen "
-            "DETACH DELETE n",
-            {"app_scope": APP_SCOPE, "pmp_gen": pmp_gen},
-        )
+        prune_stmt = (ORPHAN_SHARED_PRUNE_CYPHER, {})
         meta_stmt = self._upsert_graph_meta_stmt(src_ver, pmp_gen, synced_at)
 
         try:
-            # 1) 单事务写入完整新代（设计态 + 运行态 + 标记 + 新版 :PMPGraphMeta）；中途失败则自动回滚，旧代与旧元数据完好无损
-            self.client.run_batch(design_stmts + runtime_stmts + [tag_runtime_stmt, meta_stmt])
-            # 2) 新代切换提交成功后，仅清理带本应用 pmp_scope 的旧代节点（绝不触碰外部业务节点）
-            self.client.run_cypher(cleanup_old_stmt[0], cleanup_old_stmt[1])
+            # 单事务原子替换：先清理旧代，再写入设计态 + 运行态 + 标记 + 孤立共享节点清理 + 新版 :PMPGraphMeta；任一步失败全事务回滚
+            self.client.run_batch(
+                [pre_cleanup_stmt] + design_stmts + runtime_stmts + [tag_runtime_stmt, prune_stmt, meta_stmt]
+            )
         except Exception as exc:
             self._last_sync_error = str(exc)
-            try:
-                self.client.run_cypher(
-                    "MATCH (n) WHERE NOT n:PMPGraphMeta AND n.pmp_scope = $app_scope AND n.pmp_gen = $pmp_gen DETACH DELETE n",
-                    {"app_scope": APP_SCOPE, "pmp_gen": pmp_gen},
-                )
-            except Exception:
-                pass
             raise
 
         self.queries.db.clear_pending_sync_state(project_id=None)
@@ -1776,7 +1773,7 @@ class GraphKGService:
         self._ensure_synced()
         pid = int(project_id)
 
-        proj_rows = self.client.run_readonly_cypher(
+        proj_rows = self.read_client.run_readonly_cypher(
             """
             MATCH (p:Project {id: $project_id})
             RETURN p.id AS id, p.project_code AS project_code, p.name AS name, p.branch AS branch,
@@ -1796,7 +1793,7 @@ class GraphKGService:
         if not proj_rows:
             raise KeyError(f"图谱中未找到项目 ID {pid}")
 
-        cost_rows = self.client.run_readonly_cypher(
+        cost_rows = self.read_client.run_readonly_cypher(
             """
             MATCH (p:Project {id: $project_id})-[:HAS_COST_ITEM]->(c:CostVariance)-[:ATTRIBUTED_TO]->(a:Activity)<-[:HAS_ACTIVITY]-(proc:Process)
             OPTIONAL MATCH (a)-[:GOVERNED_BY]->(r:PolicyRule)
@@ -1813,7 +1810,7 @@ class GraphKGService:
             {"project_id": pid},
         )
 
-        alert_rows = self.client.run_readonly_cypher(
+        alert_rows = self.read_client.run_readonly_cypher(
             """
             MATCH (p:Project {id: $project_id})-[:HAS_RULE_ALERT]->(al:RuleEvaluation)
             OPTIONAL MATCH (al)-[:ATTRIBUTED_TO]->(a:Activity)
@@ -1828,7 +1825,7 @@ class GraphKGService:
             {"project_id": pid},
         )
 
-        event_rows = self.client.run_readonly_cypher(
+        event_rows = self.read_client.run_readonly_cypher(
             """
             MATCH (p:Project {id: $project_id})-[:HAS_EVENT]->(e:ChangeRiskEvent)-[:ATTRIBUTED_TO]->(a:Activity)<-[:HAS_ACTIVITY]-(proc:Process)
             RETURN e.record_type AS record_type, e.category AS category, e.alert_level AS alert_level,
@@ -1862,7 +1859,7 @@ class GraphKGService:
         pid = int(project_id)
         code = (activity_code or "").strip()
 
-        rows = self.client.run_readonly_cypher(
+        rows = self.read_client.run_readonly_cypher(
             """
             MATCH (p:Project {id: $project_id})-[:EXECUTES_STAGE]->(s:StageExecution)-[:INSTANCE_OF]->(a:Activity)<-[:HAS_ACTIVITY]-(proc:Process)
             WHERE $activity_code = '' OR a.code = $activity_code
@@ -1914,7 +1911,7 @@ class GraphKGService:
         if code:
             seed_codes = [code]
         else:
-            seed_rows = self.client.run_readonly_cypher(
+            seed_rows = self.read_client.run_readonly_cypher(
                 """
                 MATCH (p:Project {id: $project_id})-[:EXECUTES_STAGE]->(s:StageExecution)
                 WHERE s.color IN ['red', 'orange', 'yellow'] OR s.inversion_count > 0 OR s.missing_count > 0
@@ -1934,7 +1931,7 @@ class GraphKGService:
                 "cross_process_handoffs": [],
             }
 
-        intra_rows = self.client.run_readonly_cypher(
+        intra_rows = self.read_client.run_readonly_cypher(
             f"""
             MATCH path = (start:Activity)-[rels:NEXT_STEP*1..{hops}]->(down:Activity)
             WHERE start.code IN $seed_codes
@@ -1953,7 +1950,7 @@ class GraphKGService:
             {"project_id": pid, "seed_codes": seed_codes},
         )
 
-        handoff_rows = self.client.run_readonly_cypher(
+        handoff_rows = self.read_client.run_readonly_cypher(
             """
             MATCH (start:Activity)-[h:HANDOFF_TO]->(tp:Process)
             WHERE start.code IN $seed_codes
@@ -1989,7 +1986,7 @@ class GraphKGService:
         if code:
             seed_codes = [code]
         else:
-            seed_rows = self.client.run_readonly_cypher(
+            seed_rows = self.read_client.run_readonly_cypher(
                 """
                 MATCH (p:Project {id: $project_id})-[:EXECUTES_STAGE]->(s:StageExecution)
                 WHERE s.color IN ['red', 'orange', 'yellow'] OR s.inversion_count > 0 OR s.missing_count > 0
@@ -2016,7 +2013,7 @@ class GraphKGService:
                 "object_dependencies": [],
             }
 
-        intra_rows = self.client.run_readonly_cypher(
+        intra_rows = self.read_client.run_readonly_cypher(
             f"""
             MATCH path = (up:Activity)-[rels:NEXT_STEP*1..{hops}]->(target:Activity)
             WHERE target.code IN $seed_codes
@@ -2045,7 +2042,7 @@ class GraphKGService:
             row["upstream_alerts"] = [x for x in (row.get("upstream_alerts") or []) if x]
             row["upstream_field_gaps"] = [x for x in (row.get("upstream_field_gaps") or []) if x]
 
-        cross_rows = self.client.run_readonly_cypher(
+        cross_rows = self.read_client.run_readonly_cypher(
             """
             MATCH (up:Activity)-[h:HANDOFF_TO]->(tp:Process)-[:HAS_ACTIVITY]->(target:Activity)
             WHERE target.code IN $seed_codes
@@ -2067,7 +2064,7 @@ class GraphKGService:
             {"project_id": pid, "seed_codes": seed_codes},
         )
 
-        obj_rows = self.client.run_readonly_cypher(
+        obj_rows = self.read_client.run_readonly_cypher(
             """
             MATCH (up:Activity)-[:PRODUCES]->(o:ObjectType)<-[:CONSUMES]-(target:Activity)
             WHERE target.code IN $seed_codes AND up.code <> target.code
@@ -2104,7 +2101,7 @@ class GraphKGService:
         self._ensure_synced()
         lim = max(1, min(50, int(limit or 10)))
 
-        loss_projects = self.client.run_readonly_cypher(
+        loss_projects = self.read_client.run_readonly_cypher(
             """
             MATCH (p:Project)
             RETURN p.id AS id, p.project_code AS project_code, p.name AS name, p.branch AS branch,
@@ -2120,7 +2117,7 @@ class GraphKGService:
             {"limit": lim},
         )
 
-        rule_hotspots = self.client.run_readonly_cypher(
+        rule_hotspots = self.read_client.run_readonly_cypher(
             """
             MATCH (p:Project)-[:HAS_RULE_ALERT]->(al:RuleEvaluation)
             OPTIONAL MATCH (al)-[:VIOLATES_RULE]->(r:PolicyRule)
@@ -2137,7 +2134,7 @@ class GraphKGService:
             {"limit": lim},
         )
 
-        stage_hotspots = self.client.run_readonly_cypher(
+        stage_hotspots = self.read_client.run_readonly_cypher(
             """
             MATCH (p:Project)-[:EXECUTES_STAGE]->(s:StageExecution)-[:INSTANCE_OF]->(a:Activity)
             WHERE s.inversion_count > 0 OR s.missing_count > 0 OR s.color IN ['red', 'orange']
@@ -2169,7 +2166,7 @@ class GraphKGService:
         kw = (keyword or "").strip().lower()
         lim = max(1, min(100, int(limit or 30)))
 
-        rows = self.client.run_readonly_cypher(
+        rows = self.read_client.run_readonly_cypher(
             """
             MATCH (t:DBTable)-[:HAS_COLUMN]->(f:FieldBinding)-[:MAPS_TO_OBJECT]->(o:ObjectType)
             WHERE ($table = '' OR f.table = $table)
@@ -2251,7 +2248,7 @@ class GraphKGService:
         self._ensure_synced()
         no_val = int(attachment_no or 0)
 
-        rows = self.client.run_readonly_cypher(
+        rows = self.read_client.run_readonly_cypher(
             """
             MATCH (att:Attachment)
             WHERE $attachment_no = 0 OR att.no = $attachment_no
@@ -2330,7 +2327,7 @@ class GraphKGService:
 
         field_lineage: List[Dict[str, Any]] = []
         if focus_codes:
-            rows = self.client.run_readonly_cypher(
+            rows = self.read_client.run_readonly_cypher(
                 """
                 MATCH (a:Activity)-[:PRODUCES|CONSUMES]->(o:ObjectType)<-[:MAPS_TO_OBJECT]-(f:FieldBinding)
                 WHERE a.code IN $codes
@@ -2358,7 +2355,7 @@ class GraphKGService:
                 for r in rows
             ]
 
-        stage_state_rows = self.client.run_readonly_cypher(
+        stage_state_rows = self.read_client.run_readonly_cypher(
             """
             MATCH (p:Project {id: $project_id})-[:EXECUTES_STAGE]->(s:StageExecution)-[:INSTANCE_OF]->(a:Activity)
             OPTIONAL MATCH (s)-[:TRIGGERED_ALERT]->(al:RuleEvaluation)
@@ -2421,7 +2418,7 @@ class GraphKGService:
         role = (owner_role or "").strip()
         lim = max(1, min(200, int(limit or 50)))
 
-        rows = self.client.run_readonly_cypher(
+        rows = self.read_client.run_readonly_cypher(
             """
             MATCH (p:Project)-[:HAS_FIELD_GAP]->(g:FieldGap)
             WHERE ($project_id = 0 OR p.id = $project_id)
@@ -2514,9 +2511,12 @@ class GraphKGService:
         if self.client.enabled:
             try:
                 self._ensure_synced()
-                return query_project_entity_network_neo4j(self.client, pid)
+                return query_project_entity_network_neo4j(self.read_client, pid)
             except KeyError:
-                raise
+                # 若项目存在于 SQLite 但尚未同步到图谱，回退 SQLite 实查；若 SQLite 亦不存在则抛出 KeyError
+                return query_project_entity_network_sqlite(
+                    self.queries, pid, fallback_reason="图谱中暂未同步该项目节点，已回退 SQLite 事实源"
+                )
             except Exception as exc:
                 return query_project_entity_network_sqlite(
                     self.queries, pid, fallback_reason=str(exc)
@@ -2531,7 +2531,7 @@ class GraphKGService:
             try:
                 self._ensure_synced()
                 return query_cross_project_entity_links_neo4j(
-                    self.client, entity_type=entity_type, keyword=keyword, limit=limit
+                    self.read_client, entity_type=entity_type, keyword=keyword, limit=limit
                 )
             except Exception as exc:
                 return query_cross_project_entity_links_sqlite(

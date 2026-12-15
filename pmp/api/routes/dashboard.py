@@ -43,13 +43,25 @@ def get_portfolio_correlations(request: Request, as_of: date | None = None):
     corr = c.queries.get_portfolio_correlations(as_of=as_of)
     if not ctx.is_full_access:
         allowed = set(ctx.allowed_project_ids or [])
-        for key in ("shared_customers", "shared_vendors", "shared_managers", "shared_staff"):
+        for key in (
+            "shared_customer_risks",
+            "shared_manager_overload",
+            "systemic_cost_overruns",
+            "systemic_lifecycle_gaps",
+            "labor_allocation_anomalies",
+            "high_risk_inventory_projects",
+        ):
             if isinstance(corr.get(key), list):
                 filtered_groups = []
                 for g in corr[key]:
-                    projs = [p for p in (g.get("projects") or []) if int(p.get("id") or 0) in allowed]
-                    if projs:
-                        filtered_groups.append({**g, "projects": projs, "project_count": len(projs)})
+                    if isinstance(g.get("projects"), list):
+                        projs = [p for p in g["projects"] if int(p.get("id") or p.get("project_id") or 0) in allowed]
+                        if projs:
+                            filtered_groups.append({**g, "projects": projs, "project_count": len(projs)})
+                    else:
+                        pid = g.get("project_id") or g.get("id")
+                        if pid is not None and int(pid) in allowed:
+                            filtered_groups.append(g)
                 corr[key] = filtered_groups
     return corr
 

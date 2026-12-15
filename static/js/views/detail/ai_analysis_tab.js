@@ -289,6 +289,11 @@ function renderEntryHtml(entry) {
       ${chartsHtml}
       ${verifyHtml}
       ${actionsHtml}
+      ${
+        entry.usageStats && entry.usageStats.llm_calls !== undefined
+          ? `<div class="muted" style="margin-top:8px;padding-top:6px;border-top:1px solid var(--border, #e5e7eb);font-size:11.5px;">已用 Token 数量：<strong>${esc(String(entry.usageStats.total_tokens ?? entry.usageStats.known_total_tokens ?? "未知"))}</strong>（输入 ${esc(String(entry.usageStats.prompt_tokens ?? "未知"))} / 输出 ${esc(String(entry.usageStats.completion_tokens ?? "未知"))}） · 模型调用 ${entry.usageStats.llm_calls} 次</div>`
+          : ""
+      }
       ${errorHtml}
     </article>
   `;
@@ -301,9 +306,9 @@ export function renderAiAnalysisTab(container, detail, switchView) {
   const session = getSession(p.id);
   const templates = buildProjectTemplates(p);
 
-  const marginVal = m.estimated_margin_rate_pct != null ? `${m.estimated_margin_rate_pct}%` : "待评估";
-  const overdueVal = fmtMoney(m.receivable?.total_overdue_amount || 0);
-  const contractVal = fmtMoney(p.contract_amount || 0);
+  const marginVal = m.estimated_margin_reliable && m.estimated_margin_rate != null ? `${m.estimated_margin_rate}%` : "待评估";
+  const overdueVal = m.receivable?.assessment_status === "data_missing" ? "数据不足" : fmtMoney(m.receivable?.total_overdue_amount ?? 0);
+  const contractVal = m.has_contract ? fmtMoney(m.contract_amount) : "待补合同额";
 
   container.innerHTML = `
     <div class="pa-shell">
@@ -469,6 +474,8 @@ export function renderAiAnalysisTab(container, detail, switchView) {
                 graph_paths: hit.graphPaths || [],
                 round_logs: hit.roundLogs || [],
                 evidence_index: hit.evidenceIndex || [],
+                usage_stats: hit.usageStats || {},
+                scope_preflight: hit.scopePreflight || {},
               }),
             });
             hit.savedReportId = saved.id;
@@ -695,13 +702,26 @@ export function renderAiAnalysisTab(container, detail, switchView) {
         session.investigationId = ev.investigation_id || "";
         botEntry.backendMode = ev.mode || "llm";
         botEntry.model = ev.model || "";
-        const isRule = ev.mode === "deterministic_rules";
+        const isRule = ev.mode === "deterministic_rules" || ev.mode === "preflight";
         botEntry.badgeCls = isRule ? "badge-蓝" : "badge-ok";
-        botEntry.badgeText = isRule ? "确定性规则引擎（离线）" : `深度调查 · ${ev.model || "DeepSeek"}`;
-        botEntry.metaText = `上限 ${ev.max_rounds || 12} 轮`;
+        botEntry.badgeText =
+          ev.mode === "preflight"
+            ? "数据预检（0 次模型调用）"
+            : isRule
+              ? "确定性规则引擎（离线）"
+              : `深度调查 · ${ev.model || "DeepSeek"}`;
+        botEntry.metaText = ev.max_llm_calls != null ? `上限 ${ev.max_llm_calls} 次模型调用` : `上限 ${ev.max_rounds || 12} 轮`;
         if (ev.offline_notice) botEntry.offlineNotice = ev.offline_notice;
+      } else if (ev.type === "preflight" && ev.preflight) {
+        const pf = ev.preflight;
+        botEntry.steps.push({ status: "done", ok: true, text: `范围预检：${pf.scope_label || "全部项目"} · 匹配 ${pf.matched_project_count ?? 0}/${pf.authorized_total_projects ?? 0} 个项目`, queryCode: "" });
+      } else if (ev.type === "plan" && ev.plan) {
+        botEntry.steps.push({ status: "done", ok: true, text: `查询计划：${ev.plan.step_count || 0} 步（${ev.plan.answer_style || "report"}）`, queryCode: "" });
+      } else if (ev.type === "supplement") {
+        botEntry.steps.push({ status: "done", ok: false, text: `针对性补查：${ev.reason || ev.conflict_or_gap || "补充关键证据"}`, queryCode: "" });
       } else if (ev.type === "step_start") {
-        botEntry.metaText = `第 ${ev.round}/${ev.max_rounds} 轮调查中...`;
+        const batchTxt = ev.batch ? `批次 ${ev.batch} · ` : "";
+        botEntry.metaText = `${batchTxt}第 ${ev.round}/${ev.max_rounds} 阶段执行中...`;
       } else if (ev.type === "warning" && ev.message) {
         botEntry.steps.push({ status: "done", ok: false, text: ev.message, queryCode: "" });
       } else if (ev.type === "tool_call") {
@@ -753,10 +773,15 @@ export function renderAiAnalysisTab(container, detail, switchView) {
         botEntry.steps.push({ status: "err", ok: false, text: `调查异常：${ev.message || "未知错误"}`, queryCode: "" });
       } else if (ev.type === "done") {
         session.investigationId = "";
+        const usage = ev.usage_stats || {};
         const sec = ev.latency_ms ? `${(ev.latency_ms / 1000).toFixed(1)}s` : "";
-        const rnd = ev.rounds_used ? `${ev.rounds_used} 轮` : "";
+        const callTxt = usage.llm_calls != null ? `${usage.llm_calls} 次调用` : (ev.rounds_used ? `${ev.rounds_used} 轮` : "");
+        const tokTxt = usage.total_tokens != null ? `${usage.total_tokens} tok` : (usage.llm_calls ? "用量未知" : "");
+        const costTxt = usage.estimated_cost_cny != null ? `¥${Number(usage.estimated_cost_cny).toFixed(4)}` : (usage.llm_calls ? "费用未知" : "");
         const lim = ev.early_stop_reason ? ` · 收敛(${ev.early_stop_reason})` : (ev.hit_round_limit ? " · 达轮次上限收敛" : "");
-        botEntry.metaText = [rnd, sec].filter(Boolean).join(" · ") + lim;
+        botEntry.metaText = [callTxt, tokTxt, costTxt, sec].filter(Boolean).join(" · ") + lim;
+        botEntry.usageStats = usage;
+        botEntry.scopePreflight = ev.scope_preflight || {};
         botEntry.charts = ev.charts || [];
         botEntry.graphPaths = ev.graph_paths || [];
         botEntry.roundLogs = ev.round_logs || [];

@@ -1216,3 +1216,5 @@ tbody tr[data-branch-drilldown]:hover { background: var(--surface-hover); cursor
   }
 }
 
+.hidden { display: none !important; }
+

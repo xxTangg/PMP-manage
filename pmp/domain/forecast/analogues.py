@@ -30,7 +30,7 @@ def match_historical_analogues(
     t_btype = tp.get("business_type", "")
     t_scale = tp.get("scale_level", "")
     t_branch = tp.get("branch", "")
-    t_source = tp.get("project_source", "")
+    t_source = tp.get("source") or tp.get("project_source") or ""
     t_top_cat = _top_overrun_name(tm.get("top_overrun_category"))
     t_has_overdue = _safe_float((tm.get("receivable") or {}).get("total_overdue_amount")) > 0
     t_has_delay = _safe_float((tm.get("schedule") or {}).get("delay_ratio_pct")) >= 20.0
@@ -110,7 +110,7 @@ def match_historical_analogues(
         # 5. 分公司/来源（权重 10）
         if cp.get("branch") == t_branch and t_branch:
             score += 6
-        if cp.get("project_source") == t_source and t_source:
+        if (cp.get("source") or cp.get("project_source")) == t_source and t_source:
             score += 4
 
         if score < 35:
@@ -121,9 +121,11 @@ def match_historical_analogues(
         retro_notes = str((sett or {}).get("retrospective_notes") or "").strip()
 
         lvl = cm.get("overall_alert_level", "未评估")
-        eac_overrun = _safe_float(cm.get("eac_overrun_pct"))
-        est_margin = _safe_float(cm.get("estimated_margin_rate"))
-        tgt_margin = _safe_float(cm.get("target_margin_rate"), 20.0)
+        eac_reliable = bool(cm["eac_reliable"]) if "eac_reliable" in cm else (cm.get("eac_overrun_pct") is not None or cm.get("eac_cost") is not None)
+        est_margin_reliable = bool(cm["estimated_margin_reliable"]) if "estimated_margin_reliable" in cm else (cm.get("estimated_margin_rate") is not None)
+        eac_overrun = _safe_float(cm.get("eac_overrun_pct")) if eac_reliable else _safe_float(cm.get("cost_overrun_pct"))
+        est_margin = _safe_float(cm.get("estimated_margin_rate")) if est_margin_reliable else None
+        tgt_margin = _safe_float(cm.get("target_margin_rate"), 18.0)
         overdue_amt = _safe_float((cm.get("receivable") or {}).get("total_overdue_amount"))
 
         is_negative = (
@@ -135,22 +137,25 @@ def match_historical_analogues(
         is_positive = (
             lvl in ("蓝", "黄")
             and not cm.get("margin_alert")
+            and est_margin is not None
             and est_margin >= tgt_margin
             and eac_overrun < 5.0
         )
 
         # 为复盘文本补足确定性摘要（若决算复盘笔记为空）
         if not retro_notes:
+            est_margin_str = f"{est_margin:.1f}%" if est_margin is not None else "待补ETC暂不可算"
+            cost_lbl = "EAC 偏差" if eac_reliable else "实际成本偏差"
             if is_negative:
                 retro_notes = (
-                    f"当前/最终为{lvl}灯，EAC 偏差 {eac_overrun:+.1f}%，预计毛利率 {est_margin:.1f}%（控制线 {tgt_margin:.1f}%）"
+                    f"当前/最终为{lvl}灯，{cost_lbl} {eac_overrun:+.1f}%，预计毛利率 {est_margin_str}（控制线 {tgt_margin:.1f}%）"
                     + (f"，逾期回款 {_fmt_wan(overdue_amt)}" if overdue_amt > 0 else "")
                     + (f"，最大超支项为「{c_top_cat}」" if c_top_cat else "")
                     + "。"
                 )
             else:
                 retro_notes = (
-                    f"毛利率维持 {est_margin:.1f}%（高于控制线 {tgt_margin:.1f}%），成本偏差 {eac_overrun:+.1f}%，"
+                    f"毛利率维持 {est_margin_str}（高于控制线 {tgt_margin:.1f}%），成本偏差 {eac_overrun:+.1f}%，"
                     + ("回款正常无逾期。" if overdue_amt <= 0 else f"局部回款提醒 {_fmt_wan(overdue_amt)}。")
                 )
 
@@ -168,7 +173,7 @@ def match_historical_analogues(
             "overall_alert_level": lvl,
             "contract_amount": _safe_float(cm.get("contract_amount")),
             "eac_overrun_pct": round(eac_overrun, 1),
-            "estimated_margin_rate": round(est_margin, 1),
+            "estimated_margin_rate": round(est_margin, 1) if est_margin is not None else None,
             "target_margin_rate": round(tgt_margin, 1),
             "overdue_amount": round(overdue_amt, 2),
             "top_overrun_category": c_top_cat,
@@ -183,7 +188,7 @@ def match_historical_analogues(
 
     # 反面案例优先按相似度 + 有复盘归因/已结项排序；正面标杆按相似度 + 毛利表现排序
     negatives.sort(key=lambda x: (-x["similarity_score"], -(1 if x["profit_variance_reasons"] else 0), -ALERT_SEVERITY.get(x["overall_alert_level"], 0)))
-    positives.sort(key=lambda x: (-x["similarity_score"], -(1 if x["status"] in ("已关闭", "决算中") else 0), -x["estimated_margin_rate"]))
+    positives.sort(key=lambda x: (-x["similarity_score"], -(1 if x["status"] in ("已关闭", "决算中") else 0), -(x["estimated_margin_rate"] if x["estimated_margin_rate"] is not None else -9999.0)))
 
     return {
         "negative_lessons": negatives[:max_negative],

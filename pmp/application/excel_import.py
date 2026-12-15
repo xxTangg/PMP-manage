@@ -29,6 +29,7 @@ from pmp.domain.rules import _parse_date, determine_scale_level, match_payment_m
 from pmp.infra.database import Database
 from pmp.infra.repos import BaselineRepo, ChangeRiskRepo, ContractRepo, ImportRepo, InvoiceTrackingRepo, LedgerRepo, ProjectRepo, SnapshotRepo
 from pmp.infra.repos.labor_repo import LaborRepo
+from pmp.infra.repos.process_repo import sync_project_contract_amount
 from pmp.infra.repos.settlement_repo import ProcessSettlementRepo, SettlementRepo
 from pmp.infra.xlsx_reader import read_xlsx_bytes, write_xlsx_bytes
 
@@ -226,6 +227,7 @@ class ExcelImportService:
         bl = detail.get("current_baseline") or {}
         code = p.get("project_code") or ""
         today_str = date.today().isoformat()
+        export_as_of = p.get("data_as_of") or today_str
 
         summary_rows: List[List[Any]] = [
             ["项目编号", "项目名称", "甲方单位", "业务类型", "所属分支机构", "项目经理", "合同金额(元)", "目标毛利率(%)", "目标成本(元)", "计划工期(天)", "实际已耗工期(天)", "剩余完工成本(ETC)", "累计确认收入", "累计现金支出", "统计日期"],
@@ -244,7 +246,7 @@ class ExcelImportService:
                 bl.get("etc_cost") if bl.get("etc_cost") is not None else "",
                 m.get("recognized_revenue", 0),
                 m.get("cash_outflow_amount", 0),
-                today_str,
+                export_as_of,
             ],
         ]
 
@@ -269,15 +271,34 @@ class ExcelImportService:
             ms_rows.append([code, "", "", "", "进行中", "是"])
 
         rec_items = (m.get("receivable") or {}).get("items") or []
+        receipt_dates_by_node: Dict[str, str] = {}
+        for lg in (detail.get("ledgers") or []):
+            if (
+                not lg.get("is_voided")
+                and lg.get("entry_type") == "回款到账"
+                and lg.get("date_is_actual")
+                and lg.get("occurred_date")
+            ):
+                pm = str(lg.get("payment_milestone") or "").strip()
+                od = str(lg.get("occurred_date") or "").strip()
+                if pm and od > receipt_dates_by_node.get(pm, ""):
+                    receipt_dates_by_node[pm] = od
         pay_rows: List[List[Any]] = [["项目编号", "回款节点", "计划回款日期", "计划回款金额", "实际回款金额", "实际回款日期"]]
         for it in rec_items:
+            node_name = str(it.get("name", "") or "")
+            actual_rec_date = (
+                receipt_dates_by_node.get(node_name)
+                or receipt_dates_by_node.get(str(it.get("id") or ""))
+                or receipt_dates_by_node.get(str(it.get("key") or ""))
+                or ""
+            )
             pay_rows.append([
                 code,
-                it.get("name", ""),
+                node_name,
                 it.get("planned_date", ""),
                 it.get("planned_amount", 0),
                 it.get("received_covered", 0),
-                "",
+                actual_rec_date,
             ])
         if len(pay_rows) == 1:
             pay_rows.append([code, "", "", "", "", ""])
@@ -311,7 +332,7 @@ class ExcelImportService:
                 ["项目编号", "人员姓名", "岗位", "人员类别", "分摊年月", "投入工时", "分摊比例%", "分摊金额", "双签状态", "报送日期"]
             ]
             for la in (detail.get("labor_allocations") or []):
-                dual_str = "是" if (la.get("project_department_signed") and la.get("operations_signed")) else "否"
+                dual_str = "是" if la.get("dual_signed") else "否"
                 labor_rows.append([
                     code,
                     la.get("employee_name", ""),
@@ -760,6 +781,25 @@ class ExcelImportService:
         # 6) 项目级跨表对账差异检测
         for p in projects:
             contract_amt = float(p.summary.get("contract_amount") or 0.0)
+            active_rev_contracts = [
+                c for c in (p.contracts or [])
+                if c.get("contract_type") in ("主合同", "补充协议") and c.get("status") != "已终止"
+            ]
+            if active_rev_contracts:
+                contracts_amt = round(sum(float(c.get("amount") or 0.0) for c in active_rev_contracts), 2)
+                if contract_amt > 0 and contracts_amt > 0 and abs(contract_amt - contracts_amt) > 1.0:
+                    conflicts.append({
+                        "sheet_name": "合同与补充协议",
+                        "row_index": None,
+                        "field": "contract_amount",
+                        "severity": "warning",
+                        "category": "reconciliation_diff",
+                        "message": (
+                            f"项目「{p.name or p.code}」总表合同金额（{contract_amt:,.2f}）"
+                            f"与合同台账生效主合同+补充协议合计（{contracts_amt:,.2f}）不一致，确认导入后将以合同台账合计自动同步。"
+                        ),
+                        "suggested_fix": "请核对总表与合同及补充协议金额是否一致。",
+                    })
             total_received = sum(float(pn.get("actual_received") or 0.0) for pn in (p.payments or {}).values())
             if contract_amt > 0 and total_received > contract_amt * 1.05:
                 conflicts.append({
@@ -1059,10 +1099,15 @@ class ExcelImportService:
 
         for row in data.contracts:
             ContractRepo.upsert(conn, Contract(id=None, project_id=project.id, **row), operator)
+        if data.contracts:
+            sync_project_contract_amount(conn, project.id, operator, reason="导入合同与补充协议同步项目合同额")
+            refreshed = ProjectRepo.get(conn, project.id)
+            if refreshed:
+                project = refreshed
         contracts = {record.contract_no: record.id for record in ContractRepo.list_by_project(conn, project.id)}
-        # P1.4 幂等防重：人工分摊按核心业务签名去重，重复导入不产生双计
-        existing_labor_sigs = {
-            (
+        # P1.4 幂等防重：按 (allocation_month, source_attachment) 整组比对最新批次，避免只改单人导致同月其余人员被最新批次截断丢弃
+        def _labor_sig(la: Any) -> tuple:
+            return (
                 la.allocation_month,
                 la.source_attachment,
                 la.employee_name,
@@ -1070,23 +1115,35 @@ class ExcelImportService:
                 la.staff_type,
                 round(float(la.hours or 0.0), 2),
                 round(float(la.allocated_amount or 0.0), 2),
+                bool(la.dual_signed),
+                str(la.submission_date or ""),
             )
-            for la in LaborRepo.list_by_project(conn, project.id)
-        }
-        fresh_labor_rows = []
+
+        existing_labor_by_group: Dict[tuple, List[Any]] = {}
+        for la in LaborRepo.list_by_project(conn, project.id):
+            existing_labor_by_group.setdefault((la.allocation_month, la.source_attachment), []).append(la)
+        latest_sig_counts_by_group: Dict[tuple, Dict[tuple, int]] = {}
+        for grp, grp_rows in existing_labor_by_group.items():
+            latest_bid = max((r.import_batch_id or 0) for r in grp_rows)
+            counts: Dict[tuple, int] = {}
+            for r in grp_rows:
+                if (r.import_batch_id or 0) == latest_bid:
+                    s = _labor_sig(r)
+                    counts[s] = counts.get(s, 0) + 1
+            latest_sig_counts_by_group[grp] = counts
+
+        incoming_by_group: Dict[tuple, List[Any]] = {}
         for lr in data.labor_rows:
-            sig = (
-                lr.allocation_month,
-                lr.source_attachment,
-                lr.employee_name,
-                lr.role_name,
-                lr.staff_type,
-                round(float(lr.hours or 0.0), 2),
-                round(float(lr.allocated_amount or 0.0), 2),
-            )
-            if sig not in existing_labor_sigs:
-                existing_labor_sigs.add(sig)
-                fresh_labor_rows.append(lr)
+            incoming_by_group.setdefault((lr.allocation_month, lr.source_attachment), []).append(lr)
+        fresh_labor_rows = []
+        for grp, grp_rows in incoming_by_group.items():
+            in_counts: Dict[tuple, int] = {}
+            for lr in grp_rows:
+                eff_lr = replace(lr, dual_signed=bool(lr.source_attachment == 9 and (lr.dual_signed or labor_dual_signed)))
+                s = _labor_sig(eff_lr)
+                in_counts[s] = in_counts.get(s, 0) + 1
+            if in_counts != latest_sig_counts_by_group.get(grp):
+                fresh_labor_rows.extend(grp_rows)
         if fresh_labor_rows:
             LaborRepo.append_batch(conn, project.id, batch.id, batch.data_source_trust, fresh_labor_rows, labor_dual_signed)
         ledger_rows, warnings = data.collect_ledgers(cutoff, batch.amount_scope)
@@ -1100,7 +1157,7 @@ class ExcelImportService:
         if drift and not approved:
             warnings.append(f"项目「{project.name}」保留已批准基线 v{current.version}，已标记待审批差异。")
 
-        def signature(row: CostAndCashLedger, row_as_of: str = "") -> tuple:
+        def signature(row: CostAndCashLedger, row_as_of: str = "", include_party_voucher: bool = True) -> tuple:
             eff_as_of = row_as_of or row.batch_as_of or ""
             base = (
                 row.entry_type,
@@ -1111,15 +1168,20 @@ class ExcelImportService:
                 row.description,
                 row.amount_scope,
                 row.date_is_actual,
-                (row.counterparty or "").strip(),
-                (row.voucher_no or "").strip(),
             )
+            if include_party_voucher:
+                base = (*base, (row.counterparty or "").strip(), (row.voucher_no or "").strip())
             if row.amount_scope == "cumulative":
                 return (*base, eff_as_of)
             return base
 
         # P0.1 幂等防重：累计口径按统计期(batch_as_of)隔离防跨期吞并，逐笔口径保留凭证号/往来方区分
-        signatures = {signature(row): row for row in LedgerRepo.list_by_project(conn, project.id)}
+        existing_ledgers = LedgerRepo.list_by_project(conn, project.id)
+        signatures: Dict[tuple, CostAndCashLedger] = {signature(row): row for row in existing_ledgers}
+        fallback_buckets: Dict[tuple, List[CostAndCashLedger]] = {}
+        for row in existing_ledgers:
+            fallback_buckets.setdefault(signature(row, include_party_voucher=False), []).append(row)
+        matched_ids: set[int] = set()
         for row in ledger_rows:
             contract_no = row.pop("contract_no", "")
             if contract_no and contract_no not in contracts:
@@ -1129,9 +1191,17 @@ class ExcelImportService:
                                       contract_id=contracts.get(contract_no),
                                       data_source_trust=batch.data_source_trust, **row)
             sig = signature(entry, cutoff)
-            if previous := signatures.get(sig):
+            previous = signatures.get(sig)
+            if previous is not None and previous.id in matched_ids and entry.amount_scope != "cumulative":
+                previous = None
+            if previous is None and not (entry.counterparty or "").strip() and not (entry.voucher_no or "").strip():
+                fb_sig = signature(entry, cutoff, include_party_voucher=False)
+                previous = next((cand for cand in fallback_buckets.get(fb_sig, []) if cand.id not in matched_ids), None)
+            if previous is not None:
+                if previous.id is not None:
+                    matched_ids.add(previous.id)
                 trust = max((entry.data_source_trust, previous.data_source_trust), key=DATA_SOURCE_TRUST_LEVELS.index)
-                if entry.amount_scope != "cumulative" and not (entry.voucher_no or "").strip():
+                if entry.amount_scope != "cumulative" and not (entry.voucher_no or "").strip() and not (previous.voucher_no or "").strip():
                     warnings.append(
                         f"项目「{project.name}」存在无凭证号疑似重复流水（{entry.entry_type}/{entry.occurred_date}/{entry.amount}元），已按同签名跳过，请核对凭证号。"
                     )
@@ -1152,33 +1222,45 @@ class ExcelImportService:
                 continue
             created_entry = LedgerRepo.create(conn, entry, operator)
             signatures[sig] = created_entry
+            if created_entry.id is not None:
+                matched_ids.add(created_entry.id)
         for row in data.invoices:
             InvoiceTrackingRepo.upsert(conn, InvoiceTracking(id=None, project_id=project.id, **row), operator)
-        existing_sett_sigs = {
-            (
-                ps.stage_name,
-                ps.settlement_period,
-                round(float(ps.submitted_amount or 0.0), 2),
-                round(float(ps.approved_amount or 0.0), 2),
-                ps.settlement_date,
-            )
-            for ps in ProcessSettlementRepo.list_by_project(conn, project.id)
-        }
+        existing_setts = {(ps.stage_name, ps.settlement_period): ps for ps in ProcessSettlementRepo.list_by_project(conn, project.id)}
         for row in data.settlements:
-            s_sig = (
-                row.get("stage_name", ""),
-                row.get("settlement_period", ""),
-                round(float(row.get("submitted_amount") or 0.0), 2),
-                round(float(row.get("approved_amount") or 0.0), 2),
-                row.get("settlement_date", ""),
-            )
-            if s_sig in existing_sett_sigs:
-                continue
-            existing_sett_sigs.add(s_sig)
-            ProcessSettlementRepo.create(conn, ProcessSettlement(
+            s_key = (row.get("stage_name", ""), row.get("settlement_period", ""))
+            sub_amt = round(float(row.get("submitted_amount") or 0.0), 2)
+            app_amt = round(float(row.get("approved_amount") or 0.0), 2)
+            ded_amt = round(float(row.get("deducted_amount") or 0.0), 2)
+            s_date = row.get("settlement_date", "")
+            s_remark = row.get("remark", "")
+            prev_sett = existing_setts.get(s_key)
+            if prev_sett is not None:
+                if (
+                    round(float(prev_sett.submitted_amount or 0.0), 2) == sub_amt
+                    and round(float(prev_sett.approved_amount or 0.0), 2) == app_amt
+                    and prev_sett.settlement_date == s_date
+                    and (prev_sett.remark or "") == (s_remark or "")
+                ):
+                    continue
+                if prev_sett.data_as_of == cutoff:
+                    conn.execute(
+                        """UPDATE process_settlements
+                           SET submitted_amount = ?, approved_amount = ?, deducted_amount = ?,
+                               settlement_date = ?, remark = ?, import_batch_id = ?,
+                               data_source_trust = ?, source_ref = ?
+                           WHERE id = ?""",
+                        (
+                            sub_amt, app_amt, ded_amt, s_date, s_remark,
+                            batch.id, batch.data_source_trust, row.get("source_ref", ""), prev_sett.id,
+                        ),
+                    )
+                    continue
+            created_sett = ProcessSettlementRepo.create(conn, ProcessSettlement(
                 id=None, project_id=project.id, import_batch_id=batch.id,
                 data_source_trust=batch.data_source_trust, **row,
             ))
+            existing_setts[s_key] = created_sett
         return project, existing is None, warnings
 
     def list_import_batches(self, limit: int = 30) -> List[Dict[str, Any]]:

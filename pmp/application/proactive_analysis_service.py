@@ -6,13 +6,16 @@ import hashlib
 import json
 import threading
 import uuid
+from dataclasses import replace
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional, Set
 
 from pmp.application.access_control import AccessContext, AccessDeniedError
 from pmp.application.analytics_query import AnalyticsQuery
 from pmp.application.graph_kg_service import GraphKGService
+from pmp.domain.rules import effective_ledgers_for_type, filter_ledgers_as_of
 from pmp.infra.database import Database, now_iso
+from pmp.infra.repos import LedgerRepo
 
 
 ALLOWED_TRIGGERS = ("import_complete", "period_close", "scheduled", "manual")
@@ -156,34 +159,38 @@ class ProactiveAnalysisService:
             return {"hypotheses": [], "rule_alerts_count": 0, "scoped_project_ids": []}
 
         placeholders = ",".join("?" for _ in scoped_pids)
+        as_of_date = as_of or date.today()
         with self.db.read_session() as conn:
-            # 1) 同一供应商/往来单位在多项目成本异常或集中超支
-            vendor_rows = conn.execute(
-                f"""
-                SELECT trim(counterparty) AS vendor,
-                       project_id,
-                       count(*) AS entry_cnt,
-                       round(sum(amount), 2) AS total_cost
-                FROM cost_and_cash_ledger
-                WHERE is_voided = 0
-                  AND entry_type IN ('实际成本', '成本')
-                  AND trim(coalesce(counterparty, '')) <> ''
-                  AND project_id IN ({placeholders})
-                GROUP BY trim(counterparty), project_id
-                """,
-                tuple(scoped_pids),
-            ).fetchall()
+            ledgers_map = LedgerRepo.group_all_by_project(conn)
+            eff_cost_by_pid: Dict[int, list] = {}
+            eff_recv_by_pid: Dict[int, list] = {}
+            for pid in scoped_pids:
+                scoped_rows, _ = filter_ledgers_as_of(ledgers_map.get(pid, []), as_of_date)
+                norm_rows = [
+                    replace(r, entry_type="实际成本") if r.entry_type == "成本"
+                    else (replace(r, entry_type="回款到账") if r.entry_type == "回款" else r)
+                    for r in scoped_rows
+                ]
+                eff_cost_by_pid[pid] = effective_ledgers_for_type(norm_rows, "实际成本")[0]
+                eff_recv_by_pid[pid] = effective_ledgers_for_type(norm_rows, "回款到账")[0]
 
+            # 1) 同一供应商/往来单位在多项目成本异常或集中超支（基于 effective_ledgers_for_type 剔除重复累计批次）
             by_vendor: Dict[str, List[Dict[str, Any]]] = {}
-            for r in vendor_rows:
-                v = str(r["vendor"] or "").strip()
-                if not v:
-                    continue
-                by_vendor.setdefault(v, []).append({
-                    "project_id": int(r["project_id"]),
-                    "entry_cnt": int(r["entry_cnt"]),
-                    "total_cost": float(r["total_cost"] or 0.0),
-                })
+            for pid in scoped_pids:
+                vendor_totals: Dict[str, List[float]] = {}
+                for row in eff_cost_by_pid.get(pid, []):
+                    v = str(row.counterparty or "").strip()
+                    if not v:
+                        continue
+                    slot = vendor_totals.setdefault(v, [0.0, 0.0])
+                    slot[0] += 1.0
+                    slot[1] += float(row.amount or 0.0)
+                for v, (cnt_f, tot_amt) in vendor_totals.items():
+                    by_vendor.setdefault(v, []).append({
+                        "project_id": pid,
+                        "entry_cnt": int(cnt_f),
+                        "total_cost": round(tot_amt, 2),
+                    })
 
             for vendor, entries in sorted(by_vendor.items()):
                 if len(entries) < 2:
@@ -218,29 +225,17 @@ class ProactiveAnalysisService:
                         "question": f"请跨项目核查供应商「{vendor}」在项目 {', '.join(x['project_name'] for x in overrun_projs)} 中的合同、成本台账与超支原因。",
                     })
 
-            # 2) 收入/合同规模增长或推进中，但毛利率明显下滑
-            sql_cost_rows = conn.execute(
-                f"""
-                SELECT project_id, round(sum(amount), 2) AS total_cost
-                FROM cost_and_cash_ledger
-                WHERE is_voided = 0
-                  AND entry_type IN ('实际成本', '成本')
-                  AND project_id IN ({placeholders})
-                GROUP BY project_id
-                """,
-                tuple(scoped_pids),
-            ).fetchall()
-            sql_cost_by_pid = {int(r["project_id"]): float(r["total_cost"] or 0.0) for r in sql_cost_rows}
-
+            # 2) 收入/合同规模增长或推进中，但毛利率明显下滑（统一采用核心指标引擎去重口径）
             for pid, it in proj_map.items():
                 p = it["project"]
                 m = it.get("metrics") or {}
                 contract_amt = float(m.get("contract_amount") or 0.0)
                 if contract_amt <= 0:
                     continue
-                actual_cost = max(float(m.get("actual_cost") or 0.0), sql_cost_by_pid.get(pid, 0.0))
+                eff_cost_total = round(sum(float(row.amount or 0.0) for row in eff_cost_by_pid.get(pid, [])), 2)
+                actual_cost = max(float(m.get("actual_cost") or 0.0), eff_cost_total)
                 target_mr = float(p.get("target_margin_rate") or 0.0)
-                if m.get("estimated_gross_profit_reliable") and sql_cost_by_pid.get(pid, 0.0) <= float(m.get("actual_cost") or 0.0) + 1e-6:
+                if m.get("estimated_gross_profit_reliable") and m.get("estimated_margin_rate") is not None and eff_cost_total <= float(m.get("actual_cost") or 0.0) + 1e-6:
                     est_mr = float(m.get("estimated_margin_rate") or 0.0)
                     basis_label = "可靠预计毛利率"
                 elif actual_cost > 0:
@@ -276,7 +271,7 @@ class ProactiveAnalysisService:
                 SELECT project_id, count(*) AS cnt, round(sum(amount), 2) AS amt
                 FROM invoice_trackings
                 WHERE is_voided = 0
-                  AND customer_flow_status IN ('待确认', '停滞', '已退回', '审核卡点')
+                  AND customer_flow_status IN ('待确认', '客户待入账', '客户审批中', '待付款', '未寄出', '停滞', '已退回', '审核卡点')
                   AND project_id IN ({placeholders})
                 GROUP BY project_id
                 """,
@@ -370,50 +365,29 @@ class ProactiveAnalysisService:
                         "question": f"请对比项目「{p['name']}」（ID={pid}）历次基线变更与实际成本台账，核查是否存在预算调整掩盖超支问题。",
                     })
 
-            # 5) 持续成本/工时投入但回款未同步改善
-            as_of_date = as_of or date.today()
+            # 5) 持续成本/工时投入但回款未同步改善（基于去重后的有效台账口径）
             cutoff = (as_of_date - timedelta(days=90)).isoformat()
             as_of_iso = as_of_date.isoformat()
-            recent_cost_rows = conn.execute(
-                f"""
-                SELECT project_id,
-                       count(*) AS cost_cnt,
-                       round(sum(amount), 2) AS recent_cost
-                FROM cost_and_cash_ledger
-                WHERE is_voided = 0
-                  AND entry_type IN ('实际成本', '成本')
-                  AND occurred_date >= ?
-                  AND occurred_date <= ?
-                  AND project_id IN ({placeholders})
-                GROUP BY project_id
-                """,
-                (cutoff, as_of_iso, *scoped_pids),
-            ).fetchall()
-            recent_cash_rows = conn.execute(
-                f"""
-                SELECT project_id, round(sum(amount), 2) AS recent_cash
-                FROM cost_and_cash_ledger
-                WHERE is_voided = 0
-                  AND entry_type IN ('回款到账', '回款')
-                  AND occurred_date >= ?
-                  AND occurred_date <= ?
-                  AND project_id IN ({placeholders})
-                GROUP BY project_id
-                """,
-                (cutoff, as_of_iso, *scoped_pids),
-            ).fetchall()
-            recent_cash_map = {int(r["project_id"]): float(r["recent_cash"] or 0.0) for r in recent_cash_rows}
-            for r in recent_cost_rows:
-                pid = int(r["project_id"])
-                recent_cost = float(r["recent_cost"] or 0.0)
-                recent_cash = recent_cash_map.get(pid, 0.0)
+            for pid in scoped_pids:
+                recent_cost = round(sum(
+                    float(row.amount or 0.0)
+                    for row in eff_cost_by_pid.get(pid, [])
+                    if cutoff <= (row.occurred_date or "") <= as_of_iso
+                ), 2)
+                recent_cash = round(sum(
+                    float(row.amount or 0.0)
+                    for row in eff_recv_by_pid.get(pid, [])
+                    if cutoff <= (row.occurred_date or "") <= as_of_iso
+                ), 2)
+                if recent_cost <= 0:
+                    continue
                 it = proj_map.get(pid)
                 if not it:
                     continue
                 p = it["project"]
                 m = it.get("metrics") or {}
                 overdue_amt = float((m.get("receivable") or {}).get("total_overdue_amount") or 0.0)
-                if recent_cost >= 50000 and recent_cash <= 0 and (overdue_amt > 0 or float(m.get("collection_rate_pct") or 0.0) < 40.0):
+                if recent_cost >= 50000 and recent_cash <= 0 and (overdue_amt > 0 or (m.get("collection_rate_reliable") and float(m.get("collection_rate_pct") or 0.0) < 40.0)):
                     fp_payload = {
                         "pid": pid,
                         "recent_cost": recent_cost,

@@ -123,10 +123,14 @@ def confirm_excel_import(request: Request, body: ExcelConfirmRequest):
     res = request.app.state.container.imports.confirm_import(**body.model_dump())
     try:
         proactive_res = request.app.state.container.proactive.on_import_complete(
-            batch_id=res.get("batch_id"),
+            batch_id=res.get("import_batch_id"),
             operator=body.operator,
         )
         res["proactive_scan"] = proactive_res
+    except Exception:
+        pass
+    try:
+        request.app.state.container.cases.sync_cases()
     except Exception:
         pass
     return res
