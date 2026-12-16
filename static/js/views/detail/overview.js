@@ -245,7 +245,7 @@ export function renderOverviewPerspective(container, detail, forecast, projectCa
             <thead>
               <tr>
                 <th scope="col" style="width:68px;">等级</th>
-                <th scope="col">优先处理风险与核查要点</th>
+                <th scope="col">优先处理风险</th>
                 <th scope="col" style="width:110px;text-align:right;">经营影响</th>
                 <th scope="col" style="width:140px;">责任人 / 目标日</th>
                 <th scope="col" style="width:96px;text-align:right;">操作</th>
@@ -257,7 +257,6 @@ export function renderOverviewPerspective(container, detail, forecast, projectCa
                   <td>${alertBadge(c.alert_level)}</td>
                   <td>
                     <div class="erp-warn-title"><span class="badge badge-status" style="margin-right:4px;">${esc(c.category)}</span>${esc(c.title)}</div>
-                    <div class="erp-warn-sub">核查要点：${esc(c.action_plan || c.deliverable || c.missing_evidence)}</div>
                   </td>
                   <td class="num" style="text-align:right;font-weight:600;color:${c.impact_amount > 0 ? "#cf1322" : "#595959"};">${esc(c.impact_label || "—")}</td>
                   <td>

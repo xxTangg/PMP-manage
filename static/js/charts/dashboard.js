@@ -247,7 +247,7 @@ export function renderMonthlyTrendChart(domId, trend) {
     yAxis: { type: "value", name: "万元", splitLine: { lineStyle: { type: "dashed", color: "#e2e8f0" } } },
     series: [
       {
-        name: "净现金流(回款−现金支出)",
+        name: "净现金流",
         type: "bar",
         barMaxWidth: 28,
         data: trend.map((t) => ({
@@ -255,10 +255,10 @@ export function renderMonthlyTrendChart(domId, trend) {
           itemStyle: { color: t.net_cash_flow >= 0 ? "rgba(22,163,74,0.28)" : "rgba(220,38,38,0.28)" },
         })),
       },
-      { name: "确认收入(权责)", type: "line", smooth: true, data: trend.map((t) => toWan(t.recognized_revenue)), itemStyle: { color: "#2563eb" }, lineStyle: { width: 2.5 } },
-      { name: "实际成本(权责)", type: "line", smooth: true, data: trend.map((t) => toWan(t.actual_cost)), itemStyle: { color: "#64748b" }, lineStyle: { width: 2, type: "dashed" } },
-      { name: "回款到账(现金流入)", type: "line", smooth: true, data: trend.map((t) => toWan(t.received_amount)), itemStyle: { color: "#16a34a" }, lineStyle: { width: 2.5 } },
-      { name: "现金支出(现金流出)", type: "line", smooth: true, data: trend.map((t) => toWan(t.cash_outflow)), itemStyle: { color: "#dc2626" }, lineStyle: { width: 2.5 } },
+      { name: "确认收入", type: "line", smooth: true, data: trend.map((t) => toWan(t.recognized_revenue)), itemStyle: { color: "#2563eb" }, lineStyle: { width: 2.5 } },
+      { name: "实际成本", type: "line", smooth: true, data: trend.map((t) => toWan(t.actual_cost)), itemStyle: { color: "#64748b" }, lineStyle: { width: 2, type: "dashed" } },
+      { name: "回款到账", type: "line", smooth: true, data: trend.map((t) => toWan(t.received_amount)), itemStyle: { color: "#16a34a" }, lineStyle: { width: 2.5 } },
+      { name: "现金支出", type: "line", smooth: true, data: trend.map((t) => toWan(t.cash_outflow)), itemStyle: { color: "#dc2626" }, lineStyle: { width: 2.5 } },
     ],
   });
 }
@@ -295,6 +295,87 @@ export function renderOverdueClimbingChart(domId, pf) {
         lineStyle: { width: 2.5, color: "#dc2626" },
         areaStyle: { color: "rgba(220,38,38,0.10)" },
         label: { show: true, position: "top", fontSize: 11.5, formatter: (p) => `¥${p.value}万`, color: "#991b1b" },
+      },
+    ],
+  });
+}
+
+/** 图 7：全盘商业转化漏斗（合同 → 成本 → 结算 → 收入 → 开票 → 实收 → 到期未收） */
+export function renderCommercialFunnelChart(domId, funnelData) {
+  const totalContract = Number(funnelData?.contract_amount || 0);
+  if (!funnelData || totalContract <= 0) {
+    initChart(domId, {
+      title: { text: "暂无商业转化漏斗数据", left: "center", top: "center", textStyle: { color: "#94a3b8", fontSize: 13, fontWeight: "normal" } },
+    });
+    return;
+  }
+
+  const nodes = [
+    { name: "合同总额", key: "contract_amount", color: "#64748b" },
+    { name: "实际成本", key: "actual_cost", color: "#3b82f6" },
+    { name: "审定结算", key: "approved_settlement_amount", color: "#8b5cf6" },
+    { name: "确认收入", key: "recognized_revenue", color: "#0ea5e9" },
+    { name: "已开票", key: "invoiced_amount", color: "#f59e0b" },
+    { name: "累计实收", key: "received_amount", color: "#16a34a" },
+    { name: "到期未收", key: "due_unpaid_amount", color: "#dc2626" },
+  ];
+
+  const submittedAmt = Number(funnelData.submitted_settlement_amount || 0);
+  const deductedAmt = Number(funnelData.deducted_settlement_amount || 0);
+  const overdueGe1m = Number(funnelData.overdue_ge1m_amount || 0);
+
+  initChart(domId, {
+    tooltip: {
+      trigger: "axis",
+      confine: true,
+      axisPointer: { type: "shadow" },
+      formatter: (params) => {
+        const item = params[0]?.data?.raw;
+        if (!item) return "";
+        const amt = Number(funnelData[item.key] || 0);
+        const pct = totalContract > 0 ? ((amt / totalContract) * 100).toFixed(1) : "0.0";
+        let extra = "";
+        if (item.key === "approved_settlement_amount") {
+          extra = `<br/>累计申报结算：${fmtMoney(submittedAmt)} · 审减：${fmtMoney(deductedAmt)}`;
+        } else if (item.key === "due_unpaid_amount") {
+          extra = `<br/>其中满月督办逾期：${fmtMoney(overdueGe1m)}`;
+        }
+        return `<strong>${esc(item.name)}</strong><br/>金额：<strong>${fmtMoney(amt)}</strong>（占合同额 ${pct}%）${extra}`;
+      },
+    },
+    grid: { left: 56, right: 20, top: 36, bottom: 40 },
+    xAxis: {
+      type: "category",
+      data: nodes.map((n) => n.name),
+      axisLabel: { interval: 0, fontSize: 11.5, color: "#334155" },
+    },
+    yAxis: {
+      type: "value",
+      name: "万元",
+      splitLine: { lineStyle: { type: "dashed", color: "#e2e8f0" } },
+    },
+    series: [
+      {
+        type: "bar",
+        barMaxWidth: 36,
+        data: nodes.map((n) => {
+          const rawAmt = Number(funnelData[n.key] || 0);
+          return {
+            value: toWan(rawAmt) ?? 0,
+            itemStyle: { color: n.color, borderRadius: [6, 6, 0, 0] },
+            raw: n,
+          };
+        }),
+        label: {
+          show: true,
+          position: "top",
+          fontSize: 11,
+          color: "#334155",
+          formatter: (p) => {
+            const v = Number(p.value || 0);
+            return v > 0 ? `¥${v}万` : "0";
+          },
+        },
       },
     ],
   });

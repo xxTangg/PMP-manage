@@ -1181,3 +1181,16 @@ class Database:
                 (int(report_id),),
             ).fetchone()
             return self._decode_report_row(row) if row else None
+
+    def delete_investigation_report(self, report_id: int) -> bool:
+        rid = int(report_id)
+        with self.transaction() as conn:
+            conn.execute(
+                "UPDATE investigation_reports SET parent_report_id = NULL WHERE parent_report_id = ?",
+                (rid,),
+            )
+            cur = conn.execute(
+                "DELETE FROM investigation_reports WHERE id = ?",
+                (rid,),
+            )
+            return int(cur.rowcount or 0) > 0

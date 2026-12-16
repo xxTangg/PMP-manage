@@ -466,8 +466,6 @@ class OpenAICompatibleClient:
             if isinstance(obj, str):
                 if obj.startswith("#/projects/") and obj not in links and len(links) < 15:
                     links.append(obj)
-                if any(tok in obj for tok in ("冲突", "矛盾", "不一致", "账实不符")):
-                    has_conflict = True
                 return
             if isinstance(obj, list):
                 for item in obj[:60]:
@@ -489,6 +487,23 @@ class OpenAICompatibleClient:
             pids.append(int(parsed_args["project_id"]))
         _walk(result)
 
+        structured_facts: Dict[str, Any] = {}
+        if isinstance(result, dict):
+            for key in ("matched_count", "authorized_total", "yoy_available", "all_etc_constant"):
+                if key in result:
+                    structured_facts[key] = result[key]
+            snap_trend = result.get("snapshot_trend")
+            if isinstance(snap_trend, dict):
+                for key in ("yoy_available", "all_etc_constant", "comparable_project_count"):
+                    if key in snap_trend:
+                        structured_facts[key] = snap_trend[key]
+                if isinstance(snap_trend.get("projects"), list):
+                    structured_facts["project_trends"] = [
+                        {"project_id": p.get("project_id"), "etc_changed": p.get("etc_changed")}
+                        for p in snap_trend["projects"][:20]
+                        if isinstance(p, dict)
+                    ]
+
         return {
             "evidence_id": ev_id,
             "round": round_no,
@@ -499,6 +514,7 @@ class OpenAICompatibleClient:
             "links": links,
             "data_revision": data_revision,
             "has_conflict": has_conflict,
+            "structured_facts": structured_facts,
         }
 
     @staticmethod

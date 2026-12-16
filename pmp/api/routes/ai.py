@@ -258,6 +258,14 @@ def get_report(request: Request, report_id: int):
     )
 
 
+@router.delete("/reports/{report_id}")
+def delete_report(request: Request, report_id: int):
+    ctx = resolve_access_context_from_request(request, request.app.state.container.db)
+    return request.app.state.container.ai.delete_investigation_report(
+        report_id, access_context=ctx
+    )
+
+
 @router.get("/reports/{report_id}/export")
 def export_report(
     request: Request,

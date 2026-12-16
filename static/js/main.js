@@ -6,13 +6,13 @@ import { initAnomalyDrawer, openAnomalyDrawer } from "./anomaly_drawer.js?v=3.9.
 import { initCaseDrawer } from "./case_drawer.js?v=3.9.0-pmap";
 import { initAIAssistant, refreshAIAssistantContext } from "./assistant.js?v=3.9.0-pmap";
 import { setupAIBriefingModal, setupNewProjectModal } from "./modals.js?v=3.9.0-pmap";
-import { renderDashboard } from "./views/dashboard.js?v=3.9.0-pmap";
-import { renderAIWorkbench } from "./views/ai_workbench.js?v=4.1.1";
+import { renderDashboard } from "./views/dashboard.js?v=4.2.4";
+import { renderAIWorkbench } from "./views/ai_workbench.js?v=4.2.3";
 import { renderProjectsList } from "./views/projects.js?v=3.9.9-rf";
 import { renderEntityGraphSection } from "./views/entity_graph.js?v=3.9.0-pmap";
-import { renderCasesView, syncCasesSidebarBadge } from "./views/cases.js?v=3.9.0-pmap";
+import { renderCasesView, syncCasesSidebarBadge } from "./views/cases.js?v=4.2.1";
 import { renderAnalyticsCenter } from "./views/analytics_center.js?v=3.9.0-pmap";
-import { renderProjectDetail } from "./views/detail.js?v=3.9.9-rf";
+import { renderProjectDetail } from "./views/detail.js?v=4.2.1";
 import { renderImportsView } from "./views/imports.js?v=3.9.0-pmap";
 import { renderGovernanceView } from "./views/governance.js?v=3.9.0-pmap";
 

@@ -33,6 +33,20 @@ function caseStatusBadge(status) {
   return `<span class="badge ${cls}">${esc(STATUS_LABEL_MAP[status] || status)}</span>`;
 }
 
+function buildPageList(page, totalPages) {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+  const set = new Set([1, totalPages, page - 1, page, page + 1]);
+  const sorted = [...set].filter((n) => n >= 1 && n <= totalPages).sort((a, b) => a - b);
+  const res = [];
+  for (let i = 0; i < sorted.length; i++) {
+    if (i > 0 && sorted[i] - sorted[i - 1] > 1) res.push("...");
+    res.push(sorted[i]);
+  }
+  return res;
+}
+
 export async function renderCasesView(switchView) {
   const el = document.getElementById("view-cases");
   await renderCasesWorkspace(el, {
@@ -77,6 +91,18 @@ async function renderCasesWorkspace(container, { projectId = null, projectDetail
     if (quick === "mine" && opName && !String(item.owner || "").includes(opName) && !String(item.project_manager || "").includes(opName)) return false;
     return true;
   });
+
+  const scopeKey = `${projectId || "all"}|${activeTab}|${quick}|${cat}`;
+  if (state.casesPageScopeKey !== scopeKey) {
+    state.casesPage = 1;
+    state.casesPageScopeKey = scopeKey;
+  }
+  const pageSize = Number(state.casesPageSize) || 10;
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const page = Math.min(totalPages, Math.max(1, Number(state.casesPage) || 1));
+  state.casesPage = page;
+  const pageItems = filtered.slice((page - 1) * pageSize, page * pageSize);
+  const pageList = buildPageList(page, totalPages);
 
   const projectsList = state.projectsCache || [];
   const visibleTabs = STATUS_TABS.filter((t) => t.key !== "待复核" || (counts[t.key] ?? 0) > 0 || activeTab === "待复核");
@@ -149,15 +175,15 @@ async function renderCasesWorkspace(container, { projectId = null, projectDetail
                   <th scope="col" style="width:108px;">问题编号</th>
                   ${projectId ? "" : `<th scope="col" style="width:190px;">所属项目</th>`}
                   <th scope="col" style="width:68px;">等级</th>
-                  <th scope="col">经营问题与事实摘要</th>
+                  <th scope="col">经营问题</th>
                   <th scope="col" style="width:96px;text-align:right;">经营影响</th>
                   <th scope="col" style="width:150px;">风险与跟进状态</th>
                   <th scope="col" style="width:120px;">责任人 / 目标日</th>
-                  <th scope="col" style="width:92px;text-align:right;">操作</th>
+                  <th scope="col" style="width:136px;text-align:right;">操作</th>
                 </tr>
               </thead>
               <tbody>
-                ${filtered.map((item) => `
+                ${pageItems.map((item) => `
                   <tr class="erp-warn-row" data-open-case="${item.id}">
                     <td class="num muted">${esc(item.case_no)}</td>
                     ${projectId ? "" : `
@@ -172,8 +198,6 @@ async function renderCasesWorkspace(container, { projectId = null, projectDetail
                         <span class="badge badge-status" style="margin-right:4px;">${esc(item.category)}</span>
                         ${esc(item.title)}
                       </div>
-                      <div class="erp-warn-sub">${esc(item.confirmed_fact)}</div>
-                      ${item.stage_name ? `<div class="muted" style="font-size:11.5px;margin-top:2px;">环节：${esc(item.stage_key)} ${esc(item.stage_name)}</div>` : ""}
                     </td>
                     <td class="num" style="text-align:right;font-weight:600;color:${item.impact_amount > 0 ? "#cf1322" : "#595959"};">${esc(item.impact_label || "—")}</td>
                     <td>
@@ -187,12 +211,37 @@ async function renderCasesWorkspace(container, { projectId = null, projectDetail
                       <div class="${item.is_overdue ? "text-red" : "muted"}" style="font-size:11.5px;">${esc(item.due_date || "未设目标日")}${item.is_overdue ? "（超期）" : ""}</div>
                     </td>
                     <td style="text-align:right;white-space:nowrap;">
+                      <button type="button" class="link-action" data-case-toggle-detail="${item.id}" style="margin-right:8px;">详情</button>
                       <button type="button" class="btn btn-secondary btn-sm btn-xs" data-open-case-btn="${item.id}">${primaryActionLabel(item.case_status)}</button>
+                    </td>
+                  </tr>
+                  <tr class="erp-warn-detail-row hidden" data-case-detail-box="${item.id}">
+                    <td colspan="${projectId ? 7 : 8}">
+                      <dl class="finding-body detail-flush">
+                        ${item.confirmed_fact ? `<div><dt>事实说明</dt><dd>${esc(item.confirmed_fact)}</dd></div>` : ""}
+                        ${item.stage_name ? `<div><dt>关联环节</dt><dd>${esc(item.stage_key)} ${esc(item.stage_name)}</dd></div>` : ""}
+                        ${item.missing_evidence ? `<div><dt>缺失凭据</dt><dd>${esc(item.missing_evidence)}</dd></div>` : ""}
+                        ${item.action_plan ? `<div><dt>整改措施</dt><dd>${esc(item.action_plan)}</dd></div>` : ""}
+                      </dl>
                     </td>
                   </tr>
                 `).join("")}
               </tbody>
             </table>
+          </div>
+          <div class="detail-panel-body" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;border-top:1px solid #f0f0f0;padding-top:10px;padding-bottom:10px;">
+            <span class="muted" style="font-size:12px;">共 ${filtered.length} 条 · 第 ${page} / ${totalPages} 页</span>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <select class="compact-select" id="cases-page-size" aria-label="每页显示条数">
+                ${[10, 20, 50].map((sz) => `<option value="${sz}" ${sz === pageSize ? "selected" : ""}>${sz} 条/页</option>`).join("")}
+              </select>
+              <button type="button" class="btn btn-ghost btn-sm btn-xs" data-case-page="${page - 1}" ${page <= 1 ? "disabled" : ""}>上一页</button>
+              ${pageList.map((p) => (p === "..."
+                ? `<span class="muted" style="padding:0 4px;">…</span>`
+                : `<button type="button" class="btn ${p === page ? "btn-primary" : "btn-ghost"} btn-sm btn-xs" data-case-page="${p}">${p}</button>`
+              )).join("")}
+              <button type="button" class="btn btn-ghost btn-sm btn-xs" data-case-page="${page + 1}" ${page >= totalPages ? "disabled" : ""}>下一页</button>
+            </div>
           </div>
         ` : `
           <div class="detail-panel-body">
@@ -203,23 +252,40 @@ async function renderCasesWorkspace(container, { projectId = null, projectDetail
     </div>
   `;
 
+  const rerender = () => renderCasesWorkspace(container, { projectId, projectDetail, switchView, onMutate, openCrudDrawer });
+
   container.querySelectorAll("[data-case-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.casesStatusTab = btn.dataset.caseTab;
-      renderCasesWorkspace(container, { projectId, projectDetail, switchView, onMutate });
+      rerender();
     });
   });
 
   container.querySelectorAll("[data-case-quick]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.casesQuickFilter = btn.dataset.caseQuick;
-      renderCasesWorkspace(container, { projectId, projectDetail, switchView, onMutate });
+      rerender();
     });
   });
 
   container.querySelector("#cases-cat-select")?.addEventListener("change", (e) => {
     state.casesCategoryFilter = e.target.value;
-    renderCasesWorkspace(container, { projectId, projectDetail, switchView, onMutate });
+    rerender();
+  });
+
+  container.querySelector("#cases-page-size")?.addEventListener("change", (e) => {
+    state.casesPageSize = Number(e.target.value) || 10;
+    state.casesPage = 1;
+    rerender();
+  });
+
+  container.querySelectorAll("[data-case-page]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const next = Number(btn.dataset.casePage);
+      if (!next || next < 1 || next > totalPages || next === page) return;
+      state.casesPage = next;
+      rerender();
+    });
   });
 
   const formWrap = container.querySelector("#new-case-form-wrap");
@@ -262,9 +328,20 @@ async function renderCasesWorkspace(container, { projectId = null, projectDetail
     });
   });
 
+  container.querySelectorAll("[data-case-toggle-detail]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const cid = btn.dataset.caseToggleDetail;
+      const box = container.querySelector(`[data-case-detail-box="${CSS.escape(cid)}"]`);
+      if (!box) return;
+      const hidden = box.classList.toggle("hidden");
+      btn.textContent = hidden ? "详情" : "收起";
+    });
+  });
+
   container.querySelectorAll("[data-open-case], [data-open-case-btn]").forEach((el) => {
     el.addEventListener("click", (e) => {
-      if (e.target.closest("[data-case-goto-proj]")) return;
+      if (e.target.closest("[data-case-goto-proj], [data-case-toggle-detail]")) return;
       e.stopPropagation();
       const cid = Number(el.dataset.openCaseBtn || el.dataset.openCase);
       openCaseDrawer(cid, { onUpdated: onMutate });

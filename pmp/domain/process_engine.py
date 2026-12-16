@@ -14,6 +14,7 @@ from pmp.domain.ontology import (
     validate_rule_ast,
 )
 from pmp.domain.ontology_projection import condition_matches, milestone_scope, project_objects, same_scope
+from pmp.domain.process_lineage import evaluate_process_progression, should_guard_false_completion
 from pmp.domain.rules import _parse_date
 
 
@@ -580,6 +581,8 @@ def evaluate_project_process(project, baseline, ledgers, changes, settlement, sc
             state = "blocked"
         elif "unverified" in failed:
             state = "unverified"
+        elif should_guard_false_completion(code, graph.rows):
+            state = "waiting"
         elif s["proof"]:
             state = "completed"
         elif s["eligible"] and s["has_output"]:
@@ -595,6 +598,9 @@ def evaluate_project_process(project, baseline, ledgers, changes, settlement, sc
     attention = next((s for s in collection if s["state"] == "inverted"), None) or next(
         (s for s in collection if s["state"] in ("blocked", "rule")), None
     ) or next((s for s in collection if s["state"] in ("unverified", "ready")), collection[0])
+    progression = evaluate_process_progression(graph.rows, schedule, receivable, inversions)
+    latest_activity = (progression.get("latest_stage") or {}).get("primary_activity")
+    current_stage = stages.get(latest_activity) or attention
     process_ids = [p["modelId"] for p in ontology.processes]
     business_objects = [item for item in graph.instances.values() if item["source"]["table"] != "ontology_rules"]
     business_ids = {item["id"] for item in business_objects}
@@ -608,7 +614,8 @@ def evaluate_project_process(project, baseline, ledgers, changes, settlement, sc
     return {
         "ontology": list(ontology.models.values()), "as_of_date": as_of.isoformat(),
         "processes": [{"id": key, "name": ontology.models[key]["name"], "version": ontology.models[key]["version"]}
-                      for key in process_ids], "stages": collection, "current_stage": attention,
+                      for key in process_ids], "stages": collection, "current_stage": current_stage,
+        "progression": progression,
         "prerequisite_missing_count": sum(s["missing_count"] for s in collection),
         "inversions": inversions, "evidence_gaps": gaps, "sla_alerts": sla_alerts, "rule_alerts": rule_alerts,
         "routes": routes, "handoffs": handoffs, "impact_chains": chains,

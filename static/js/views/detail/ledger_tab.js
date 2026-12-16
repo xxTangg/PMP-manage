@@ -180,12 +180,24 @@ export function renderLedgerTab(container, detail, reload, switchView, onJumpSta
               }).join("") : `<tr><td colspan="6" class="muted" style="text-align:center;padding:16px;">暂无分项成本基线数据</td></tr>`}
               ${unexplainedEtcGap > 0 ? `
                 <tr style="background:#fffbe6;">
-                  <td><strong>未来剩余成本（ETC）引起的预计超支差额</strong><div class="erp-warn-sub">已发生科目超支 ${fmtMoney(explainedOverrun)}，其余 ${fmtMoney(unexplainedEtcGap)} 来自未来待发生工作量估计，需按任务与分包承诺复核，不归入已超支科目。</div></td>
+                  <td><strong>未来剩余成本（ETC）引起的预计超支差额</strong></td>
                   <td class="num" style="text-align:right;">—</td>
                   <td class="num" style="text-align:right;">${etcCost == null ? "待估算" : fmtMoney(etcCost)}</td>
                   <td class="num text-red" style="text-align:right;font-weight:600;">+${fmtMoney(unexplainedEtcGap)}</td>
                   <td class="num" style="text-align:right;">预测口径</td>
-                  <td style="text-align:right;"><button type="button" class="link-action" id="btn-open-cost-case">关联问题</button></td>
+                  <td style="text-align:right;white-space:nowrap;">
+                    <button type="button" class="link-action" id="btn-open-etc-gap-detail">详情</button>
+                    <button type="button" class="link-action" id="btn-open-cost-case">关联问题</button>
+                  </td>
+                </tr>
+                <tr class="erp-warn-detail-row hidden" id="row-etc-gap-detail">
+                  <td colspan="6">
+                    <dl class="finding-body detail-flush">
+                      <div><dt>已发生科目超支</dt><dd>${fmtMoney(explainedOverrun)}</dd></div>
+                      <div><dt>ETC 预测差额</dt><dd>${fmtMoney(unexplainedEtcGap)}</dd></div>
+                      <div><dt>口径说明</dt><dd>其余 ${fmtMoney(unexplainedEtcGap)} 来自未来待发生工作量估计，需按任务与分包承诺复核，不归入已超支科目。</dd></div>
+                    </dl>
+                  </td>
                 </tr>
               ` : ""}
             </tbody>
@@ -371,6 +383,14 @@ export function renderLedgerTab(container, detail, reload, switchView, onJumpSta
     } catch { /* ignore */ }
     return false;
   };
+
+  container.querySelector("#btn-open-etc-gap-detail")?.addEventListener("click", (e) => {
+    const btn = e.currentTarget;
+    const row = container.querySelector("#row-etc-gap-detail");
+    if (!row) return;
+    const hidden = row.classList.toggle("hidden");
+    btn.textContent = hidden ? "详情" : "收起";
+  });
 
   container.querySelector("#btn-open-cost-case")?.addEventListener("click", async () => {
     const ok = await openLinkedCase("成本");

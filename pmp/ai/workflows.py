@@ -11,6 +11,7 @@ import time
 from datetime import date, timedelta
 from typing import Any, Dict, Iterator, List, Optional
 
+from pmp.ai.analysis_skills import AnalysisSkillRegistry
 from pmp.ai.client import AIServiceError, OpenAICompatibleClient
 from pmp.ai.deterministic_qa import (
     answer_question_deterministically,
@@ -19,25 +20,13 @@ from pmp.ai.deterministic_qa import (
 from pmp.ai.investigation_tools import InvestigationToolRegistry
 from pmp.ai.prompts import (
     ANOMALY_ADVICE_SYSTEM,
-    ASSISTANT_QA_SYSTEM,
     CLUE_EXTRACTION_SYSTEM,
     CONTEXTUAL_TRIAGE_SYSTEM,
-    DEEP_INVESTIGATION_SYSTEM,
     EXECUTIVE_BRIEFING_SYSTEM,
-    INVESTIGATION_PLANNER_SYSTEM,
-    INVESTIGATION_SUPPLEMENT_FINAL_SYSTEM,
-    INVESTIGATION_SYNTHESIS_REPORT_SYSTEM,
-    INVESTIGATION_SYNTHESIS_SHORT_SYSTEM,
     RULE_COMPILER_SYSTEM,
     SETTLEMENT_REVIEW_SYSTEM,
+    SKILL_ANALYSIS_SYSTEM,
     TREND_FORECAST_SYSTEM,
-)
-from pmp.ai.query_planner import (
-    QueryPlanExecutor,
-    build_compact_planning_context,
-    build_evidence_context_packet,
-    run_scope_preflight,
-    validate_query_plan,
 )
 from pmp.ai.report_verifier import verify_investigation_report
 from pmp.ai.tools import AIToolRegistry
@@ -114,6 +103,7 @@ class AIWorkflows:
         self.cases = cases
         self.tools = AIToolRegistry(queries, graph_kg=graph_kg, cases=cases)
         self.investigation_tools = InvestigationToolRegistry(queries, graph_kg=graph_kg, cases=cases)
+        self.skills = AnalysisSkillRegistry(queries, cases=cases, investigation_tools=self.investigation_tools)
         self._cancel_registry: Dict[str, threading.Event] = {}
         self._cancel_lock = threading.Lock()
         self._idempotency_lock = threading.Lock()
@@ -176,8 +166,8 @@ class AIWorkflows:
             "provider": "deepseek" if self.client.enabled else "deterministic_rules",
             "model": self.client.config.model if self.client.enabled else "确定性规则引擎",
             "mode": "llm" if self.client.enabled else "deterministic_rules",
-            "tool_count": len(self.investigation_tools.tool_schemas()),
-            "investigation_tool_count": len(self.investigation_tools.tool_schemas()),
+            "tool_count": len(self.skills.tool_schemas()),
+            "investigation_tool_count": len(self.skills.tool_schemas()),
             "hint": (
                 f"已接入真实 DeepSeek 模型：{self.client.config.model}"
                 if self.client.enabled
@@ -333,7 +323,7 @@ class AIWorkflows:
             return answer_question_deterministically(q_text, self.tools, self.queries, access_context=access_context)
 
         msgs: List[Dict[str, Any]] = [
-            {"role": "system", "content": f"今天日期：{date.today().isoformat()}。\n" + ASSISTANT_QA_SYSTEM}
+            {"role": "system", "content": f"今天日期：{date.today().isoformat()}。\n" + SKILL_ANALYSIS_SYSTEM}
         ]
         for h in (history or [])[-6:]:
             role = h.get("role")
@@ -344,8 +334,8 @@ class AIWorkflows:
 
         res = self.client.chat_with_tools(
             msgs,
-            self.investigation_tools.tool_schemas(),
-            lambda name, args: self.investigation_tools.execute(name, args, access_context=access_context),
+            self.skills.tool_schemas(),
+            lambda name, args: self.skills.execute(name, args, access_context=access_context),
             temperature=0.2,
             max_rounds=5,
         )
@@ -374,7 +364,7 @@ class AIWorkflows:
         response_mode: str = "auto",
         is_followup: bool = False,
     ) -> Iterator[str]:
-        """以标准 SSE 格式执行 Plan-and-Execute 自主深度经营调查（预检 + 查询规划 + 批量取证 + 最多1次补查 + 核验 + 成本统计）。"""
+        """以标准 SSE 格式执行基于参数化业务 Skill + 原生 Function Calling 的深度经营调查。"""
         q_text = (question or "").strip()
         if not q_text:
             raise ValueError("请输入您想深入调查的经营问题。")
@@ -391,7 +381,7 @@ class AIWorkflows:
             if access_context and hasattr(access_context, "to_dict")
             else "full"
         )
-        allowed_ids = self.investigation_tools._allowed_project_ids(access_context)
+        allowed_ids = self.skills._allowed_ids(access_context)
         inv_id = f"inv-{int(time.time() * 1000)}"
         idem_key = self._idem_key("investigate", request_id, str(actor))
         if idem_key:
@@ -403,147 +393,12 @@ class AIWorkflows:
                 return
             if not acquired and cached is not None:
                 yield _sse({"type": "meta", "mode": cached.get("mode", "llm"), "model": cached.get("model", ""), "investigation_id": cached.get("investigation_id", inv_id), "idempotent_replay": True})
-                if cached.get("scope_preflight"):
-                    yield _sse({"type": "preflight", "preflight": cached["scope_preflight"]})
                 if cached.get("content"):
                     yield _sse({"type": "content", "delta": cached["content"]})
                 if cached.get("verification"):
                     yield _sse({"type": "verification", **cached["verification"]})
                 yield _sse({"type": "done", **cached, "idempotent_replay": True})
                 return
-
-        # 第一步：数据与范围预检（绝不外调大模型，不扩大分析范围）
-        preflight = run_scope_preflight(
-            q_text,
-            self.queries,
-            self.investigation_tools,
-            access_context=access_context,
-            scope_override=scope_override,
-            is_followup=is_followup,
-        )
-        preflight_summary = {
-            "scope_label": preflight["scope_label"],
-            "locked_filters": preflight["locked_filters"],
-            "matched_project_count": preflight["matched_project_count"],
-            "authorized_total_projects": preflight["authorized_total_projects"],
-            "snapshot_coverage": preflight["snapshot_coverage"],
-            "capabilities": preflight["capabilities"],
-            "should_short_circuit": preflight["should_short_circuit"],
-            "alternative_actions": preflight["alternative_actions"],
-        }
-
-        if preflight["should_short_circuit"]:
-            short_answer = preflight["short_circuit_answer"]
-            pre_ev = [{
-                "evidence_id": "E1",
-                "round": 1,
-                "tool": "scope_preflight",
-                "summary": f"范围预检：{preflight['scope_label']} 在当前权限下匹配 0 个项目",
-                "project_ids": [],
-                "key_numbers": [0, preflight["authorized_total_projects"]],
-                "links": [],
-                "data_revision": src_ver["data_revision"],
-                "has_conflict": False,
-                "structured_facts": {
-                    "matched_project_count": 0,
-                    "authorized_total_projects": preflight["authorized_total_projects"],
-                },
-            }]
-            pre_logs = [{
-                "round": 1,
-                "step_id": "PREFLIGHT",
-                "purpose": "数据与权限范围预检",
-                "tool": "scope_preflight",
-                "sanitized_args": {"locked_filters": preflight["locked_filters"]},
-                "summary": pre_ev[0]["summary"],
-                "row_count": 0,
-                "evidence_ids": ["E1"],
-                "data_revision": src_ver["data_revision"],
-                "elapsed_ms": int((time.monotonic() - t0) * 1000),
-                "status": "ok",
-            }]
-            yield _sse({
-                "type": "meta",
-                "mode": "preflight",
-                "architecture": "plan_and_execute",
-                "model": "确定性范围预检（0 次模型调用）",
-                "max_rounds": 0,
-                "max_llm_calls": 0,
-                "source_revision": src_ver["data_revision"],
-                "source_fingerprint": src_ver["source_fingerprint"],
-                "investigation_id": inv_id,
-            })
-            yield _sse({"type": "preflight", "preflight": preflight_summary})
-            yield _sse({
-                "type": "tool_result",
-                "round": 1,
-                "tool": "scope_preflight",
-                "ok": True,
-                "summary": pre_ev[0]["summary"],
-                "row_count": 0,
-                "elapsed_ms": int((time.monotonic() - t0) * 1000),
-                "evidence_id": "E1",
-            })
-            yield _sse({"type": "content", "delta": short_answer})
-            verification = verify_investigation_report(
-                short_answer,
-                round_logs=pre_logs,
-                evidence_index=pre_ev,
-                early_stop_reason="preflight_zero_sample",
-                allowed_project_ids=allowed_ids,
-            )
-            yield _sse({"type": "verification", **verification})
-            latency_ms = int((time.monotonic() - t0) * 1000)
-            zero_usage = ExecutionBudget(max_llm_calls=0).summary(
-                stop_reason="preflight_zero_sample",
-                total_latency_ms=latency_ms,
-            )
-            try:
-                self.queries.db.record_investigation_audit(
-                    investigation_id=inv_id,
-                    user_id=actor,
-                    role=role,
-                    data_revision=int(src_ver["data_revision"]),
-                    source_fingerprint=str(src_ver["source_fingerprint"]),
-                    round_no=0,
-                    tool_name="scope_preflight",
-                    sanitized_args={"question_len": len(q_text), "scope": scope_desc[:200], "usage_stats": zero_usage},
-                    status="preflight_zero_sample",
-                    elapsed_ms=float(latency_ms),
-                )
-            except Exception:
-                pass
-            done_pre = {
-                "type": "done",
-                "mode": "preflight",
-                "architecture": "plan_and_execute",
-                "model": "确定性范围预检（0 次模型调用）",
-                "latency_ms": latency_ms,
-                "rounds_used": 0,
-                "tool_calls_used": [],
-                "total_tool_calls": 0,
-                "hit_round_limit": False,
-                "early_stop_reason": "preflight_zero_sample",
-                "source_revision": src_ver["data_revision"],
-                "source_fingerprint": src_ver["source_fingerprint"],
-                "investigation_id": inv_id,
-                "round_logs": pre_logs,
-                "evidence_index": pre_ev,
-                "charts": [],
-                "graph_paths": [],
-                "verification": verification,
-                "findings": verification.get("findings") or [],
-                "scope_preflight": preflight_summary,
-                "plan_summary": None,
-                "supplement_reason": "",
-                "coverage_summary": verification.get("coverage_summary") or {},
-                "alternative_actions": preflight["alternative_actions"],
-                "usage_stats": zero_usage,
-                "content": short_answer,
-            }
-            self._idem_finish(idem_key, done_pre)
-            yield _sse(done_pre)
-            return
 
         if not self.client.enabled:
             yield _sse({
@@ -554,9 +409,8 @@ class AIWorkflows:
                 "source_revision": src_ver["data_revision"],
                 "source_fingerprint": src_ver["source_fingerprint"],
                 "investigation_id": inv_id,
-                "offline_notice": "未配置外部大模型 API Key，当前由确定性规则引擎基于本地实时台账作答，不执行开放式多轮 SQL/Cypher 探索。",
+                "offline_notice": "未配置外部大模型 API Key，当前由确定性规则引擎基于本地实时台账作答，不执行开放式多轮工具调用。",
             })
-            yield _sse({"type": "preflight", "preflight": preflight_summary})
             yield _sse({"type": "step_start", "round": 1, "max_rounds": 1})
             res = answer_question_deterministically(q_text, self.tools, self.queries, access_context=access_context)
             yield _sse({
@@ -620,6 +474,7 @@ class AIWorkflows:
             done_offline = {
                 "type": "done",
                 "mode": "deterministic_rules",
+                "architecture": "skill_tool_calling",
                 "model": res.get("model") or "确定性规则引擎",
                 "latency_ms": latency_ms,
                 "rounds_used": 1,
@@ -636,7 +491,7 @@ class AIWorkflows:
                 "graph_paths": [],
                 "verification": verification,
                 "findings": verification.get("findings") or [],
-                "scope_preflight": preflight_summary,
+                "scope_preflight": {},
                 "usage_stats": offline_usage,
                 "content": res["content"],
             }
@@ -644,16 +499,12 @@ class AIWorkflows:
             yield _sse(done_offline)
             return
 
-        # 在线 Plan-and-Execute 主链路：2~3 次模型调用（规划 -> 批量执行 -> 总结[可选1次补查后总结]）
-        llm_calls_cap = max(1, min(5, int(max_llm_calls or 3)))
-        tool_calls_cap = max(1, min(60, int(max_tool_calls or 24)))
-        timeout_cap = max(10.0, float(max_total_timeout_sec or 120.0))
-        budget = ExecutionBudget(
-            max_llm_calls=llm_calls_cap,
-            max_tool_calls=tool_calls_cap,
-            max_total_timeout_sec=timeout_cap,
-            started_at=t0,
-        )
+        # 在线参数化 Skill + 原生 Function Calling 主链路
+        rounds_cap = max(1, min(8, int(max_rounds or 6)))
+        if max_rounds == 12:
+            rounds_cap = 6
+        tool_calls_cap = max(1, min(24, int(max_tool_calls or 16)))
+        timeout_cap = max(15.0, float(max_total_timeout_sec or 90.0))
 
         reg_ev = threading.Event()
         with self._cancel_lock:
@@ -671,370 +522,96 @@ class AIWorkflows:
         yield _sse({
             "type": "meta",
             "mode": "llm",
-            "architecture": "plan_and_execute",
+            "architecture": "skill_tool_calling",
             "model": self.client.config.model,
-            "max_rounds": llm_calls_cap,
-            "max_llm_calls": llm_calls_cap,
+            "max_rounds": rounds_cap,
+            "max_llm_calls": rounds_cap + 1,
             "source_revision": src_ver["data_revision"],
             "source_fingerprint": src_ver["source_fingerprint"],
             "investigation_id": inv_id,
         })
-        yield _sse({"type": "preflight", "preflight": preflight_summary})
+
+        msgs: List[Dict[str, Any]] = [
+            {"role": "system", "content": f"今天日期：{date.today().isoformat()}。\n" + SKILL_ANALYSIS_SYSTEM}
+        ]
+        for h in (history or [])[-4:]:
+            h_role = h.get("role")
+            h_content = str(h.get("content") or "").strip()
+            if h_role in {"user", "assistant"} and h_content:
+                msgs.append({"role": h_role, "content": h_content[:1500]})
+        user_msg = q_text
+        if str(scope_override or "").strip().lower() == "all":
+            user_msg += "\n（补充说明：用户要求查看当前权限范围内的全部可见项目，不要额外限定业务分类。）"
+        msgs.append({"role": "user", "content": user_msg})
 
         done_meta: Dict[str, Any] = {}
         err_text = ""
         final_content = ""
-        reasoning_parts: List[str] = []
-        plan_summary: Dict[str, Any] = {}
-        supplement_reason = ""
-        early_stop_reason = ""
-        executor = QueryPlanExecutor(
-            self.investigation_tools,
-            access_context=access_context,
-            budget=budget,
-            cancel_event=_combined_cancel,
-            source_version_checker=lambda: self.queries.db.get_source_version()["data_revision"],
-        )
-
-        def _call_llm_with_budget(
-            stage: str,
-            msgs: List[Dict[str, Any]],
-            *,
-            temperature: float = 0.2,
-            response_format: Optional[Dict[str, Any]] = None,
-            for_final_answer: bool = False,
-            tool_result_chars: int = 0,
-            retry_msgs: Optional[List[Dict[str, Any]]] = None,
-        ) -> tuple[Optional[Dict[str, Any]], str]:
-            allowed, b_reason = budget.can_make_call(for_final_answer=for_final_answer)
-            if not allowed:
-                return None, b_reason
-            t_req = time.monotonic()
-            try:
-                res = self.client.chat_messages_with_meta(
-                    msgs,
-                    temperature=temperature,
-                    response_format=response_format,
-                    timeout_sec=min(float(self.client.config.timeout_sec), max(5.0, budget.remaining_sec())),
-                )
-                budget.record_call(
-                    stage=stage,
-                    model=str(res.get("model") or self.client.config.model),
-                    raw_usage=res.get("usage"),
-                    latency_ms=int(res.get("latency_ms") or 0),
-                    tool_result_chars=tool_result_chars,
-                    is_retry=False,
-                    finish_reason=str(res.get("finish_reason") or ""),
-                )
-                return res, ""
-            except AIServiceError as exc:
-                # 失败记录不混淆为预算耗尽；若仍有剩余额度，允许释放补查预留并保底重试 1 次
-                budget.record_call(
-                    stage=f"{stage}_failed",
-                    model=self.client.config.model,
-                    raw_usage=None,
-                    latency_ms=int((time.monotonic() - t_req) * 1000),
-                    tool_result_chars=tool_result_chars,
-                    is_retry=False,
-                    finish_reason="error",
-                )
-                retry_ok, _ = budget.can_make_call(for_final_answer=True)
-                if not retry_ok:
-                    raise exc
-                if budget.remaining_sec() > 2.5:
-                    time.sleep(min(0.5, budget.remaining_sec() - 2.0))
-                t_retry = time.monotonic()
-                try:
-                    res_retry = self.client.chat_messages_with_meta(
-                        retry_msgs or msgs,
-                        temperature=temperature,
-                        response_format=response_format,
-                        timeout_sec=min(float(self.client.config.timeout_sec), max(5.0, budget.remaining_sec())),
-                    )
-                    budget.record_call(
-                        stage=f"{stage}_retry",
-                        model=str(res_retry.get("model") or self.client.config.model),
-                        raw_usage=res_retry.get("usage"),
-                        latency_ms=int(res_retry.get("latency_ms") or 0),
-                        tool_result_chars=tool_result_chars,
-                        is_retry=True,
-                        finish_reason=str(res_retry.get("finish_reason") or ""),
-                    )
-                    return res_retry, ""
-                except AIServiceError as retry_exc:
-                    budget.record_call(
-                        stage=f"{stage}_retry_failed",
-                        model=self.client.config.model,
-                        raw_usage=None,
-                        latency_ms=int((time.monotonic() - t_retry) * 1000),
-                        tool_result_chars=tool_result_chars,
-                        is_retry=True,
-                        finish_reason="error",
-                    )
-                    raise retry_exc from exc
+        last_round_logs: List[Dict[str, Any]] = []
+        last_evidence_index: List[Dict[str, Any]] = []
+        last_charts: List[Dict[str, Any]] = []
+        last_graph_paths: List[Dict[str, Any]] = []
+        last_tools_used: List[str] = []
 
         try:
-            allowed_tool_names = {t["function"]["name"] for t in self.investigation_tools.tool_schemas()}
-            graph_enabled = bool(self.graph_kg and self.graph_kg.client.enabled)
+            stream_iter = self.client.chat_with_tools_stream(
+                msgs,
+                self.skills.tool_schemas(),
+                lambda name, args: self.skills.execute(name, args, access_context=access_context),
+                temperature=0.2,
+                max_rounds=rounds_cap,
+                max_tool_calls=tool_calls_cap,
+                max_total_timeout_sec=timeout_cap,
+                step_summarizer=self.skills.summarize_step,
+                cancel_event=_combined_cancel,
+                source_version_checker=lambda: self.queries.db.get_source_version()["data_revision"],
+            )
+            for ev in stream_iter:
+                etype = ev.get("type")
+                if etype == "content" and ev.get("delta"):
+                    final_content += str(ev["delta"])
+                    yield _sse(ev)
+                elif etype == "done":
+                    last_round_logs = list(ev.get("round_logs") or [])
+                    last_evidence_index = list(ev.get("evidence_index") or [])
+                    last_charts = list(ev.get("charts") or [])
+                    last_graph_paths = list(ev.get("graph_paths") or [])
+                    last_tools_used = list(ev.get("tool_calls_used") or [])
+                    early_stop = str(ev.get("early_stop_reason") or "")
+                    data_changed = bool(ev.get("data_version_changed", False))
 
-            # 第 1 次模型调用：制定结构化查询计划
-            plan_context = build_compact_planning_context(
-                q_text,
-                preflight,
-                self.investigation_tools,
-                history=history,
-                graph_enabled=graph_enabled,
-            )
-            plan_res, plan_block_reason = _call_llm_with_budget(
-                "plan",
-                [
-                    {"role": "system", "content": f"今天日期：{date.today().isoformat()}。\n" + INVESTIGATION_PLANNER_SYSTEM},
-                    {"role": "user", "content": plan_context},
-                ],
-                temperature=0.1,
-                response_format={"type": "json_object"},
-                for_final_answer=False,
-            )
-            if plan_res is None:
-                early_stop_reason = plan_block_reason or "hit_llm_call_budget"
-                plan_raw = ""
-            else:
-                if plan_res.get("reasoning_content"):
-                    reasoning_parts.append(str(plan_res["reasoning_content"]))
-                    yield _sse({"type": "reasoning", "round": 1, "delta": plan_res["reasoning_content"]})
-                plan_raw = str(plan_res.get("content") or "")
+                    verification = verify_investigation_report(
+                        final_content,
+                        round_logs=last_round_logs,
+                        evidence_index=last_evidence_index,
+                        charts=last_charts,
+                        graph_paths=last_graph_paths,
+                        early_stop_reason=early_stop,
+                        data_version_changed=data_changed,
+                        allowed_project_ids=allowed_ids,
+                    )
+                    yield _sse({"type": "verification", **verification})
 
-            plan, plan_warnings = validate_query_plan(
-                plan_raw,
-                preflight,
-                allowed_tools=allowed_tool_names,
-                max_steps=min(12, tool_calls_cap),
-                response_mode=response_mode,
-            )
-            plan_summary = {
-                "intent_summary": plan["intent_summary"],
-                "answer_style": plan["answer_style"],
-                "step_count": len(plan["steps"]),
-                "fallback_plan": bool(plan.get("fallback_plan")),
-                "steps": [
-                    {
-                        "step_id": s["step_id"],
-                        "batch": s["batch"],
-                        "tool": s["tool"],
-                        "purpose": s["purpose"],
-                        "condition": s["condition"],
+                    done_meta = {
+                        **ev,
+                        "type": "done",
+                        "mode": "llm",
+                        "architecture": "skill_tool_calling",
+                        "source_revision": src_ver["data_revision"],
+                        "source_fingerprint": src_ver["source_fingerprint"],
+                        "investigation_id": inv_id,
+                        "verification": verification,
+                        "findings": verification.get("findings") or [],
+                        "scope_preflight": {},
+                        "plan_summary": None,
+                        "supplement_reason": "",
+                        "coverage_summary": verification.get("coverage_summary") or {},
+                        "alternative_actions": [],
+                        "content": final_content,
                     }
-                    for s in plan["steps"]
-                ],
-            }
-            yield _sse({"type": "plan", "plan": plan_summary, "warnings": plan_warnings})
-            for pw in plan_warnings:
-                yield _sse({"type": "warning", "code": "PLAN_ADJUSTED", "message": pw})
-
-            # 后端批量执行查询计划
-            for ev in executor.execute_plan(plan, preflight, round_offset=1, max_rounds_display=llm_calls_cap):
-                yield _sse(ev)
-            if executor.early_stop_reason:
-                early_stop_reason = executor.early_stop_reason
-
-            # 第 2 次模型调用：基于压缩证据包总结（或请求最多 1 次针对性补查）
-            ev_packet = build_evidence_context_packet(
-                q_text,
-                preflight,
-                executor.evidence_store,
-                executor.evidence_index,
-                max_chars=14000,
-                early_stop_reason=early_stop_reason,
-            )
-            can_supplement = (not early_stop_reason) and (len(budget.calls) + 2 <= llm_calls_cap)
-            sys_synth = (
-                INVESTIGATION_SYNTHESIS_SHORT_SYSTEM
-                if plan["answer_style"] == "short"
-                else (INVESTIGATION_SYNTHESIS_REPORT_SYSTEM if can_supplement else INVESTIGATION_SUPPLEMENT_FINAL_SYSTEM)
-            )
-            retry_sys = (
-                INVESTIGATION_SYNTHESIS_SHORT_SYSTEM
-                if plan["answer_style"] == "short"
-                else INVESTIGATION_SUPPLEMENT_FINAL_SYSTEM
-            )
-            synth_llm_error = ""
-            try:
-                synth_res, synth_block_reason = _call_llm_with_budget(
-                    "summarize",
-                    [
-                        {"role": "system", "content": f"今天日期：{date.today().isoformat()}。\n" + sys_synth},
-                        {"role": "user", "content": ev_packet},
-                    ],
-                    temperature=0.2,
-                    for_final_answer=not can_supplement,
-                    tool_result_chars=budget.tool_result_chars_total,
-                    retry_msgs=[
-                        {"role": "system", "content": f"今天日期：{date.today().isoformat()}。\n" + retry_sys},
-                        {"role": "user", "content": ev_packet},
-                    ],
-                )
-            except AIServiceError as llm_exc:
-                if not executor.evidence_index:
-                    raise
-                synth_res = None
-                synth_block_reason = "llm_error_partial"
-                synth_llm_error = str(llm_exc)
-                yield _sse({"type": "warning", "code": "LLM_SYNTHESIS_FAILED", "message": f"总结阶段调用失败，已保留已查证证据：{synth_llm_error}"})
-
-            if synth_res is None:
-                early_stop_reason = early_stop_reason or synth_block_reason or "hit_llm_call_budget"
-            else:
-                if synth_res.get("reasoning_content"):
-                    reasoning_parts.append(str(synth_res["reasoning_content"]))
-                    yield _sse({"type": "reasoning", "round": 2, "delta": synth_res["reasoning_content"]})
-                synth_text = str(synth_res.get("content") or "").strip()
-
-                # 检查是否触发唯一一次针对性补查（仅当未消耗重试且仍有 1 次终局预算）
-                still_can_supplement = (not early_stop_reason) and (len(budget.calls) + 1 <= llm_calls_cap)
-                sup_obj = _extract_json_object(synth_text) if (synth_text.startswith("{") or '"action"' in synth_text[:80]) else None
-                if (
-                    sup_obj
-                    and sup_obj.get("action") == "supplement"
-                    and isinstance(sup_obj.get("steps"), list)
-                    and sup_obj["steps"]
-                    and still_can_supplement
-                ):
-                    supplement_reason = str(sup_obj.get("reason") or sup_obj.get("conflict_or_gap") or "补充关键证据").strip()[:200]
-                    sup_plan, sup_warnings = validate_query_plan(
-                        json.dumps({"intent_summary": supplement_reason, "answer_style": plan["answer_style"], "steps": sup_obj["steps"]}),
-                        preflight,
-                        allowed_tools=allowed_tool_names,
-                        max_steps=4,
-                        response_mode=plan["answer_style"],
-                    )
-                    for st in sup_plan["steps"]:
-                        st["batch"] = "SUPPLEMENT"
-                    yield _sse({
-                        "type": "supplement",
-                        "reason": supplement_reason,
-                        "conflict_or_gap": str(sup_obj.get("conflict_or_gap") or "")[:200],
-                        "steps": [
-                            {"step_id": s["step_id"], "tool": s["tool"], "purpose": s["purpose"]}
-                            for s in sup_plan["steps"]
-                        ],
-                    })
-                    for pw in sup_warnings:
-                        yield _sse({"type": "warning", "code": "SUPPLEMENT_PLAN_ADJUSTED", "message": pw})
-
-                    for ev in executor.execute_plan(sup_plan, preflight, round_offset=2, max_rounds_display=llm_calls_cap):
-                        yield _sse(ev)
-                    if executor.early_stop_reason:
-                        early_stop_reason = executor.early_stop_reason
-
-                    # 第 3 次（终局）模型调用：补查后输出最终结论，严禁继续查数
-                    sup_packet = build_evidence_context_packet(
-                        q_text,
-                        preflight,
-                        executor.evidence_store,
-                        executor.evidence_index,
-                        max_chars=14000,
-                        supplement_focus={
-                            "reason": supplement_reason,
-                            "conflict_or_gap": str(sup_obj.get("conflict_or_gap") or ""),
-                        },
-                        early_stop_reason=early_stop_reason,
-                    )
-                    try:
-                        final_res, final_block_reason = _call_llm_with_budget(
-                            "supplement_final",
-                            [
-                                {"role": "system", "content": f"今天日期：{date.today().isoformat()}。\n" + INVESTIGATION_SUPPLEMENT_FINAL_SYSTEM},
-                                {"role": "user", "content": sup_packet},
-                            ],
-                            temperature=0.2,
-                            for_final_answer=True,
-                            tool_result_chars=budget.tool_result_chars_total,
-                        )
-                    except AIServiceError as llm_exc:
-                        if not executor.evidence_index:
-                            raise
-                        final_res = None
-                        final_block_reason = "llm_error_partial"
-                        synth_llm_error = str(llm_exc)
-                        yield _sse({"type": "warning", "code": "LLM_SYNTHESIS_FAILED", "message": f"补查总结调用失败，已保留已查证证据：{synth_llm_error}"})
-                    if final_res is None:
-                        early_stop_reason = early_stop_reason or final_block_reason or "hit_llm_call_budget"
-                    else:
-                        if final_res.get("reasoning_content"):
-                            reasoning_parts.append(str(final_res["reasoning_content"]))
-                            yield _sse({"type": "reasoning", "round": 3, "delta": final_res["reasoning_content"]})
-                        final_content = str(final_res.get("content") or "").strip()
-                elif sup_obj and sup_obj.get("action") == "supplement":
-                    # 预算已不允许补查，不自动重启调查，输出已有事实与缺口
-                    early_stop_reason = early_stop_reason or "hit_llm_call_budget"
+                    yield _sse(done_meta)
                 else:
-                    final_content = synth_text
-
-            if not final_content:
-                # 预算耗尽/超时/模型异常场景：保留已有证据和未核实缺口，不伪造结论
-                lines = [
-                    "### 1. 调查范围与停止边界",
-                    f"- 锁定范围：{preflight['scope_label']}（匹配 {preflight['matched_project_count']} 个项目），停止原因：`{early_stop_reason or 'budget_exhausted'}`。",
-                ]
-                if synth_llm_error:
-                    lines.append(f"- 总结生成异常：{synth_llm_error}")
-                lines.extend([
-                    "",
-                    "### 2. 已收集的部分证据与待核实缺口",
-                ])
-                if executor.evidence_index:
-                    for ev in executor.evidence_index:
-                        lines.append(f"- [{ev['evidence_id']}] {ev['summary']}")
-                else:
-                    lines.append("- 当前预算内未取得底层工具证据，请缩小问题范围后重试。")
-                final_content = "\n".join(lines)
-
-            yield _sse({"type": "content", "delta": final_content})
-
-            verification = verify_investigation_report(
-                final_content,
-                round_logs=executor.round_logs,
-                evidence_index=executor.evidence_index,
-                charts=executor.charts,
-                graph_paths=executor.graph_paths,
-                early_stop_reason=early_stop_reason,
-                data_version_changed=executor.data_version_changed,
-                allowed_project_ids=allowed_ids,
-            )
-            yield _sse({"type": "verification", **verification})
-
-            latency_ms = int((time.monotonic() - t0) * 1000)
-            stop_label = early_stop_reason or "natural_finish"
-            usage_stats = budget.summary(stop_reason=stop_label, total_latency_ms=latency_ms)
-            done_meta = {
-                "type": "done",
-                "mode": "llm",
-                "architecture": "plan_and_execute",
-                "model": budget.calls[-1].model if budget.calls else self.client.config.model,
-                "latency_ms": latency_ms,
-                "rounds_used": len(budget.calls),
-                "tool_calls_used": list(dict.fromkeys(executor.tools_used)),
-                "total_tool_calls": budget.tool_calls_count,
-                "hit_round_limit": stop_label in ("hit_llm_call_budget", "hit_input_token_budget", "hit_output_token_budget"),
-                "early_stop_reason": early_stop_reason,
-                "data_version_changed": executor.data_version_changed,
-                "source_revision": src_ver["data_revision"],
-                "source_fingerprint": src_ver["source_fingerprint"],
-                "investigation_id": inv_id,
-                "round_logs": executor.round_logs,
-                "evidence_index": executor.evidence_index,
-                "charts": executor.charts,
-                "graph_paths": executor.graph_paths,
-                "verification": verification,
-                "findings": verification.get("findings") or [],
-                "scope_preflight": preflight_summary,
-                "plan_summary": plan_summary,
-                "supplement_reason": supplement_reason,
-                "coverage_summary": verification.get("coverage_summary") or {},
-                "alternative_actions": preflight.get("alternative_actions") or [],
-                "usage_stats": usage_stats,
-            }
-            yield _sse(done_meta)
+                    yield _sse(ev)
         except Exception as exc:
             err_text = str(exc)
             yield _sse({"type": "error", "message": err_text})
@@ -1042,27 +619,28 @@ class AIWorkflows:
             done_meta = {
                 "type": "done",
                 "mode": "llm",
-                "architecture": "plan_and_execute",
+                "architecture": "skill_tool_calling",
                 "model": self.client.config.model,
                 "latency_ms": latency_ms,
-                "rounds_used": len(budget.calls),
-                "tool_calls_used": list(dict.fromkeys(executor.tools_used)),
-                "total_tool_calls": budget.tool_calls_count,
+                "rounds_used": 0,
+                "tool_calls_used": last_tools_used,
+                "total_tool_calls": len(last_round_logs),
                 "hit_round_limit": False,
                 "early_stop_reason": "error",
                 "source_revision": src_ver["data_revision"],
                 "source_fingerprint": src_ver["source_fingerprint"],
                 "investigation_id": inv_id,
-                "round_logs": executor.round_logs,
-                "evidence_index": executor.evidence_index,
-                "charts": executor.charts,
-                "graph_paths": executor.graph_paths,
+                "round_logs": last_round_logs,
+                "evidence_index": last_evidence_index,
+                "charts": last_charts,
+                "graph_paths": last_graph_paths,
                 "verification": {},
                 "findings": [],
-                "scope_preflight": preflight_summary,
-                "plan_summary": plan_summary,
-                "supplement_reason": supplement_reason,
-                "usage_stats": budget.summary(stop_reason="error", total_latency_ms=latency_ms),
+                "scope_preflight": {},
+                "usage_stats": ExecutionBudget(max_llm_calls=rounds_cap + 1).summary(
+                    stop_reason="error",
+                    total_latency_ms=latency_ms,
+                ),
             }
             yield _sse(done_meta)
         finally:
@@ -1080,7 +658,7 @@ class AIWorkflows:
                     data_revision=int(src_ver["data_revision"]),
                     source_fingerprint=str(src_ver["source_fingerprint"]),
                     round_no=int(done_meta.get("rounds_used") or 0),
-                    tool_name=",".join((done_meta.get("tool_calls_used") or [])[:6]) or "plan_and_execute",
+                    tool_name=",".join((done_meta.get("tool_calls_used") or [])[:6]) or "skill_tool_calling",
                     sanitized_args={
                         "question_len": len(q_text),
                         "scope": scope_desc[:160],
@@ -1323,6 +901,20 @@ class AIWorkflows:
         rep["data_drifted"] = int(rep.get("data_revision") or 0) != int(cur_ver["data_revision"])
         return rep
 
+    def delete_investigation_report(
+        self,
+        report_id: int,
+        *,
+        access_context: Optional[Any] = None,
+    ) -> Dict[str, Any]:
+        rid = int(report_id)
+        rep = self.queries.db.get_investigation_report(rid)
+        if not rep:
+            raise ValueError(f"未找到调查报告 #{rid}。")
+        self._assert_report_access(rep, access_context)
+        deleted = self.queries.db.delete_investigation_report(rid)
+        return {"ok": bool(deleted), "deleted_id": rid}
+
     def export_investigation_report(
         self,
         report_id: int,
@@ -1394,17 +986,19 @@ class AIWorkflows:
                     f"当前最新 data_revision={rep['current_data_revision']}，请重新核实受影响指标。\n"
                 )
 
-            # 追问仅传递选中发现、相关证据摘要与数据版本，不携带整份历史报告
+            # 追问携带原报告结论摘录与关键证据摘要，避免重复全量扫库且精准承接上下文
             ev_briefs = [
                 f"[{ev.get('evidence_id')}] {ev.get('summary')}"
                 for ev in (rep.get("evidence_index") or [])
                 if not relevant_eids or ev.get("evidence_id") in relevant_eids
             ][:6]
             ev_ctx = ("相关原证据：" + "；".join(ev_briefs)) if ev_briefs else ""
+            report_excerpt = (rep.get("markdown_content") or "").strip()[:1200]
+            assistant_ctx_parts = [p for p in [report_excerpt, ev_ctx[:600]] if p]
             followup_prompt = f"{drift_note}{finding_ctx}基于原报告《{rep['title']}》继续追问：{q_text}"
             history = [{"role": "user", "content": rep["question"]}]
-            if ev_ctx:
-                history.append({"role": "assistant", "content": ev_ctx[:1000]})
+            if assistant_ctx_parts:
+                history.append({"role": "assistant", "content": "\n\n".join(assistant_ctx_parts)})
             res = self.run_deep_investigation(
                 followup_prompt,
                 history=history,

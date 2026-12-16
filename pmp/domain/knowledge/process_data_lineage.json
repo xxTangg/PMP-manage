@@ -1,0 +1,386 @@
+{
+  "version": "1.0.0",
+  "description": "数据中心 9 张在线台账表与项目管理流程节点的声明式血缘字典（用于正向锚定最新节点、向前倒推前置缺失、向后推演后续步骤及拦截假完成）。",
+  "sheets": [
+    { "sheet_name": "项目经营总表", "tables": ["projects", "baseline_plans", "settlement_and_closeout"], "role": "项目基础档案、立项/合同状态、预测ETC与验收关闭主表" },
+    { "sheet_name": "成本预算与实际", "tables": ["baseline_plans", "cost_and_cash_ledger"], "role": "11项标准成本预算基线、分期成本计划与科目归集" },
+    { "sheet_name": "关键里程碑计划", "tables": ["baseline_plans"], "role": "关键里程碑节点、计划日期与实际完成状态" },
+    { "sheet_name": "回款计划与实收", "tables": ["baseline_plans", "cost_and_cash_ledger"], "role": "合同回款节点、计划应收日期与回款覆核状态" },
+    { "sheet_name": "合同与补充协议", "tables": ["contracts"], "role": "主合同、补充协议及分包采购合同台账" },
+    { "sheet_name": "人工成本分摊", "tables": ["labor_allocations", "timesheet_entries"], "role": "月度人员工时、分摊金额及双签报送状态" },
+    { "sheet_name": "发票流转台账", "tables": ["invoice_trackings"], "role": "发票开具、客户流转状态与经办跟进" },
+    { "sheet_name": "过程结算台账", "tables": ["process_settlements", "settlement_and_closeout"], "role": "阶段过程结算申报、审定、审减与终审决算" },
+    { "sheet_name": "收支明细流水", "tables": ["cost_and_cash_ledger"], "role": "实际成本、收入确认、开票、回款、现金支出与分包借款流水" }
+  ],
+  "false_completion_guards": {
+    "PM.01.08": {
+      "label": "仅项目状态为「已终止」时允许标记立项终止完成",
+      "rule": { "table": "projects", "field": "status", "op": "eq", "value": "已终止" }
+    },
+    "PM.01.14": {
+      "label": "仅项目状态为「已终止」时允许标记立项未通过终止完成",
+      "rule": { "table": "projects", "field": "status", "op": "eq", "value": "已终止" }
+    },
+    "PM.09.08": {
+      "label": "仅项目已关闭或存在关闭日期时允许标记异常关闭审批完成",
+      "rule": {
+        "any_of": [
+          { "table": "projects", "field": "status", "op": "eq", "value": "已关闭" },
+          { "table": "settlement_and_closeout", "field": "closed_at", "op": "non_empty" }
+        ]
+      }
+    },
+    "PM.09.09": {
+      "label": "仅项目已关闭或存在关闭日期时允许标记关闭后封存完成",
+      "rule": {
+        "any_of": [
+          { "table": "projects", "field": "status", "op": "eq", "value": "已关闭" },
+          { "table": "settlement_and_closeout", "field": "closed_at", "op": "non_empty" }
+        ]
+      }
+    }
+  },
+  "mainline_stages": [
+    {
+      "order": 1,
+      "stage_id": "S01",
+      "name": "商机与投标",
+      "primary_activity": "PM.01.01",
+      "owner_role": "销售经理",
+      "sheet_name": "项目经营总表",
+      "evidence_rules": {
+        "any_of": [
+          { "table": "projects", "field": "opportunity_code", "op": "non_empty", "sheet_name": "项目经营总表", "label": "商机编号" },
+          { "table": "projects", "field": "bid_budget", "op": "gt_zero", "sheet_name": "项目经营总表", "label": "投标预算" }
+        ]
+      },
+      "required_checks": [],
+      "next_deliverables": ["商机编号", "投标预算与目标毛利测算"]
+    },
+    {
+      "order": 2,
+      "stage_id": "S02",
+      "name": "正式立项与建项",
+      "primary_activity": "PM.01.07",
+      "related_activities": ["PM.01.04", "PM.01.07", "PM.01.09", "PM.01.10", "PM.01.11", "PM.01.12", "PM.01.13"],
+      "owner_role": "项目经理 / 项目管理部",
+      "sheet_name": "项目经营总表",
+      "evidence_rules": {
+        "all_of": [
+          { "table": "projects", "field": "project_code", "op": "non_empty", "sheet_name": "项目经营总表", "label": "项目编号" },
+          {
+            "any_of": [
+              { "table": "projects", "field": "formal_initiation_date", "op": "non_empty", "date_field": "formal_initiation_date", "sheet_name": "项目经营总表", "label": "正式立项日期" },
+              { "table": "projects", "field": "status", "op": "neq", "value": "商机筹备", "sheet_name": "项目经营总表", "label": "项目状态已正式立项" }
+            ]
+          }
+        ]
+      },
+      "required_checks": [
+        {
+          "id": "formal_initiation_date",
+          "label": "正式立项日期",
+          "sheet_name": "项目经营总表",
+          "table": "projects",
+          "field": "formal_initiation_date",
+          "op": "non_empty",
+          "missing_reason": "缺少正式立项日期（影响立项与开工先后序核验）"
+        }
+      ],
+      "next_deliverables": ["正式项目编号", "正式立项日期与立项依据"]
+    },
+    {
+      "order": 3,
+      "stage_id": "S03",
+      "name": "主合同签订",
+      "primary_activity": "PM.01.15",
+      "related_activities": ["PM.01.03", "PM.01.15"],
+      "owner_role": "销售经理 / 企管法务部",
+      "sheet_name": "合同与补充协议",
+      "evidence_rules": {
+        "any_of": [
+          {
+            "table": "contracts",
+            "where": { "contract_type": "主合同" },
+            "any_fields": ["signed_date", "effective_date"],
+            "op": "non_empty",
+            "date_field": "signed_date",
+            "sheet_name": "合同与补充协议",
+            "label": "主合同签订/生效记录"
+          },
+          { "table": "projects", "field": "contract_signed_date", "op": "non_empty", "date_field": "contract_signed_date", "sheet_name": "项目经营总表", "label": "主合同签订日期" }
+        ]
+      },
+      "required_checks": [
+        {
+          "id": "main_contract_row",
+          "label": "合同台账主合同记录",
+          "sheet_name": "合同与补充协议",
+          "table": "contracts",
+          "where": { "contract_type": "主合同" },
+          "field": "contract_no",
+          "op": "non_empty",
+          "missing_reason": "合同与补充协议台账缺少主合同明细记录"
+        }
+      ],
+      "next_deliverables": ["主合同编号与签订/生效日期", "合同付款条款摘要"]
+    },
+    {
+      "order": 4,
+      "stage_id": "S04",
+      "name": "基线与计划下达",
+      "primary_activity": "PM.03.01",
+      "owner_role": "项目经理",
+      "sheet_name": "成本预算与实际",
+      "evidence_rules": {
+        "all_of": [
+          { "table": "baseline_plans", "field": "total_target_cost", "op": "gt_zero", "date_field": "business_date", "sheet_name": "成本预算与实际", "label": "目标成本基线" },
+          {
+            "any_of": [
+              { "table": "baseline_plans", "field": "milestones", "op": "json_non_empty", "sheet_name": "关键里程碑计划", "label": "关键里程碑计划" },
+              { "table": "baseline_plans", "field": "payment_plan", "op": "json_non_empty", "sheet_name": "回款计划与实收", "label": "回款计划节点" }
+            ]
+          }
+        ]
+      },
+      "required_checks": [
+        {
+          "id": "milestones_plan",
+          "label": "关键里程碑计划",
+          "sheet_name": "关键里程碑计划",
+          "table": "baseline_plans",
+          "field": "milestones",
+          "op": "json_non_empty",
+          "missing_reason": "缺少关键里程碑计划节点"
+        },
+        {
+          "id": "payment_plan",
+          "label": "回款计划节点",
+          "sheet_name": "回款计划与实收",
+          "table": "baseline_plans",
+          "field": "payment_plan",
+          "op": "json_non_empty",
+          "missing_reason": "缺少合同回款计划节点"
+        }
+      ],
+      "next_deliverables": ["11项标准成本预算基线", "关键里程碑计划", "合同回款节点计划"]
+    },
+    {
+      "order": 5,
+      "stage_id": "S05",
+      "name": "执行与成本/工时归集",
+      "primary_activity": "PM.06.03",
+      "owner_role": "项目经理 / 财资部",
+      "sheet_name": "收支明细流水",
+      "evidence_rules": {
+        "any_of": [
+          {
+            "table": "cost_and_cash_ledger",
+            "where": { "entry_type": ["实际成本", "现金支出"] },
+            "field": "amount",
+            "op": "gt_zero",
+            "date_field": "occurred_date",
+            "sheet_name": "收支明细流水",
+            "label": "实际成本/现金支出流水"
+          },
+          { "table": "labor_allocations", "field": "allocated_amount", "op": "gt_zero", "date_field": "allocation_month", "sheet_name": "人工成本分摊", "label": "月度人工成本分摊" },
+          { "table": "timesheet_entries", "field": "hours", "op": "gt_zero", "date_field": "work_date", "sheet_name": "人工成本分摊", "label": "工时填报记录" }
+        ]
+      },
+      "required_checks": [
+        {
+          "id": "cost_ledger_exists",
+          "label": "实际成本流水归集",
+          "sheet_name": "收支明细流水",
+          "table": "cost_and_cash_ledger",
+          "where": { "entry_type": "实际成本" },
+          "field": "amount",
+          "op": "gt_zero",
+          "missing_reason": "已有执行推进但缺少实际成本流水归集"
+        },
+        {
+          "id": "labor_dual_signed",
+          "label": "人工成本分摊双签",
+          "sheet_name": "人工成本分摊",
+          "table": "labor_allocations",
+          "field": "dual_signed",
+          "op": "all_true",
+          "when_table_non_empty": "labor_allocations",
+          "missing_reason": "存在尚未完成双签确认的人工成本分摊记录"
+        }
+      ],
+      "next_deliverables": ["实际成本/现金支出明细", "月度工时审核与人工双签分摊"]
+    },
+    {
+      "order": 6,
+      "stage_id": "S06",
+      "name": "过程结算 / 预验收",
+      "primary_activity": "PM.08.01",
+      "related_activities": ["PM.08.01", "PM.08.02"],
+      "owner_role": "项目经理",
+      "sheet_name": "过程结算台账",
+      "evidence_rules": {
+        "any_of": [
+          {
+            "table": "process_settlements",
+            "any_fields": ["submitted_amount", "approved_amount"],
+            "op": "gt_zero",
+            "date_field": "settlement_date",
+            "sheet_name": "过程结算台账",
+            "label": "过程结算申报/审定记录"
+          },
+          { "table": "settlement_and_closeout", "field": "pre_acceptance_date", "op": "non_empty", "date_field": "pre_acceptance_date", "sheet_name": "项目经营总表", "label": "内部预验收日期" }
+        ]
+      },
+      "required_checks": [
+        {
+          "id": "process_settlement_record",
+          "label": "过程结算台账记录",
+          "sheet_name": "过程结算台账",
+          "table": "process_settlements",
+          "any_fields": ["submitted_amount", "approved_amount"],
+          "op": "gt_zero",
+          "missing_reason": "已进入确收/开票/回款阶段，但过程结算台账为空（缺过程结算依据）"
+        }
+      ],
+      "next_deliverables": ["过程结算申报与审定记录", "内部预验收记录"]
+    },
+    {
+      "order": 7,
+      "stage_id": "S07",
+      "name": "确收、开票与回款",
+      "primary_activity": "PM.08.06",
+      "related_activities": ["PM.06.05", "PM.08.05", "PM.08.06", "PM.08.07", "PM.08.08", "PM.08.09"],
+      "owner_role": "财资部 / 销售经理",
+      "sheet_name": "发票流转台账",
+      "evidence_rules": {
+        "any_of": [
+          {
+            "table": "cost_and_cash_ledger",
+            "where": { "entry_type": ["收入确认", "确认收入", "回款到账", "回款", "开票记录"] },
+            "field": "amount",
+            "op": "gt_zero",
+            "date_field": "occurred_date",
+            "sheet_name": "收支明细流水",
+            "label": "收入确认/开票/回款流水"
+          },
+          { "table": "invoice_trackings", "field": "amount", "op": "gt_zero", "date_field": "invoice_date", "sheet_name": "发票流转台账", "label": "发票流转台账记录" }
+        ]
+      },
+      "required_checks": [
+        {
+          "id": "revenue_recognized",
+          "label": "收入确认流水",
+          "sheet_name": "收支明细流水",
+          "table": "cost_and_cash_ledger",
+          "where": { "entry_type": ["收入确认", "确认收入"] },
+          "field": "amount",
+          "op": "gt_zero",
+          "missing_reason": "已有开票/回款或后续阶段推进，但缺少收入确认流水（存在未确权存货敞口）"
+        },
+        {
+          "id": "invoice_tracking_record",
+          "label": "发票流转台账",
+          "sheet_name": "发票流转台账",
+          "table": "invoice_trackings",
+          "field": "amount",
+          "op": "gt_zero",
+          "missing_reason": "缺少发票流转追踪台账记录"
+        }
+      ],
+      "next_deliverables": ["收入确认流水", "发票流转追踪台账", "回款到账与节点核销"]
+    },
+    {
+      "order": 8,
+      "stage_id": "S08",
+      "name": "竣工终验",
+      "primary_activity": "PM.08.04",
+      "related_activities": ["PM.08.03", "PM.08.04"],
+      "owner_role": "项目经理 / 客户",
+      "sheet_name": "项目经营总表",
+      "evidence_rules": {
+        "any_of": [
+          { "table": "settlement_and_closeout", "field": "final_acceptance_date", "op": "non_empty", "date_field": "final_acceptance_date", "sheet_name": "项目经营总表", "label": "竣工终验日期" },
+          { "table": "settlement_and_closeout", "field": "final_acceptance_status", "op": "in", "value": ["已完成", "已通过"], "sheet_name": "项目经营总表", "label": "终验通过状态" },
+          { "table": "projects", "field": "status", "op": "in", "value": ["决算中", "已关闭"], "sheet_name": "项目经营总表", "label": "项目进入决算/关闭状态" }
+        ]
+      },
+      "required_checks": [],
+      "next_deliverables": ["客户终验签认单与终验日期", "终验阶段收入确认"]
+    },
+    {
+      "order": 9,
+      "stage_id": "S09",
+      "name": "竣工决算",
+      "primary_activity": "PM.09.01",
+      "related_activities": ["PM.09.01", "PM.09.02", "PM.09.03", "PM.09.04", "PM.09.05"],
+      "owner_role": "经营管理部 / 财资部",
+      "sheet_name": "过程结算台账",
+      "evidence_rules": {
+        "any_of": [
+          { "table": "settlement_and_closeout", "field": "settlement_completed_date", "op": "non_empty", "date_field": "settlement_completed_date", "sheet_name": "过程结算台账", "label": "决算完成日期" },
+          { "table": "settlement_and_closeout", "field": "settlement_status", "op": "in", "value": ["已完成", "已通过"], "sheet_name": "过程结算台账", "label": "决算完成状态" },
+          { "table": "settlement_and_closeout", "field": "final_cost", "op": "gt_zero", "sheet_name": "过程结算台账", "label": "决算终审成本" }
+        ]
+      },
+      "required_checks": [],
+      "next_deliverables": ["项目决算终审收入/成本/利润", "业财核对确认"]
+    },
+    {
+      "order": 10,
+      "stage_id": "S10",
+      "name": "归档与项目关闭",
+      "primary_activity": "PM.09.06",
+      "owner_role": "项目经理 / 项目管理部",
+      "sheet_name": "项目经营总表",
+      "evidence_rules": {
+        "any_of": [
+          { "table": "settlement_and_closeout", "field": "closed_at", "op": "non_empty", "date_field": "closed_at", "sheet_name": "项目经营总表", "label": "项目关闭日期" },
+          { "table": "settlement_and_closeout", "field": "archive_completed", "op": "eq", "value": true, "sheet_name": "项目经营总表", "label": "资料归档完成标识" },
+          { "table": "projects", "field": "status", "op": "eq", "value": "已关闭", "sheet_name": "项目经营总表", "label": "项目已关闭状态" }
+        ]
+      },
+      "required_checks": [],
+      "next_deliverables": ["归档检查清单完成", "应收结清或异常关闭专项审批", "项目关闭与人员释放"]
+    }
+  ],
+  "bypass_tracks": [
+    {
+      "track_id": "B_CHANGE",
+      "name": "变更审批与基线升版",
+      "primary_activity": "PM.02.01",
+      "sheet_name": "成本预算与实际",
+      "evidence_rules": {
+        "any_of": [
+          { "table": "change_and_risk_records", "where": { "record_type": ["重大变更", "一般变更", "重要变更", "变更申请"] }, "field": "title", "op": "non_empty", "date_field": "occurred_date", "sheet_name": "项目经营总表", "label": "变更审批记录" },
+          { "table": "baseline_plans", "field": "version", "op": "gt_one", "sheet_name": "成本预算与实际", "label": "基线已升版" },
+          { "table": "contracts", "where": { "contract_type": "补充协议" }, "field": "contract_no", "op": "non_empty", "date_field": "signed_date", "sheet_name": "合同与补充协议", "label": "合同补充协议" }
+        ]
+      }
+    },
+    {
+      "track_id": "B_SUBCONTRACT",
+      "name": "分包与采购履约",
+      "primary_activity": "PM.04.01",
+      "sheet_name": "合同与补充协议",
+      "evidence_rules": {
+        "any_of": [
+          { "table": "contracts", "where": { "contract_type": ["分包合同", "采购合同"] }, "field": "contract_no", "op": "non_empty", "date_field": "signed_date", "sheet_name": "合同与补充协议", "label": "分包/采购合同" },
+          { "table": "cost_and_cash_ledger", "where": { "entry_type": ["分包借款", "借款冲抵"] }, "field": "amount", "op": "gt_zero", "date_field": "occurred_date", "sheet_name": "收支明细流水", "label": "分包借款/冲抵流水" }
+        ]
+      }
+    },
+    {
+      "track_id": "B_SPECIAL",
+      "name": "专项管控与突发事件",
+      "primary_activity": "PM.10.05",
+      "sheet_name": "项目经营总表",
+      "evidence_rules": {
+        "any_of": [
+          { "table": "projects", "field": "is_confidential", "op": "eq", "value": true, "sheet_name": "项目经营总表", "label": "涉密项目标识" },
+          { "table": "change_and_risk_records", "where": { "record_type": ["突发事件", "重大突发事件"] }, "field": "title", "op": "non_empty", "date_field": "occurred_date", "sheet_name": "项目经营总表", "label": "突发事件记录" }
+        ]
+      }
+    }
+  ]
+}

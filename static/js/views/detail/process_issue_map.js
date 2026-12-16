@@ -163,7 +163,8 @@ export function renderProcessIssueWorkspace(container, detail, onOpenAttribution
   const firstWarning = warnings[0] || null;
   const presetStageKey =
     state.workflowSelection?.projectId === detail.project?.id ? state.workflowSelection?.activity || "" : "";
-  const fallbackStageKey = presetStageKey || firstWarning?.stageKey || lifecycle.current_stage?.key || lifecycle.stages?.[0]?.key || "";
+  const fallbackStageKey =
+    presetStageKey || lifecycle.progression?.latest_stage?.primary_activity || firstWarning?.stageKey || lifecycle.current_stage?.key || lifecycle.stages?.[0]?.key || "";
   const fallbackStage = stages.get(fallbackStageKey) || lifecycle.stages?.[0] || null;
 
   const uiState = {
@@ -171,6 +172,7 @@ export function renderProcessIssueWorkspace(container, detail, onOpenAttribution
       (presetStageKey && warnings.find((w) => w.stageKey === presetStageKey)?.id) || firstWarning?.id || null,
     activeStageKey: fallbackStage?.key || "",
     showAllWarnings: false,
+    expandedWarningIds: new Set(),
   };
 
   function getSelectedWarning() {
@@ -256,7 +258,7 @@ export function renderProcessIssueWorkspace(container, detail, onOpenAttribution
                   <th scope="col" style="width:44px;text-align:center;">序号</th>
                   <th scope="col" style="width:68px;">等级</th>
                   <th scope="col" style="width:86px;">风险类别</th>
-                  <th scope="col">预警事项与事实摘要</th>
+                  <th scope="col">预警事项</th>
                   <th scope="col" style="width:120px;">关联环节</th>
                   <th scope="col" style="width:96px;text-align:right;">影响</th>
                   <th scope="col" style="width:100px;">责任角色/人</th>
@@ -266,7 +268,12 @@ export function renderProcessIssueWorkspace(container, detail, onOpenAttribution
               <tbody>
                 ${shownWarnings.map((w, idx) => {
                   const isSelected = w.id === uiState.selectedWarningId;
+                  const isExpanded = uiState.expandedWarningIds.has(w.id);
                   const km = KIND_META[w.kind] || KIND_META.operating;
+                  const clause = w.finding?.policy_clause || w.issueChain?.policy_clause || "";
+                  const supervision = w.finding?.supervision_level ? ` · ${w.finding.supervision_level}` : "";
+                  const sourceRefs = w.finding?.source_refs?.length ? w.finding.source_refs : (w.issueChain?.source_refs || []);
+                  const verifyActions = w.finding?.verify_actions?.length ? w.finding.verify_actions : (w.issueChain?.verify_actions || []);
                   return `
                     <tr class="erp-warn-row ${isSelected ? "is-selected" : ""}" data-warn-select="${esc(w.id)}">
                       <td style="text-align:center;" class="num muted">${idx + 1}</td>
@@ -274,28 +281,26 @@ export function renderProcessIssueWorkspace(container, detail, onOpenAttribution
                       <td><span class="badge ${km.badgeCls}">${km.label}</span></td>
                       <td>
                         <div class="erp-warn-title">${esc(w.title)}</div>
-                        <div class="erp-warn-sub">${esc(w.summary)}</div>
                       </td>
                       <td>${w.stageName ? esc(w.stageName) : `<span class="muted">—</span>`}</td>
                       <td class="num" style="text-align:right;font-weight:600;color:${w.impactText ? "#cf1322" : "#8c8c8c"};">${w.impactText ? esc(w.impactText) : "—"}</td>
                       <td>${w.owner ? esc(w.owner) : `<span class="muted">待核定</span>`}</td>
                       <td style="text-align:right;white-space:nowrap;">
+                        <button type="button" class="link-action" data-warn-open-detail="${esc(w.id)}">${isExpanded ? "收起" : "详情"}</button>
                         <button type="button" class="link-action" data-warn-focus="${esc(w.id)}">${isSelected ? "已定位" : "定位流程"}</button>
-                        ${w.finding ? ` <button type="button" class="link-action" data-warn-toggle-detail="${esc(w.id)}">依据</button>` : ""}
                       </td>
                     </tr>
-                    ${w.finding ? `
-                      <tr class="erp-warn-detail-row hidden" data-warn-detail-box="${esc(w.id)}">
-                        <td colspan="8">
-                          <dl class="finding-body detail-flush">
-                            ${w.finding.calculation_basis ? `<div><dt>计算依据</dt><dd>${esc(w.finding.calculation_basis)}</dd></div>` : ""}
-                            ${w.finding.policy_clause ? `<div><dt>制度条款</dt><dd>${esc(w.finding.policy_clause)}${w.finding.supervision_level ? ` · ${esc(w.finding.supervision_level)}` : ""}</dd></div>` : ""}
-                            ${w.finding.source_refs?.length ? `<div><dt>数据来源</dt><dd>${esc(w.finding.source_refs.join("；"))}</dd></div>` : ""}
-                            ${w.finding.verify_actions?.length ? `<div><dt>核查动作</dt><dd>${esc(w.finding.verify_actions.join("；"))}</dd></div>` : ""}
-                          </dl>
-                        </td>
-                      </tr>
-                    ` : ""}`;
+                    <tr class="erp-warn-detail-row ${isExpanded ? "" : "hidden"}" data-warn-detail-box="${esc(w.id)}">
+                      <td colspan="8">
+                        <dl class="finding-body detail-flush">
+                          ${w.summary ? `<div><dt>事实说明</dt><dd>${esc(w.summary)}</dd></div>` : ""}
+                          ${w.finding?.calculation_basis ? `<div><dt>计算依据</dt><dd>${esc(w.finding.calculation_basis)}</dd></div>` : ""}
+                          ${clause ? `<div><dt>制度条款</dt><dd>${esc(clause + supervision)}</dd></div>` : ""}
+                          ${sourceRefs.length ? `<div><dt>数据来源</dt><dd>${esc(sourceRefs.join("；"))}</dd></div>` : ""}
+                          ${verifyActions.length ? `<div><dt>核查动作</dt><dd>${esc(verifyActions.join("；"))}</dd></div>` : ""}
+                        </dl>
+                      </td>
+                    </tr>`;
                 }).join("")}
               </tbody>
             </table>
@@ -329,12 +334,19 @@ export function renderProcessIssueWorkspace(container, detail, onOpenAttribution
       </section>
     `;
 
-    warnSlot.querySelectorAll("[data-warn-toggle-detail]").forEach((btn) => {
+    warnSlot.querySelectorAll("[data-warn-open-detail]").forEach((btn) => {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
-        const id = btn.dataset.warnToggleDetail;
+        const id = btn.dataset.warnOpenDetail;
         const box = warnSlot.querySelector(`[data-warn-detail-box="${CSS.escape(id)}"]`);
-        if (box) box.classList.toggle("hidden");
+        if (!box) return;
+        const hidden = box.classList.toggle("hidden");
+        if (hidden) {
+          uiState.expandedWarningIds.delete(id);
+        } else {
+          uiState.expandedWarningIds.add(id);
+        }
+        btn.textContent = hidden ? "详情" : "收起";
       });
     });
 
@@ -385,9 +397,11 @@ export function renderProcessIssueWorkspace(container, detail, onOpenAttribution
   syncGraphFocus(false);
 
   return {
-    focusStage(stageKey) {
+    focusStage(stageKey, scroll = true) {
       focusActivity(stageKey);
-      container.querySelector("#card-process-issue-graph")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (scroll) {
+        container.querySelector("#card-process-issue-graph")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
     },
   };
 }

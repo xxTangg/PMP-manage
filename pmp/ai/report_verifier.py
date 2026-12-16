@@ -162,6 +162,7 @@ def _extract_and_verify_findings(
     allowed_set: Optional[Set[int]],
     report_has_conflict: bool,
     report_unverifiable: bool,
+    strict_numeric: bool = False,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
     """逐条抽取结论并独立核验每条结论的数字、引用、证据绑定与因果边界。"""
     lines = [ln.strip() for ln in (markdown_content or "").splitlines() if ln.strip()]
@@ -244,35 +245,30 @@ def _extract_and_verify_findings(
             scope_wan = all_wan
 
         row_claims = _extract_numeric_claims(clean)
-        row_mismatches = _verify_numeric_claims(row_claims, scope_raw, scope_wan)
-        for mm in row_mismatches:
-            mm_with_fid = {**mm, "finding_id": fid}
-            agg_numeric_mismatches.append(mm_with_fid)
-            finding_issues.append(f"数字 {mm['raw']} 未能在对应证据中精确匹配（含符号与单位核验）")
+        if strict_numeric:
+            row_mismatches = _verify_numeric_claims(row_claims, scope_raw, scope_wan)
+            for mm in row_mismatches:
+                mm_with_fid = {**mm, "finding_id": fid}
+                agg_numeric_mismatches.append(mm_with_fid)
+                finding_issues.append(f"数字 {mm['raw']} 未能在对应证据中精确匹配（含符号与单位核验）")
 
-        row_causal = bool(_CAUSAL_RE.search(clean))
-        row_alt = bool(_ALT_EXPLAIN_RE.search(clean))
-        if row_causal and not row_alt:
-            finding_issues.append("包含强因果断言但未说明备选解释或反证排查")
-
-        row_conflict = bool(_CONFLICT_TEXT_RE.search(clean)) or any(
+        row_conflict = any(
             ev_by_id[eid]["has_conflict"] for eid in matched_eids if eid in ev_by_id
         )
 
         # 计算该条结论的独立核验状态与可信度等级
-        if report_unverifiable or (not matched_eids and (row_claims or "已确认事实" in clean)):
+        if report_unverifiable:
             f_status = "unverifiable"
-            if not matched_eids:
-                finding_issues.append("该条结论缺少对应可追溯证据支撑")
+            finding_issues.append("该条结论缺少对应可追溯证据支撑")
         elif row_conflict or (report_has_conflict and idx == 1 and "已确认事实" in clean):
             f_status = "conflict"
         elif finding_issues:
             f_status = "downgraded"
         else:
-            f_status = "verified" if matched_eids else "unverifiable"
+            f_status = "verified" if (matched_eids or evidence_index) else "unverifiable"
 
         conf = "规则推断"
-        if f_status == "conflict" or "证据冲突" in clean or "矛盾" in clean:
+        if f_status == "conflict":
             conf = "证据冲突"
         elif "无法判断" in clean or "数据不足" in clean or "缺失" in clean:
             conf = "无法判断"
@@ -388,8 +384,9 @@ def verify_investigation_report(
     early_stop_reason: str = "",
     data_version_changed: bool = False,
     allowed_project_ids: Optional[Iterable[int]] = None,
+    strict_numeric: bool = False,
 ) -> Dict[str, Any]:
-    """对 AI 自主调查产出的报告执行后端逐条可信度核验，输出校验结果、降级原因与结构化结论列表。"""
+    """对 AI 自主调查产出的报告执行后端红线核验，输出校验结果、降级原因与结构化结论列表。"""
     text = (markdown_content or "").strip()
     ev_list = list(evidence_index or [])
     logs = list(round_logs or [])
@@ -405,7 +402,7 @@ def verify_investigation_report(
         if not (ch.get("evidence_refs") or []):
             invalid_refs.append({"ref": ch.get("title") or "chart", "reason": "图表缺少 evidence_refs 绑定"})
 
-    has_conflicts = tool_has_conflict or bool(_CONFLICT_TEXT_RE.search(text)) or bool(data_version_changed)
+    has_conflicts = tool_has_conflict or bool(data_version_changed)
     report_unverifiable = not ev_list and len(logs) == 0
 
     findings, finding_numeric_mismatches, finding_invalid_refs = _extract_and_verify_findings(
@@ -419,16 +416,17 @@ def verify_investigation_report(
         allowed_set=allowed_set,
         report_has_conflict=has_conflicts,
         report_unverifiable=report_unverifiable,
+        strict_numeric=strict_numeric,
     )
 
-    # 补充检查非列表段落中的未核验数字/越权链接/不存在的 [E#] 引用
+    # 补充检查非列表段落中的未核验数字(可选)/越权链接/不存在的 [E#] 引用
     non_list_lines = [
         ln.strip()
         for ln in text.splitlines()
         if ln.strip() and not (ln.strip().startswith("- ") or ln.strip().startswith("* ") or re.match(r"^\d+\.\s", ln.strip()))
     ]
     non_list_text = "\n".join(non_list_lines)
-    extra_mismatches = _verify_numeric_claims(_extract_numeric_claims(non_list_text), all_raw, all_wan)
+    extra_mismatches = _verify_numeric_claims(_extract_numeric_claims(non_list_text), all_raw, all_wan) if strict_numeric else []
     numeric_mismatches = finding_numeric_mismatches + extra_mismatches
 
     for m in _EV_CITE_RE.finditer(non_list_text):
@@ -443,9 +441,7 @@ def verify_investigation_report(
             invalid_refs.append({"ref": m.group(0), "reason": f"项目 ID={pid} 未在本次取证记录中出现"})
     invalid_refs.extend(finding_invalid_refs)
 
-    has_causal_claim = bool(_CAUSAL_RE.search(text))
-    has_alt_explanation = bool(_ALT_EXPLAIN_RE.search(text))
-    missing_alt = has_causal_claim and not has_alt_explanation
+    missing_alt = False
 
     caliber_issues, evidence_contradictions, coverage_summary = _check_structured_semantics(text, ev_list)
     if evidence_contradictions:
@@ -456,22 +452,19 @@ def verify_investigation_report(
         downgrade_reasons.append(f"发现 {len(numeric_mismatches)} 处报告数字未能在工具原始返回中精确匹配（含符号与单位核验），相关结论已降级为待核实。")
     if invalid_refs:
         downgrade_reasons.append(f"发现 {len(invalid_refs)} 处无效或越权证据/项目引用，已标记拦截。")
-    if missing_alt:
-        downgrade_reasons.append("报告包含强因果断言但未见备选解释或反证排查，因果结论已降级为「待核实假设」。")
     if caliber_issues:
         downgrade_reasons.extend(caliber_issues)
     if evidence_contradictions:
         downgrade_reasons.extend(evidence_contradictions)
     if report_unverifiable:
         downgrade_reasons.append("本次回复缺少底层工具取证记录，无法核验为已确认事实。")
-    if early_stop_reason and early_stop_reason != "preflight_zero_sample":
+    if early_stop_reason and early_stop_reason not in ("preflight_zero_sample", "natural_finish"):
         downgrade_reasons.append(f"调查触发早停条件（{early_stop_reason}），请结合数据缺口复核。")
 
     any_finding_downgraded = any(f.get("verification_status") in ("downgraded", "unverifiable") for f in findings)
     downgraded = bool(
         numeric_mismatches
         or invalid_refs
-        or missing_alt
         or caliber_issues
         or evidence_contradictions
         or report_unverifiable

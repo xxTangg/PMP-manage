@@ -31,12 +31,12 @@ function makeRequestId(prefix = "wb") {
 
 function verificationBadge(status) {
   const s = String(status || "").toLowerCase();
-  if (s === "verified" || s === "passed") return `<span class="badge badge-ok">已核验</span>`;
-  if (s === "downgraded" || s === "partial" || s === "warning") return `<span class="badge badge-黄">${s === "downgraded" ? "已降级核验" : "部分核验"}</span>`;
-  if (s === "conflict") return `<span class="badge badge-红">证据冲突</span>`;
+  if (s === "verified" || s === "passed") return `<span class="badge badge-ok">已基于实时台账</span>`;
+  if (s === "downgraded" || s === "partial" || s === "warning") return `<span class="badge badge-黄">部分内容待核实</span>`;
+  if (s === "conflict") return `<span class="badge badge-红">口径待核对</span>`;
   if (s === "unverifiable") return `<span class="badge badge-status">暂不可核验</span>`;
   if (s === "failed" || s === "unverified" || s === "rejected") return `<span class="badge badge-红">待核查</span>`;
-  return `<span class="badge badge-status">${esc(status || "未核验")}</span>`;
+  return `<span class="badge badge-status">${esc(status || "待核对")}</span>`;
 }
 
 function severityBadge(sev) {
@@ -173,33 +173,51 @@ function renderTokenFooterHtml(res) {
   `;
 }
 
-function renderAuditTraceHtml(steps) {
-  if (!Array.isArray(steps) || !steps.length) return "";
+function renderProcessDetailsHtml(res, steps, reasoningText = "") {
+  const stepList = Array.isArray(steps) ? steps : [];
+  const usage = res?.usage_stats || {};
+  const toolCalls = usage.tool_calls ?? stepList.filter((s) => s.type !== "tool_call").length;
+  const totalMs = usage.total_latency_ms ?? res?.latency_ms;
+  const secTxt = totalMs ? ` · 耗时 ${(totalMs / 1000).toFixed(1)}s` : "";
+  const hasUsage = usage.llm_calls !== undefined || usage.total_tokens !== undefined;
+  if (!stepList.length && !reasoningText && !hasUsage) return "";
+
+  const totalTok = usage.total_tokens != null
+    ? usage.total_tokens
+    : (usage.known_total_tokens != null ? `${usage.known_total_tokens}` : "—");
+  const cacheTxt = usage.cache_hit_rate_pct != null ? `（缓存命中 ${usage.cache_hit_rate_pct}%）` : "";
+
   return `
-    <details class="sub-panel" style="margin-top:12px;">
-      <summary style="cursor:pointer;font-weight:600;">查看自主调查轨迹与 SQL / Cypher 审计（共 ${steps.length} 步）</summary>
-      <div style="margin-top:8px;display:flex;flex-direction:column;gap:8px;">
-        ${steps.map((s, idx) => {
+    <details class="sub-panel" style="margin-top:14px;">
+      <summary style="cursor:pointer;font-weight:600;font-size:13px;">查看数据来源与分析过程（调用 ${toolCalls} 次查询${secTxt}）</summary>
+      <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px;">
+        ${hasUsage ? `
+          <div class="muted" style="font-size:12px;display:flex;flex-wrap:wrap;gap:12px;padding-bottom:6px;border-bottom:1px solid #e2e8f0;">
+            ${res?.model ? `<span>模型：${esc(res.model)}</span>` : ""}
+            ${usage.llm_calls != null ? `<span>模型调用：${usage.llm_calls} 次</span>` : ""}
+            <span>Token 消耗：${esc(String(totalTok))}${esc(cacheTxt)}</span>
+            ${usage.estimated_cost_cny != null ? `<span>估算费用：${esc(fmtOptCost(usage.estimated_cost_cny))}</span>` : ""}
+          </div>
+        ` : ""}
+        ${stepList.map((s, idx) => {
           const title = s.tool || s.action || s.type || "step";
           const ms = s.elapsed_ms ?? s.duration_ms;
-          const roundLabel = s.round != null ? ` · 第 ${s.round} 轮` : "";
-          const evTag = s.evidence_id ? `[${esc(s.evidence_id)}] ` : "";
-          const queryCode = s.arguments?.sql || s.arguments?.cypher || s.sql || s.cypher || s.query || "";
-          const fallbackInput = !queryCode && (s.arguments || s.input)
-            ? (typeof (s.arguments || s.input) === "string" ? (s.arguments || s.input) : JSON.stringify(s.arguments || s.input, null, 2))
-            : "";
-          const codeBlock = queryCode || fallbackInput;
           const summaryText = s.summary || s.message || "";
+          const queryCode = s.arguments?.sql || s.arguments?.cypher || s.sql || s.cypher || "";
           return `
-          <div style="padding:8px 10px;border:1px solid #e5e7eb;border-radius:4px;background:#f8fafc;font-size:12px;">
-            <div><strong>第 ${idx + 1} 步 · ${esc(title)}</strong>${roundLabel}
-              ${ms != null ? `<span class="muted" style="margin-left:6px;">${ms}ms</span>` : ""}
+            <div style="padding:7px 10px;border:1px solid #e5e7eb;border-radius:4px;background:#f8fafc;font-size:12px;">
+              <div><strong>第 ${idx + 1} 步 · ${esc(title)}</strong>${ms != null ? `<span class="muted" style="margin-left:6px;">${ms}ms</span>` : ""}</div>
+              ${summaryText ? `<div class="muted" style="margin-top:2px;">${esc(summaryText)}</div>` : ""}
+              ${queryCode ? `<pre style="margin:4px 0 0;white-space:pre-wrap;word-break:break-all;background:#fff;padding:6px;border-radius:4px;">${esc(queryCode)}</pre>` : ""}
             </div>
-            ${codeBlock ? `<pre style="margin:4px 0;white-space:pre-wrap;word-break:break-all;background:#fff;padding:6px;border-radius:4px;">${esc(codeBlock)}</pre>` : ""}
-            ${summaryText ? `<div class="muted">${evTag}${esc(summaryText)}</div>` : ""}
-          </div>
-        `;
+          `;
         }).join("")}
+        ${reasoningText ? `
+          <details style="margin-top:4px;">
+            <summary class="muted" style="cursor:pointer;font-size:12px;">模型推理摘要</summary>
+            <div class="ai-reasoning-text" style="margin-top:4px;">${esc(reasoningText)}</div>
+          </details>
+        ` : ""}
       </div>
     </details>
   `;
@@ -352,10 +370,8 @@ async function renderInvestigateSubtab(body, projects, switchView) {
       <section class="data-panel">
         <div class="data-panel-header">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <h2 class="data-panel-title">经营调查结论</h2>
+            <h2 class="data-panel-title">经营分析结论</h2>
             ${verificationBadge(vStatus)}
-            ${findings.length ? `<span class="muted" style="font-size:12px;">核验通过 ${ver.passed_count != null ? ver.passed_count : passedCount}/${ver.total_count != null ? ver.total_count : findings.length}</span>` : ""}
-            ${res.model ? `<span class="muted" style="font-size:12px;">${esc(res.model)}</span>` : ""}
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <button type="button" class="btn btn-secondary btn-sm" id="aiwb-save-report">${savedReportId ? `已保存 (#${savedReportId})` : "保存为报告"}</button>
@@ -364,24 +380,15 @@ async function renderInvestigateSubtab(body, projects, switchView) {
         </div>
         <div class="detail-panel-body">
           ${downgradeReasons.length ? `
-            <div class="banner banner-orange" style="margin-bottom:10px;font-size:12.5px;">
-              <strong>核验提示：</strong>${downgradeReasons.map((r) => esc(r)).join("；")}
+            <div class="banner banner-orange" style="margin-bottom:12px;font-size:12.5px;">
+              <strong>口径提示：</strong>${downgradeReasons.map((r) => esc(r)).join("；")}
             </div>
           ` : ""}
-          ${renderTelemetrySummaryHtml(res)}
-          ${reasoningText ? `
-            <details class="ai-reasoning" style="margin-bottom:10px;">
-              <summary>查看模型推理过程</summary>
-              <div class="ai-reasoning-text">${esc(reasoningText)}</div>
-            </details>
-          ` : ""}
           ${answerMd
-            ? `<div class="md-body">${renderMarkdown(answerMd)}</div>`
-            : `<div class="muted">未生成正文结论，请查看下方审计轨迹或重试。</div>`}
+            ? `<div class="md-body" style="line-height:1.75;font-size:14px;">${renderMarkdown(answerMd)}</div>`
+            : `<div class="muted">未生成正文结论，请展开下方分析过程查看或重试。</div>`}
           ${charts.map((_, idx) => `<div id="aiwb-chart-${idx}" style="width:100%;height:320px;margin-top:12px;"></div>`).join("")}
-          ${renderFindingsHtml(findings, savedReportId, switchView)}
-          ${renderAuditTraceHtml(steps)}
-          ${renderTokenFooterHtml(res)}
+          ${renderProcessDetailsHtml(res, steps, reasoningText)}
         </div>
       </section>
     `;
@@ -480,15 +487,15 @@ async function renderInvestigateSubtab(body, projects, switchView) {
 
     runBtn.disabled = true;
     stopBtn.classList.remove("hidden");
-    statusEl.textContent = "正在执行数据预检与查询规划（Plan-and-Execute）…";
+    statusEl.textContent = "正在检索实时经营台账并生成分析简报…";
 
-    // 初始化实时结果面板，流式展示步骤、推理与正文
+    // 初始化实时结果面板
     resultHost.innerHTML = `
       <section class="data-panel">
         <div class="data-panel-header">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <h2 class="data-panel-title">经营调查结论</h2>
-            <span id="aiwb-live-badge" class="badge badge-蓝">调查中…</span>
+            <h2 class="data-panel-title">经营分析结论</h2>
+            <span id="aiwb-live-badge" class="badge badge-蓝">分析中…</span>
             <span id="aiwb-live-meta" class="muted" style="font-size:12px;"></span>
           </div>
         </div>
@@ -499,7 +506,7 @@ async function renderInvestigateSubtab(body, projects, switchView) {
             <summary>查看模型推理过程</summary>
             <div id="aiwb-live-reasoning-text" class="ai-reasoning-text"></div>
           </details>
-          <div id="aiwb-live-body" class="md-body"><span class="muted">正在分析问题并调度查询工具，请稍候…</span></div>
+          <div id="aiwb-live-body" class="md-body" style="line-height:1.75;font-size:14px;"><span class="muted">正在按业务问题检索台账数据，请稍候…</span></div>
           <div id="aiwb-live-token-footer" class="hidden"></div>
         </div>
       </section>
@@ -720,11 +727,8 @@ async function renderInvestigateSubtab(body, projects, switchView) {
       };
 
       lastResult = finalPayload;
-      const usage = finalPayload.usage_stats || {};
-      const callInfo = usage.llm_calls != null ? `${usage.llm_calls} 次模型调用` : (finalPayload.rounds_used ? `${finalPayload.rounds_used} 轮` : `${(finalPayload.steps || []).length} 步`);
-      const secInfo = finalPayload.latency_ms ? ` · ${(finalPayload.latency_ms / 1000).toFixed(1)}s` : "";
-      const tokInfo = usage.total_tokens != null ? ` · ${usage.total_tokens} tokens` : "";
-      statusEl.textContent = `调查完成 · ${callInfo}${tokInfo}${secInfo}。`;
+      const secInfo = finalPayload.latency_ms ? ` · 用时 ${(finalPayload.latency_ms / 1000).toFixed(1)}s` : "";
+      statusEl.textContent = `分析完成${secInfo}。`;
       renderResultPanel(finalPayload);
     } catch (err) {
       if (err.name === "AbortError") {
@@ -774,61 +778,100 @@ async function renderReportsSubtab(body, switchView) {
   body.innerHTML = `<div class="muted" style="padding:16px;">正在加载已保存的经营调查报告…</div>`;
   try {
     const res = await api("/api/ai/reports?limit=30");
-    const items = res.items || res.reports || [];
+    let items = res.items || res.reports || [];
     body.innerHTML = `
-      <section class="data-panel">
-        <div class="data-panel-header">
-          <h2 class="data-panel-title">已保存经营调查报告（${items.length} 份）</h2>
-        </div>
-        ${items.length ? `
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>ID</th>
-                  <th>报告标题 / 经营问题</th>
-                  <th>核验状态</th>
-                  <th>创建时间</th>
-                  <th class="col-actions">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${items.map((r) => `
-                  <tr>
-                    <td class="num">#${r.id}</td>
-                    <td><strong>${esc(r.title || r.question || "未命名报告")}</strong></td>
-                    <td>${verificationBadge(r.verification?.status || r.verification_status || r.status)}</td>
-                    <td class="muted">${esc(r.created_at || "—")}</td>
-                    <td>
-                      <div class="row-actions">
-                        <button type="button" class="btn btn-primary btn-xs" data-rep-open="${r.id}">查看与追问</button>
-                        <a class="btn btn-secondary btn-xs" href="/api/ai/reports/${r.id}/export?fmt=markdown" download>导出 MD</a>
-                      </div>
-                    </td>
-                  </tr>
-                `).join("")}
-              </tbody>
-            </table>
-          </div>
-        ` : `<div class="detail-panel-body"><div class="empty-state">暂无已保存的调查报告，请在「自由提问与深度调查」完成后保存。</div></div>`}
-      </section>
+      <div id="aiwb-rep-list-host"></div>
       <div id="aiwb-report-detail-host"></div>
     `;
 
+    const listHost = body.querySelector("#aiwb-rep-list-host");
     const detailHost = body.querySelector("#aiwb-report-detail-host");
+
+    async function deleteReport(rid, title) {
+      const label = title ? `（${title}）` : "";
+      if (!window.confirm(`确认永久删除报告 #${rid}${label}？删除后不可恢复。`)) return;
+      try {
+        await api(`/api/ai/reports/${rid}`, { method: "DELETE" });
+        if (Number(selectedReportDetail?.id) === Number(rid)) {
+          selectedReportDetail = null;
+        }
+        toast(`已删除报告 #${rid}`);
+        await renderReportsSubtab(body, switchView);
+      } catch (err) {
+        toast("删除失败：" + err.message, "err");
+      }
+    }
+
+    function renderReportListPanel(listItems) {
+      listHost.innerHTML = `
+        <section class="data-panel">
+          <div class="data-panel-header">
+            <h2 class="data-panel-title">已保存经营调查报告（${listItems.length} 份）</h2>
+          </div>
+          ${listItems.length ? `
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>报告标题 / 经营问题</th>
+                    <th>核验状态</th>
+                    <th>创建时间</th>
+                    <th class="col-actions">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${listItems.map((r) => `
+                    <tr>
+                      <td class="num">#${r.id}</td>
+                      <td><strong>${esc(r.title || r.question || "未命名报告")}</strong></td>
+                      <td>${verificationBadge(r.verification?.status || r.verification_status || r.status)}</td>
+                      <td class="muted">${esc(r.created_at || "—")}</td>
+                      <td>
+                        <div class="row-actions">
+                          <button type="button" class="btn btn-primary btn-xs" data-rep-open="${r.id}">查看与追问</button>
+                          <a class="btn btn-secondary btn-xs" href="/api/ai/reports/${r.id}/export?fmt=markdown" download>导出 MD</a>
+                          <button type="button" class="btn btn-ghost btn-xs" style="color:#dc2626;" data-rep-del="${r.id}" data-rep-title="${esc(r.title || r.question || "")}">删除</button>
+                        </div>
+                      </td>
+                    </tr>
+                  `).join("")}
+                </tbody>
+              </table>
+            </div>
+          ` : `<div class="detail-panel-body"><div class="empty-state">暂无已保存的调查报告，请在「自由提问与深度调查」完成后保存。</div></div>`}
+        </section>
+      `;
+      listHost.querySelectorAll("[data-rep-open]").forEach((btn) => {
+        btn.addEventListener("click", () => openReport(Number(btn.dataset.repOpen)));
+      });
+      listHost.querySelectorAll("[data-rep-del]").forEach((btn) => {
+        btn.addEventListener("click", () => deleteReport(Number(btn.dataset.repDel), btn.dataset.repTitle || ""));
+      });
+    }
+
+    async function refreshReportsList() {
+      try {
+        const nextRes = await api("/api/ai/reports?limit=30");
+        items = nextRes.items || nextRes.reports || [];
+        renderReportListPanel(items);
+      } catch (_err) {
+        // 追问后静默刷新列表失败不影响已展开的报告详情与追问输出
+      }
+    }
+
     async function openReport(rid) {
       detailHost.innerHTML = `<div class="muted" style="padding:12px;">正在加载报告 #${rid}…</div>`;
       try {
         const rep = await api(`/api/ai/reports/${rid}`);
         selectedReportDetail = rep;
-        const findings = rep.findings || rep.verification?.findings || rep.report?.findings || [];
         const repMd = rep.markdown_content || rep.content || rep.answer || rep.report_markdown || rep.summary || "";
-        const telemetryHtml = renderTelemetrySummaryHtml({
-          usage_stats: rep.report?.usage_stats,
-          scope_preflight: rep.report?.scope_preflight,
-          supplement_reason: rep.report?.supplement_reason,
-          coverage_summary: rep.report?.coverage_summary || rep.verification?.coverage_summary,
-        });
+        const repSteps = rep.report?.round_logs || rep.round_logs || [];
+        const processHtml = renderProcessDetailsHtml(
+          { model: rep.model || rep.report?.model, usage_stats: rep.report?.usage_stats },
+          repSteps,
+          ""
+        );
         detailHost.innerHTML = `
           <section class="data-panel">
             <div class="data-panel-header">
@@ -836,33 +879,106 @@ async function renderReportsSubtab(body, switchView) {
                 <h2 class="data-panel-title">#${rep.id} ${esc(rep.title || rep.question || "")}</h2>
                 <div class="data-panel-caption">创建于 ${esc(rep.created_at || "")} · ${verificationBadge(rep.verification?.status || rep.verification_status || rep.status)}</div>
               </div>
-              <a class="btn btn-secondary btn-sm" href="/api/ai/reports/${rep.id}/export?fmt=markdown" download>导出 Markdown</a>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <a class="btn btn-secondary btn-sm" href="/api/ai/reports/${rep.id}/export?fmt=markdown" download>导出 Markdown</a>
+                <button type="button" class="btn btn-ghost btn-sm" style="color:#dc2626;" data-rep-del="${rep.id}" data-rep-title="${esc(rep.title || rep.question || "")}">删除报告</button>
+              </div>
             </div>
             <div class="detail-panel-body">
-              ${telemetryHtml}
-              <div class="md-body">${renderMarkdown(repMd)}</div>
-              ${renderFindingsHtml(findings, rep.id, switchView)}
-              ${renderTokenFooterHtml({ usage_stats: rep.report?.usage_stats })}
-              <div id="aiwb-rep-followup-out"></div>
+              <div class="md-body" style="line-height:1.75;font-size:14px;">${renderMarkdown(repMd)}</div>
+              ${processHtml}
+              <div class="sub-panel" style="margin-top:14px;">
+                <div style="font-weight:600;font-size:13.5px;margin-bottom:8px;">基于本报告继续追问</div>
+                <form id="aiwb-rep-followup-form" style="display:flex;gap:8px;align-items:center;">
+                  <input id="aiwb-rep-followup-input" type="text" placeholder="输入追问问题，例如：把相关项目的明细与责任人列出来" autocomplete="off" style="flex:1;" />
+                  <button type="submit" class="btn btn-primary btn-sm" id="aiwb-rep-followup-submit">发送追问</button>
+                </form>
+                <div id="aiwb-rep-followup-out" style="display:flex;flex-direction:column;gap:10px;margin-top:12px;"></div>
+              </div>
             </div>
           </section>
         `;
-        bindFindingActions(detailHost, findings, rep.id, switchView, async (rId, fid, followQ) => {
-          const out = detailHost.querySelector("#aiwb-rep-followup-out");
-          out.innerHTML = `<div class="muted" style="margin-top:10px;">正在针对 ${esc(fid)} 执行定向追问…</div>`;
+
+        detailHost.querySelectorAll("[data-rep-del]").forEach((btn) => {
+          btn.addEventListener("click", () => deleteReport(Number(btn.dataset.repDel), btn.dataset.repTitle || ""));
+        });
+
+        const fuForm = detailHost.querySelector("#aiwb-rep-followup-form");
+        const fuInput = detailHost.querySelector("#aiwb-rep-followup-input");
+        const fuSubmit = detailHost.querySelector("#aiwb-rep-followup-submit");
+        const fuOut = detailHost.querySelector("#aiwb-rep-followup-out");
+
+        fuForm?.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const q = (fuInput?.value || "").trim();
+          if (!q) {
+            fuInput?.focus();
+            return;
+          }
+          fuInput.disabled = true;
+          fuSubmit.disabled = true;
+          fuSubmit.textContent = "追问分析中…";
+
+          const card = document.createElement("div");
+          card.style.cssText = "padding:12px;border:1px solid #dbeafe;border-radius:6px;background:#f8fafc;";
+          card.innerHTML = `
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+              <strong style="font-size:13.5px;">追问：${esc(q)}</strong>
+              <span class="badge badge-蓝" data-fu-status>分析中…</span>
+            </div>
+            <div class="muted" data-fu-body style="font-size:13.5px;">正在结合原报告结论与实时台账进行分析…</div>
+          `;
+          fuOut.appendChild(card);
+          card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+
           try {
-            const fu = await api(`/api/ai/reports/${rId}/followup`, {
+            const fuRes = await api(`/api/ai/reports/${rep.id}/followup`, {
               method: "POST",
-              body: JSON.stringify({ finding_id: fid, question: followQ, request_id: makeRequestId("rep_fu") }),
+              body: JSON.stringify({
+                question: q,
+                finding_id: "",
+                request_id: makeRequestId("rep_fu"),
+              }),
             });
-            out.innerHTML = `
-              <div class="sub-panel" style="margin-top:10px;">
-                <h4>针对 ${esc(fid)} 的定向追问结果</h4>
-                <div class="md-body">${renderMarkdown(fu.content || fu.answer || fu.summary || "")}</div>
+            const ansMd = fuRes.content || fuRes.answer || "";
+            const fuProcess = renderProcessDetailsHtml(
+              fuRes,
+              fuRes.round_logs || fuRes.steps || [],
+              fuRes.reasoning_content || ""
+            );
+            const savedTag = fuRes.saved_report?.id
+              ? `<span class="muted" style="font-size:12px;margin-left:6px;">已存档为 #${fuRes.saved_report.id}</span>`
+              : "";
+            card.style.borderColor = "#e2e8f0";
+            card.style.background = "#ffffff";
+            card.innerHTML = `
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                <strong style="font-size:13.5px;">追问：${esc(q)}</strong>
+                <div style="display:flex;align-items:center;gap:4px;">
+                  ${verificationBadge(fuRes.verification?.status || "verified")}
+                  ${savedTag}
+                </div>
               </div>
+              <div class="md-body" style="line-height:1.75;font-size:14px;">${renderMarkdown(ansMd)}</div>
+              ${fuProcess}
             `;
+            fuInput.value = "";
+            await refreshReportsList();
           } catch (err) {
-            out.innerHTML = `<div class="banner banner-red">追问失败：${esc(err.message)}</div>`;
+            const stEl = card.querySelector("[data-fu-status]");
+            const bodyEl = card.querySelector("[data-fu-body]");
+            if (stEl) {
+              stEl.className = "badge badge-红";
+              stEl.textContent = "失败";
+            }
+            if (bodyEl) {
+              bodyEl.innerHTML = `<div class="banner banner-red">追问失败：${esc(err.message)}</div>`;
+            }
+          } finally {
+            fuInput.disabled = false;
+            fuSubmit.disabled = false;
+            fuSubmit.textContent = "发送追问";
+            fuInput.focus();
           }
         });
       } catch (err) {
@@ -870,9 +986,10 @@ async function renderReportsSubtab(body, switchView) {
       }
     }
 
-    body.querySelectorAll("[data-rep-open]").forEach((btn) => {
-      btn.addEventListener("click", () => openReport(Number(btn.dataset.repOpen)));
-    });
+    renderReportListPanel(items);
+    if (selectedReportDetail?.id && !items.some((r) => Number(r.id) === Number(selectedReportDetail.id))) {
+      selectedReportDetail = null;
+    }
     if (selectedReportDetail?.id) {
       await openReport(selectedReportDetail.id);
     }
