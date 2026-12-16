@@ -4,23 +4,23 @@ import { invalidateAllCaches, selectWorkflow, state } from "../state.js?v=3.9.0-
 import { alertBadge, api, esc, fmtMoney, refreshProjectsCache } from "../api.js?v=3.9.0-pmap";
 import { projectVerdictParts } from "../project_summary.js?v=3.9.0-pmap";
 import { openVizDrawer } from "../viz_drawer.js?v=3.9.0-pmap";
-import { renderOverviewPerspective } from "./detail/overview.js?v=4.2.1";
-import { renderLedgerTab } from "./detail/ledger_tab.js?v=4.2.1";
-import { renderProcessTab } from "./detail/process_tab.js?v=4.2.1";
-import { renderProjectCasesTab } from "./cases.js?v=4.2.1";
+import { renderOverviewPerspective } from "./detail/overview.js?v=5.3.0";
+import { renderLedgerTab } from "./detail/ledger_tab.js?v=5.3.0";
+import { renderProcessTab } from "./detail/process_tab.js?v=5.3.0";
+import { renderProjectCasesTab } from "./cases.js?v=5.3.0";
 import { renderSettlementTab } from "./detail/settlement_tab.js?v=3.9.0-pmap";
 import { renderChangesPerspective } from "./detail/changes.js?v=3.9.0-pmap";
 import { renderEvidencePerspective } from "./detail/evidence.js?v=3.9.0-pmap";
 import { renderAiDiagnosis } from "./detail/forecast_ai.js?v=3.9.0-pmap";
-import { renderAiAnalysisTab } from "./detail/ai_analysis_tab.js?v=3.10.0-ai";
+import { renderAiAnalysisTab } from "./detail/ai_analysis_tab.js?v=4.0.0";
 
 const PROJECT_TABS = [
   { key: "overview", label: "项目概况" },
   { key: "ledger", label: "经营账" },
-  { key: "process", label: "流程与进度" },
-  { key: "issues", label: "问题与整改" },
-  { key: "settlement", label: "验收与决算" },
-  { key: "ai_analysis", label: "深度分析" },
+  { key: "process", label: "业务流程" },
+  { key: "issues", label: "风险问题" },
+  { key: "settlement", label: "验收交付" },
+  { key: "ai_analysis", label: "AI 深度分析" },
 ];
 const VALID_TABS = new Set(PROJECT_TABS.map((t) => t.key));
 

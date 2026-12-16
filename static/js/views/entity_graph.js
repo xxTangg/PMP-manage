@@ -28,9 +28,9 @@ const CROSS_FILTERS = [
 
 function sourceBadge(source) {
   if (source === "neo4j_cypher") {
-    return `<span class="badge badge-ok">Neo4j 实体图谱</span>`;
+    return `<span class="badge badge-status">跨项目关系引擎 · 辅助排查线索</span>`;
   }
-  return `<span class="badge badge-status">SQLite 实体视图</span>`;
+  return `<span class="badge badge-status">台账关系视图 · 辅助排查线索</span>`;
 }
 
 function extractHighlightSet(gp) {
@@ -274,10 +274,7 @@ export async function renderEntityGraphSection(container, switchView) {
   container.innerHTML = `
     <section class="data-panel">
       <div class="data-panel-header">
-        <div>
-          <h2 class="data-panel-title">跨项目共享实体关联台账</h2>
-          <div class="data-panel-caption">识别横跨 2 个及以上项目的共享甲方客户、分包/往来方、核心人员与分支机构集中度</div>
-        </div>
+        <h2 class="data-panel-title">跨项目共享实体关联（辅助排查线索）</h2>
         <div id="eg-cross-source"></div>
       </div>
       <div class="detail-panel-body">
@@ -298,10 +295,7 @@ export async function renderEntityGraphSection(container, switchView) {
 
     <section class="data-panel">
       <div class="data-panel-header">
-        <div>
-          <h2 class="data-panel-title">单项目业务实体关系图谱</h2>
-          <div class="data-panel-caption">项目 → 客户 / 分支 / 人员 / 合同 / 分包方 / 发票 / 风险工单 / 结算与二跳关联项目（可拖拽、滚轮缩放、点击跳转）</div>
-        </div>
+        <h2 class="data-panel-title">单项目业务实体关系图谱</h2>
         <div style="display:flex;align-items:center;gap:8px;">
           <div id="eg-proj-source"></div>
           <select id="eg-project-select" class="compact-select" aria-label="选择查看图谱的项目">
@@ -451,7 +445,7 @@ export async function renderEntityGraphSection(container, switchView) {
           const parts = raw.route_hash.split("/");
           const targetPid = Number(parts[2] || selectedProjectId);
           const targetTab = parts[3] || "overview";
-          switchView("detail", targetPid, { detailTab: targetTab, fromView: "analytics", fromLabel: "经营分析 · 实体网络" });
+          switchView("detail", targetPid, { detailTab: targetTab, fromView: "graph", fromLabel: "关系查询" });
         }
       }, activeHl);
 
@@ -461,8 +455,8 @@ export async function renderEntityGraphSection(container, switchView) {
         btn.addEventListener("click", () => {
           switchView("detail", selectedProjectId, {
             detailTab: btn.dataset.egJumpTab,
-            fromView: "analytics",
-            fromLabel: "经营分析 · 实体网络",
+            fromView: "graph",
+            fromLabel: "关系查询",
           });
         });
       });
@@ -476,8 +470,8 @@ export async function renderEntityGraphSection(container, switchView) {
       btn.addEventListener("click", () => {
         switchView("detail", Number(btn.dataset.egOpenProj), {
           detailTab: "overview",
-          fromView: "analytics",
-          fromLabel: "经营分析 · 实体网络",
+          fromView: "graph",
+          fromLabel: "关系查询",
         });
       });
     });

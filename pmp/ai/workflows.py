@@ -96,11 +96,13 @@ class AIWorkflows:
         client: OpenAICompatibleClient | None = None,
         graph_kg: GraphKGService | None = None,
         cases: Any = None,
+        governance: Any = None,
     ) -> None:
         self.queries = queries
         self.client = client or OpenAICompatibleClient()
         self.graph_kg = graph_kg
         self.cases = cases
+        self.governance = governance
         self.tools = AIToolRegistry(queries, graph_kg=graph_kg, cases=cases)
         self.investigation_tools = InvestigationToolRegistry(queries, graph_kg=graph_kg, cases=cases)
         self.skills = AnalysisSkillRegistry(queries, cases=cases, investigation_tools=self.investigation_tools)
@@ -182,33 +184,25 @@ class AIWorkflows:
         if not self.graph_kg or not self.graph_kg.client.enabled:
             return None
         try:
-            freshness = self.graph_kg.get_sync_freshness()
-            ev = self.graph_kg.build_project_semantic_evidence(project_id)
-            if isinstance(ev, dict) and not freshness.get("in_sync", True):
-                ev = {
-                    **ev,
-                    "graph_stale": True,
-                    "stale_notice": freshness.get("notice") or "图谱存在未同步差异，请以 SQLite 确定性核算为准。",
-                }
-            return ev
-        except Exception:
-            return None
+            return self.graph_kg.build_project_semantic_evidence(project_id)
+        except Exception as exc:
+            return {
+                "graph_blocked": True,
+                "reason": str(exc),
+                "fallback": "图谱已失步或不可用，本次分析已禁止使用图谱并仅基于 SQLite 权威事实",
+            }
 
     def _safe_portfolio_graph_evidence(self, limit: int = 8) -> Optional[Dict[str, Any]]:
         if not self.graph_kg or not self.graph_kg.client.enabled:
             return None
         try:
-            freshness = self.graph_kg.get_sync_freshness()
-            ev = self.graph_kg.build_portfolio_semantic_evidence(limit=limit)
-            if isinstance(ev, dict) and not freshness.get("in_sync", True):
-                ev = {
-                    **ev,
-                    "graph_stale": True,
-                    "stale_notice": freshness.get("notice") or "图谱存在未同步差异，请以 SQLite 确定性核算为准。",
-                }
-            return ev
-        except Exception:
-            return None
+            return self.graph_kg.build_portfolio_semantic_evidence(limit=limit)
+        except Exception as exc:
+            return {
+                "graph_blocked": True,
+                "reason": str(exc),
+                "fallback": "图谱已失步或不可用，本次分析已禁止使用图谱并仅基于 SQLite 权威事实",
+            }
 
     def _build_briefing_payload(self) -> Dict[str, Any]:
         dash = self.queries.get_dashboard()
@@ -330,14 +324,36 @@ class AIWorkflows:
             content = str(h.get("content") or "").strip()
             if role in {"user", "assistant"} and content:
                 msgs.append({"role": role, "content": content[:2000]})
-        msgs.append({"role": "user", "content": q_text})
+        user_msg = q_text
+        prefetched_tools: List[str] = []
+        focused_pid = self._detect_focused_project_id(q_text, access_context)
+        if focused_pid is not None:
+            try:
+                pf = self.investigation_tools.execute(
+                    "calculate_project_metrics",
+                    {"scope": "project", "project_id": focused_pid},
+                    access_context=access_context,
+                )
+                pf_json = self.client._compact_tool_payload(
+                    json.dumps(pf, ensure_ascii=False), max_chars=16000
+                )
+                user_msg = (
+                    f"{q_text}\n\n"
+                    "【系统后端零 Token 预取的单项目权威经营指标 [E1]】\n"
+                    "（若已足以直接回答问题，请直接在一轮内简洁作答，无需再调用工具。）\n"
+                    f"{pf_json}"
+                )
+                prefetched_tools.append("calculate_project_metrics")
+            except Exception:
+                pass
+        msgs.append({"role": "user", "content": user_msg})
 
         res = self.client.chat_with_tools(
             msgs,
             self.skills.tool_schemas(),
             lambda name, args: self.skills.execute(name, args, access_context=access_context),
             temperature=0.2,
-            max_rounds=5,
+            max_rounds=3 if prefetched_tools else 5,
         )
         return {
             "mode": "llm",
@@ -345,8 +361,27 @@ class AIWorkflows:
             "latency_ms": res["latency_ms"],
             "content": res["content"],
             "reasoning_content": res["reasoning_content"],
-            "tool_calls_used": list(dict.fromkeys(res["tool_calls_used"])),
+            "tool_calls_used": list(dict.fromkeys(prefetched_tools + list(res["tool_calls_used"]))),
+            "usage": res.get("usage") or {},
         }
+
+    @staticmethod
+    def _detect_focused_project_id(q_text: str, access_context: Optional[Any]) -> Optional[int]:
+        """识别单项目聚焦分析场景（前端传入单项目 scope_project_ids 或显式 project_id=<N> 锚点）。"""
+        if access_context is not None:
+            scoped = getattr(access_context, "allowed_project_ids", None)
+            if isinstance(scoped, (list, tuple, set)) and len(scoped) == 1:
+                try:
+                    return int(next(iter(scoped)))
+                except (TypeError, ValueError):
+                    pass
+        m = re.search(r"project_id\s*=\s*(\d+)", q_text or "", re.IGNORECASE)
+        if m:
+            try:
+                return int(m.group(1))
+            except ValueError:
+                return None
+        return None
 
     def stream_deep_investigation(
         self,
@@ -630,6 +665,7 @@ class AIWorkflows:
                 "source_revision": src_ver["data_revision"],
                 "source_fingerprint": src_ver["source_fingerprint"],
                 "investigation_id": inv_id,
+                "usage": {},
                 "round_logs": last_round_logs,
                 "evidence_index": last_evidence_index,
                 "charts": last_charts,
@@ -662,6 +698,7 @@ class AIWorkflows:
                     sanitized_args={
                         "question_len": len(q_text),
                         "scope": scope_desc[:160],
+                        "usage": done_meta.get("usage") or {},
                         "usage_stats": {
                             k: (done_meta.get("usage_stats") or {}).get(k)
                             for k in (
@@ -767,6 +804,7 @@ class AIWorkflows:
             "data_version_changed": bool(done_ev.get("data_version_changed", False)),
             "source_revision": done_ev.get("source_revision") or meta.get("source_revision"),
             "source_fingerprint": done_ev.get("source_fingerprint") or meta.get("source_fingerprint") or "",
+            "usage": done_ev.get("usage") or {},
             "warnings": warnings,
             "tool_calls_used": done_ev.get("tool_calls_used") or [],
             "steps": steps,
@@ -1287,6 +1325,20 @@ class AIWorkflows:
                     operator=operator or "AI线索抽取",
                 )
                 saved.append(created.to_dict())
+            if saved:
+                if self.governance is not None:
+                    self.governance.record_in_tx(conn, project_id=project_id, reason="AI抽取线索")
+                else:
+                    self.queries.db.bump_data_revision(reason="AI抽取线索", project_id=project_id, conn=conn)
+
+        if saved and self.governance is not None:
+            self.governance.after_commit(
+                project_id=project_id,
+                reason="AI抽取线索",
+                operator=operator or "AI线索抽取",
+                reconcile_cases=False,
+                sync_graph=True,
+            )
 
         return {
             "mode": "llm",

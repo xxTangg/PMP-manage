@@ -14,6 +14,7 @@ from pmp.application.access_control import AccessContext, AccessDeniedError
 from pmp.application.analytics_query import AnalyticsQuery
 from pmp.application.graph_kg_service import GraphKGService
 from pmp.domain.rules import effective_ledgers_for_type, filter_ledgers_as_of
+from pmp.domain.risk_semantics import build_proactive_finding_semantics
 from pmp.infra.database import Database, now_iso
 from pmp.infra.repos import LedgerRepo
 
@@ -525,38 +526,70 @@ class ProactiveAnalysisService:
                 graph_paths: List[Dict[str, Any]] = []
                 report_id: Optional[int] = None
 
-                # 若允许调用外部大模型且在预算内，对新增或变更假设执行自主取证
+                # 若允许调用外部大模型且在预算内，基于后端已核实的确定性证据单轮精炼分析（1 条假设 = 1 次 LLM 调用，避免多轮 Agent 循环放大 Token）
                 if allow_llm and llm_calls_used < max_budget:
                     for attempt in range(2):
                         try:
                             llm_calls_used += 1
-                            inv_res = self.ai.run_deep_investigation(
-                                h["question"],
-                                max_rounds=6,
-                                max_tool_calls=10,
-                                access_context=access_context,
+                            proactive_sys = (
+                                "你是资深项目经营风险分析师。请严格基于后端确定性引擎已经提取的异常事实与证据，"
+                                "输出简明、可落地的中文 Markdown 研判（不超过 350 字，含：核心异常与影响、可能根因与待核查点、建议核实动作与责任岗位）。"
+                                "严禁编造输入以外的金额或事实。"
                             )
-                            if inv_res.get("mode") == "llm" and inv_res.get("content"):
+                            proactive_user = json.dumps(
+                                {
+                                    "title": h["title"],
+                                    "hypothesis_type": h["hypothesis_type"],
+                                    "severity": h["severity"],
+                                    "deterministic_summary": h["summary"],
+                                    "project_ids": h["project_ids"],
+                                    "evidence": h["evidence"],
+                                },
+                                ensure_ascii=False,
+                            )
+                            chat_res = self.ai.client.chat_with_meta(
+                                proactive_sys,
+                                proactive_user,
+                                temperature=0.2,
+                                max_tokens=600,
+                            )
+                            llm_text = str(chat_res.get("content") or "").strip()
+                            if llm_text:
                                 analysis_mode = "llm"
-                                summary_text = inv_res["content"][:1200]
-                                charts = inv_res.get("charts") or []
-                                graph_paths = inv_res.get("graph_paths") or []
+                                summary_text = llm_text[:1200]
                                 saved_rep = self.ai.save_investigation_report(
                                     {
                                         "title": f"主动发现：{h['title'][:40]}",
                                         "question": h["question"],
                                         "scope": {"project_ids": h["project_ids"], "proactive_task_id": task_id},
-                                        "data_revision": inv_res.get("source_revision"),
-                                        "source_fingerprint": inv_res.get("source_fingerprint"),
-                                        "mode": inv_res.get("mode"),
-                                        "model": inv_res.get("model"),
-                                        "early_stop_reason": inv_res.get("early_stop_reason"),
-                                        "markdown_content": inv_res.get("content"),
-                                        "verification": inv_res.get("verification"),
-                                        "charts": charts,
-                                        "graph_paths": graph_paths,
-                                        "round_logs": inv_res.get("round_logs"),
-                                        "evidence_index": inv_res.get("evidence_index"),
+                                        "data_revision": int(src_ver["data_revision"]),
+                                        "source_fingerprint": str(src_ver["source_fingerprint"]),
+                                        "mode": "llm",
+                                        "model": str(chat_res.get("model") or ""),
+                                        "markdown_content": llm_text,
+                                        "round_logs": [
+                                            {
+                                                "round": 1,
+                                                "purpose": "主动扫描单轮证据研判",
+                                                "tool": "deterministic_evidence",
+                                                "summary": h["summary"][:160],
+                                                "evidence_ids": ["E1"],
+                                                "status": "ok",
+                                            }
+                                        ],
+                                        "evidence_index": [
+                                            {
+                                                "evidence_id": "E1",
+                                                "round": 1,
+                                                "tool": "deterministic_evidence",
+                                                "summary": h["summary"][:160],
+                                                "project_ids": h["project_ids"],
+                                                "key_numbers": [],
+                                                "links": [f"#/projects/{pid}/overview" for pid in h["project_ids"]],
+                                                "data_revision": int(src_ver["data_revision"]),
+                                                "has_conflict": False,
+                                            }
+                                        ],
                                     },
                                     access_context=access_context,
                                 )
@@ -734,7 +767,8 @@ class ProactiveAnalysisService:
     # ------------------------------------------------------------------
     @staticmethod
     def _decode_finding(row: Any) -> Dict[str, Any]:
-        return {
+        keys = row.keys() if hasattr(row, "keys") else []
+        item = {
             "id": int(row["id"]),
             "finding_key": row["finding_key"],
             "task_id": row["task_id"],
@@ -751,6 +785,7 @@ class ProactiveAnalysisService:
             "graph_paths": json.loads(row["graph_paths_json"] or "[]"),
             "charts": json.loads(row["charts_json"] or "[]"),
             "report_id": row["report_id"],
+            "promoted_case_id": row["promoted_case_id"] if "promoted_case_id" in keys else None,
             "revision_count": int(row["revision_count"] or 0),
             "revision_note": row["revision_note"],
             "user_note": row["user_note"],
@@ -760,6 +795,8 @@ class ProactiveAnalysisService:
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }
+        item["semantics"] = build_proactive_finding_semantics(item)
+        return item
 
     def list_tasks(self, *, limit: int = 20) -> List[Dict[str, Any]]:
         lim = max(1, min(100, int(limit or 20)))
@@ -890,3 +927,131 @@ class ProactiveAnalysisService:
             "finding": self.get_finding(finding_id, access_context=access_context),
             "saved_report": saved_rep,
         }
+
+    def promote_to_risk_case(
+        self,
+        finding_id: int,
+        *,
+        project_id: int,
+        evidence_note: str,
+        operator: str = "系统用户",
+        risk_case_service: Any = None,
+        access_context: Optional[AccessContext] = None,
+    ) -> Dict[str, Any]:
+        """将已核实的 AI 主动发现晋升为正式 RiskCase（双模型分治，严禁无证据直接转正式风险）。"""
+        item = self.get_finding(finding_id, access_context=access_context)
+        if item["status"] == "已撤回":
+            raise ValueError("该主动发现已被最新台账反证撤回，不可转为正式风险。")
+        if item["status"] == "已转正式风险" and item.get("promoted_case_id"):
+            if risk_case_service is not None:
+                existing_case = risk_case_service.get_case(int(item["promoted_case_id"]))
+                return {"finding": item, "risk_case": existing_case, "already_promoted": True}
+            return {"finding": item, "risk_case": None, "already_promoted": True}
+
+        note = str(evidence_note or "").strip()
+        if len(note) < 4:
+            raise ValueError("将 AI 假设转为正式风险前，必须填写核实事实依据或证据说明（至少 4 个字符）。")
+
+        pid = int(project_id)
+        item_pids = [int(x) for x in (item.get("project_ids") or []) if str(x).isdigit()]
+        if item_pids and pid not in item_pids:
+            raise ValueError(f"目标项目 ID={pid} 不在该主动发现涉及的项目范围 {item_pids} 内。")
+
+        ts = now_iso()
+        today = date.today().isoformat()
+        biz_key = f"promoted:{item['finding_key']}:{pid}"
+        sev_map = {"高": "红", "中": "橙", "低": "黄"}
+        alert_level = sev_map.get(str(item.get("severity") or "中"), "橙")
+        priority = "P1" if alert_level == "红" else "P2"
+        cat_map = {
+            "vendor_cross_project_cost": "成本风险",
+            "revenue_margin_divergence": "毛利风险",
+            "customer_acceptance_delay": "进度风险",
+            "budget_adjustment_masking": "成本风险",
+            "ongoing_cost_no_collection": "回款风险",
+        }
+        category = cat_map.get(str(item.get("hypothesis_type") or ""), "经营风险")
+
+        with self.db.transaction() as conn:
+            existing = conn.execute(
+                "SELECT id FROM risk_cases WHERE project_id = ? AND business_key = ?",
+                (pid, biz_key),
+            ).fetchone()
+            if existing:
+                case_id = int(existing["id"])
+            else:
+                cur = conn.execute(
+                    """
+                    INSERT INTO risk_cases (
+                        case_no, project_id, business_key, rule_family, object_type, object_id,
+                        category, alert_level, priority, title, confirmed_fact, missing_evidence,
+                        possible_causes, policy_clause, stage_key, stage_name,
+                        impact_amount, impact_days, impact_label,
+                        case_status, task_status, tracking_status, risk_status,
+                        residual_impact_amount, residual_impact_days,
+                        owner, co_owner, due_date, deliverable, action_plan, evidence_note, review_conclusion,
+                        first_seen_date, last_seen_date, reopen_count, recurrence_count, created_at, updated_at
+                    ) VALUES (
+                        '', ?, ?, 'promoted_finding', 'proactive_finding', ?,
+                        ?, ?, ?, ?, ?, '',
+                        ?, 'AI 主动线索核实转正', '', '',
+                        0, 0, ?,
+                        '待核实', '待办理', '未跟进', '风险持续',
+                        0, 0,
+                        '', '', '', '', '', ?, '',
+                        ?, ?, 0, 0, ?, ?
+                    )
+                    """,
+                    (
+                        pid,
+                        biz_key,
+                        item["finding_key"],
+                        category,
+                        alert_level,
+                        priority,
+                        item["title"],
+                        f"【经人工核实成立】{note}；原线索摘要：{item['summary']}",
+                        item["summary"],
+                        category,
+                        note,
+                        today,
+                        today,
+                        ts,
+                        ts,
+                    ),
+                )
+                case_id = int(cur.lastrowid)
+                case_no = f"RC-{today[:4]}-{case_id:04d}"
+                conn.execute("UPDATE risk_cases SET case_no = ? WHERE id = ?", (case_no, case_id))
+                conn.execute(
+                    """
+                    INSERT INTO case_reviews (case_id, action, reviewer, before_status, after_status, metric_snapshot_json, evidence_ref, comment, created_at)
+                    VALUES (?, '线索转正式风险', ?, '', '待核实', ?, ?, ?, ?)
+                    """,
+                    (
+                        case_id,
+                        str(operator or "系统用户")[:64],
+                        json.dumps({"finding_id": item["id"], "finding_key": item["finding_key"]}, ensure_ascii=False),
+                        f"proactive_finding:{item['id']}",
+                        f"由 AI 主动发现 #{item['id']} 核实晋升：{note}",
+                        ts,
+                    ),
+                )
+
+            conn.execute(
+                """
+                UPDATE proactive_findings
+                SET status = '已转正式风险',
+                    promoted_case_id = ?,
+                    user_note = ?,
+                    reviewed_by = ?,
+                    reviewed_at = ?,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (case_id, note[:500], str(operator or "系统用户")[:64], ts, ts, int(finding_id)),
+            )
+
+        updated_finding = self.get_finding(finding_id, access_context=access_context)
+        risk_case = risk_case_service.get_case(case_id) if risk_case_service is not None else {"case": {"id": case_id}}
+        return {"finding": updated_finding, "risk_case": risk_case, "already_promoted": False}

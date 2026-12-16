@@ -73,6 +73,7 @@ def create_app(
         if is_business_mutation and response.status_code < 400:
             m = _project_sub_re.match(path)
             pid = int(m.group(1)) if m else None
+            needs_fallback = False
             try:
                 rev_after = app.state.container.db.get_source_version().get("data_revision")
                 if rev_before is not None and rev_after == rev_before:
@@ -80,9 +81,11 @@ def create_app(
                         reason=f"{request.method} {path}",
                         project_id=pid,
                     )
+                    needs_fallback = True
             except Exception:
-                pass
-            app.state.container.graph_kg.schedule_sync(project_id=pid)
+                needs_fallback = True
+            if needs_fallback:
+                app.state.container.graph_kg.schedule_sync(project_id=pid)
         return response
 
     @app.exception_handler(AccessDeniedError)

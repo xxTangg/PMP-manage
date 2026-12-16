@@ -326,7 +326,7 @@ export function setupAIBriefingModal() {
     latencyEl.textContent = "已耗时 0.0s";
     modeTag.className = "badge badge-蓝";
     modeTag.textContent = "正在生成经营简报...";
-    body.innerHTML = `<p class="muted">正在实时汇总确定性经营指标并连接 DeepSeek 生成简报...</p>`;
+    body.innerHTML = `<p class="muted">正在汇总本期经营指标并生成风险简报...</p>`;
     btnRegen.disabled = true;
     if (btnStop) btnStop.classList.remove("hidden");
 
@@ -339,11 +339,12 @@ export function setupAIBriefingModal() {
       const resp = await fetch("/api/ai/briefing/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ as_of: state.asOfDate || null }),
         signal: activeController.signal,
       });
       if (!resp.ok || !resp.body) {
         const errBody = await resp.json().catch(() => ({}));
-        throw new Error(errBody.error || errBody.detail || `DeepSeek 流式接口返回异常 (${resp.status})`);
+        throw new Error(errBody.error || errBody.detail || `简报生成服务返回异常 (${resp.status})`);
       }
       const reader = resp.body.getReader();
       const decoder = new TextDecoder("utf-8");
@@ -368,7 +369,7 @@ export function setupAIBriefingModal() {
           }
           if (ev.type === "meta") {
             modeTag.className = "badge badge-ok";
-            modeTag.textContent = `DeepSeek 实时分析 · ${ev.model}`;
+            modeTag.textContent = "AI 实时分析";
           } else if (ev.type === "reasoning" && ev.delta) {
             reasoningAcc += ev.delta;
             reasoningBox.classList.remove("hidden");
@@ -377,9 +378,9 @@ export function setupAIBriefingModal() {
             lastMarkdown += ev.delta;
             body.innerHTML = renderMarkdown(lastMarkdown);
           } else if (ev.type === "error") {
-            streamError = ev.message || "DeepSeek 调用失败";
+            streamError = ev.message || "简报生成失败";
             modeTag.className = "badge badge-红";
-            modeTag.textContent = "DeepSeek 调用失败";
+            modeTag.textContent = "生成失败";
             body.innerHTML = renderBriefingError(streamError);
           } else if (ev.type === "done" && typeof ev.latency_ms === "number") {
             stopTimer();
@@ -390,7 +391,7 @@ export function setupAIBriefingModal() {
       if (!lastMarkdown && !streamError) {
         modeTag.className = "badge badge-红";
         modeTag.textContent = "生成失败";
-        body.innerHTML = renderBriefingError("未收到 DeepSeek 简报内容，请点击“重新生成”重试。");
+        body.innerHTML = renderBriefingError("未收到简报内容，请点击“重新生成”重试。");
       }
     } catch (err) {
       if (err.name === "AbortError") {

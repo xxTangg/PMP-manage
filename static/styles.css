@@ -1,10 +1,13 @@
-/* 模块化样式入口：Tokens → 基础组件 → 业务视图 → 浮层 → 导航与图表 → ERP 视觉皮肤 → 工作台与风险闭环 */
-@import url("./css/tokens.css?v=3.9.0-pmap");
-@import url("./css/base.css?v=4.1.1");
-@import url("./css/overlays.css?v=3.9.0-pmap");
-@import url("./css/views_core.css?v=3.9.0-pmap");
-@import url("./css/correlation.css?v=3.9.0-pmap");
-@import url("./css/v3_viz.css?v=3.9.0-pmap");
-@import url("./css/v3_redesign.css?v=3.9.0-pmap");
-@import url("./css/erp_theme.css?v=4.2.3");
-@import url("./css/erp_workbench.css?v=3.10.1-fix");
+/* PMPSystem 样式架构（v5.3.0）
+ * 严格分层加载，杜绝重复定义与样式冲突：
+ * 1. tokens.css     — 设计变量（颜色、字号、间距、圆角、阴影）
+ * 2. layout.css     — 应用外壳、侧边栏、顶栏、页面容器、网格与响应式断点
+ * 3. components.css — 公共基础组件（按钮、筛选栏、表单、数据面板、KPI、表格、分页、标签、Tab、提示条、空态）
+ * 4. overlays.css   — 浮层体系（模态框、抽屉、全局搜索、轻提示）
+ * 5. views.css      — 各业务页面特有样式（已剔除与公共层重复的核心定义）
+ */
+@import url('./css/tokens.css?v=5.3.0');
+@import url('./css/layout.css?v=5.3.0');
+@import url('./css/components.css?v=5.3.0');
+@import url('./css/overlays.css?v=5.3.0');
+@import url('./css/views.css?v=5.3.0');

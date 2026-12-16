@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>项目管理系统</title>
+  <title>销售项目管理系统</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%232563eb'/%3E%3Cstop offset='100%25' stop-color='%230ea5e9'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Cpolygon points='16,6.5 24.5,11.2 16,15.8 7.5,11.2' fill='%23ffffff' fill-opacity='0.96'/%3E%3Cpolygon points='7.5,12.6 15.2,16.9 15.2,25.5 7.5,21.2' fill='%23dbeafe' fill-opacity='0.9'/%3E%3Cpolygon points='24.5,12.6 16.8,16.9 16.8,25.5 24.5,21.2' fill='%2393c5fd' fill-opacity='0.88'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="/styles.css?v=4.1.2" />
+  <link rel="stylesheet" href="/styles.css?v=5.3.0" />
 </head>
 <body>
   <div class="app-shell" id="app-shell">
@@ -40,28 +40,27 @@
           </svg>
         </div>
         <div class="brand-text">
-          <div class="brand-title">项目管理系统</div>
-          <div class="brand-sub">经营问题闭环管控平台</div>
+          <div class="brand-title">销售项目管理系统</div>
+          <div class="brand-sub">经营管理与风险诊断</div>
         </div>
         <button type="button" class="sidebar-toggle-btn" id="btn-sidebar-toggle" title="收起侧栏" aria-label="收起或展开侧栏" aria-expanded="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
         </button>
       </div>
 
-      <!-- 收敛为 5 个一级入口：经营驾驶舱 / AI 经营分析 / 项目全景 / 知识图谱 / 数据中心 -->
+      <!-- 核心 5 业务域 + 2 全局辅助入口 -->
       <nav class="nav-list" id="main-nav">
-        <div class="nav-section-label">经营分析</div>
+        <div class="nav-section-label">核心业务</div>
 
         <button type="button" class="nav-item active" data-view="dashboard" title="经营驾驶舱">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
           <span class="nav-label">经营驾驶舱</span>
-          <span id="nav-badge-risk" class="nav-pill nav-pill-red" style="display:none;"></span>
         </button>
 
-        <button type="button" class="nav-item" data-view="ai_workbench" title="AI 经营分析">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9 9h.01"/><path d="M15 9h.01"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/></svg>
-          <span class="nav-label">AI 经营分析</span>
-          <span id="nav-badge-proactive" class="nav-pill nav-pill-orange" style="display:none;"></span>
+        <button type="button" class="nav-item" data-view="cases" title="风险诊断">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          <span class="nav-label">风险诊断</span>
+          <span id="nav-badge-cases" class="nav-pill nav-pill-red" style="display:none;"></span>
         </button>
 
         <div class="nav-group" id="nav-projects-group">
@@ -95,14 +94,31 @@
           </div>
         </div>
 
-        <button type="button" class="nav-item" data-view="graph" title="知识图谱">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><line x1="8.5" y1="7.5" x2="10.5" y2="15.5"/><line x1="15.5" y1="7.5" x2="13.5" y2="15.5"/><line x1="9" y1="6" x2="15" y2="6"/></svg>
-          <span class="nav-label">知识图谱</span>
+        <button type="button" class="nav-item" data-view="ai_workbench" title="AI 经营分析">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9 9h.01"/><path d="M15 9h.01"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/></svg>
+          <span class="nav-label">AI 经营分析</span>
         </button>
 
         <button type="button" class="nav-item" data-view="imports" title="数据中心">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
           <span class="nav-label">数据中心</span>
+        </button>
+
+        <div class="nav-section-label">辅助与设置</div>
+
+        <button type="button" class="nav-item" data-view="governance" title="制度与口径">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          <span class="nav-label">制度与口径</span>
+        </button>
+
+        <button type="button" class="nav-item" data-view="graph" title="跨项目关系查询">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><line x1="8.5" y1="7.5" x2="10.5" y2="15.5"/><line x1="15.5" y1="7.5" x2="13.5" y2="15.5"/><line x1="9" y1="6" x2="15" y2="6"/></svg>
+          <span class="nav-label">关系查询</span>
+        </button>
+
+        <button type="button" class="nav-item" data-view="settings" title="系统设置">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span class="nav-label">系统设置</span>
         </button>
       </nav>
 
@@ -111,19 +127,18 @@
           <label for="global-operator">当前操作人</label>
           <input id="global-operator" type="text" value="钱总 / 项目管理部" />
         </div>
-        <div class="rule-badge" id="sidebar-rule-badge">核算口径 v3.0.0</div>
       </div>
     </aside>
 
     <main class="main-content">
       <header class="topbar">
         <div class="topbar-title-group">
-          <button type="button" class="btn btn-ghost btn-sm topbar-back-btn hidden" id="topbar-back-btn">
+          <button type="button" class="btn btn-secondary btn-sm topbar-back-btn hidden" id="topbar-back-btn">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
-            <span id="topbar-back-label">返回工作台</span>
+            <span id="topbar-back-label">返回项目全景</span>
           </button>
           <div class="topbar-heading-text">
-            <h1 id="page-title">工作台</h1>
+            <h1 id="page-title">经营驾驶舱</h1>
             <p id="page-subtitle" class="muted" hidden></p>
           </div>
         </div>
@@ -169,6 +184,7 @@
       <section id="view-imports" class="view-section"></section>
       <section id="view-process_map" class="view-section"></section>
       <section id="view-governance" class="view-section"></section>
+      <section id="view-settings" class="view-section"></section>
     </main>
   </div>
 
@@ -212,7 +228,7 @@
       <div class="modal-header">
         <div>
           <h2>本周经营风险简报</h2>
-          <div class="muted">基于确定性规则指标生成 · 所有数字可溯源</div>
+          <div class="muted">基于本期经营台账与核验口径生成 · 数据可追溯</div>
         </div>
         <button class="icon-btn" id="btn-close-ai-briefing">✕</button>
       </div>
@@ -321,16 +337,15 @@
     </div>
   </div>
 
-  <!-- 右下角经营问数工具 -->
-  <button type="button" id="btn-ai-assistant-fab" class="ai-fab" title="打开经营问数助手">经营问数</button>
+  <!-- 经营问数侧滑面板（由顶栏「经营问数」入口统一触发，消除右下角重复悬浮按钮） -->
   <div id="panel-ai-assistant" class="ai-assistant-panel hidden">
     <div class="ai-assistant-header">
       <div>
         <strong>经营问数助手</strong>
-        <div class="muted" id="ai-assistant-scope-hint">全局只读查询 · 所有数字可溯源</div>
+        <div class="muted" id="ai-assistant-scope-hint">跨项目经营问答 · 数据可追溯</div>
       </div>
       <div class="ai-assistant-header-actions">
-        <button type="button" class="btn btn-secondary btn-sm hidden" id="btn-ai-open-project-tab" title="在单项目宽屏「深度分析」页签中打开">宽屏分析</button>
+        <button type="button" class="btn btn-secondary btn-sm hidden" id="btn-ai-open-project-tab" title="在单项目宽屏「AI 深度分析」页签中打开">宽屏分析</button>
         <button type="button" class="btn btn-danger btn-sm hidden" id="btn-stop-ai-assistant">停止</button>
         <button type="button" class="btn btn-secondary btn-sm" id="btn-clear-ai-assistant">清空</button>
         <button type="button" class="icon-btn" id="btn-close-ai-assistant" aria-label="关闭经营问数助手">✕</button>
@@ -338,7 +353,7 @@
     </div>
     <div class="ai-mode-bar" role="tablist" aria-label="分析模式切换">
       <button type="button" class="ai-mode-btn is-active" data-ai-mode="standard" role="tab" aria-selected="true">标准问数</button>
-      <button type="button" class="ai-mode-btn" data-ai-mode="investigate" role="tab" aria-selected="false">深度调查（自主SQL/图谱）</button>
+      <button type="button" class="ai-mode-btn" data-ai-mode="investigate" role="tab" aria-selected="false">深度调查</button>
     </div>
     <div id="ai-assistant-quick" class="ai-quick-bar"></div>
     <div id="ai-assistant-messages" class="ai-messages"></div>
@@ -349,6 +364,6 @@
   </div>
 
   <script src="/vendor/echarts.min.js"></script>
-  <script type="module" src="/js/main.js?v=4.2.4"></script>
+  <script type="module" src="/js/main.js?v=5.3.0"></script>
 </body>
 </html>

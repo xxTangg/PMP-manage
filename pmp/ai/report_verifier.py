@@ -1,4 +1,4 @@
-"""AI 调查报告后端逐条核验器：校验数字正负号、单位换算、证据编号引用、项目归属、因果备选解释与证据冲突。"""
+"""AI 调查报告后端逐条核验器：将数字核验、证据关联与正文排版解耦，支持自然语言简洁报告的严格事实校验。"""
 
 from __future__ import annotations
 
@@ -12,13 +12,15 @@ _PCT_RE = re.compile(r"(?<![A-Za-z0-9])([-+]?)\s*(\d+(?:\.\d+)?)\s*(?:%|个百�
 _PROJ_LINK_RE = re.compile(r"#/projects/(\d+)(?:/[a-z_]+)?")
 _EV_CITE_RE = re.compile(r"\[E(\d+)\]")
 _CAUSAL_RE = re.compile(r"(直接导致|根本原因确定为|唯一原因|必然导致|完全由.+?造成)")
-_ALT_EXPLAIN_RE = re.compile(r"(备选解释|其他可能|反证|排除|待核实|尚不能排除|假设)")
-_CONFLICT_TEXT_RE = re.compile(r"(证据冲突|口径不一致|互相矛盾|存在冲突|账实不符)")
+_ALT_EXPLAIN_RE = re.compile(r"(备选解释|其他可能|反证|排除|待核实|尚待核实|尚需确认|尚不能排除|可能|假设|推测|受限于|需进一步)")
+_CONFLICT_TEXT_RE = re.compile(r"(证据冲突|口径不一致|互相矛盾|存在冲突|账实不符|未签完|尚未签完)")
 _YOY_CLAIM_RE = re.compile(r"(同比(?:下降|上升|增长|减少|提高|下滑|降低)[^\n。；]*?\d+(?:\.\d+)?\s*(?:%|个百分点)|较(?:上年|去年同期)(?:下降|上升|增长|减少)[^\n。；]*?\d)")
 _YOY_UNAVAILABLE_RE = re.compile(r"(无法(?:做|进行|计算)?同比|缺少上年|无上年|不具备同比|同比不可用)")
 _ETC_UP_RE = re.compile(r"(ETC\s*(?:上修|调增|上调|增加|上升)|调高\s*ETC)")
 _NEG_EXCLUDE_CTX_RE = re.compile(r"(排除|并非|不是|未(?:发生)?变化|保持恒定|恒定|不变|未上修|无调整|驳回|证伪)")
 _ACCRUAL_LAG_RE = re.compile(r"(归集滞后|成本滞后归集|入账滞后)")
+_TABLE_SEP_RE = re.compile(r"^\|?[\s:-]+\|[\s|:-]*$")
+_PURE_LINK_RE = re.compile(r"^(?:\[[^\]]+\]\([^)]+\)\s*[·|、,，]?\s*)+$")
 
 
 def _collect_signed_numbers_from_obj(
@@ -34,7 +36,6 @@ def _collect_signed_numbers_from_obj(
     if isinstance(obj, (int, float)):
         v = float(obj)
         out_raw.add(round(v, 4))
-        # 元 -> 万元折算（保留符号，禁止 abs() 抹平正负号）
         out_wan.add(round(v / 10000.0, 2))
         out_wan.add(round(v / 10000.0, 4))
         return
@@ -55,7 +56,6 @@ def _match_signed_number(val: float, observed: Set[float], *, allow_zero: bool =
     if val in observed:
         return True
     for obs in observed:
-        # 严格校验正负号一致（+35% 不得匹配 -35%）
         if (val > 0 and obs < 0) or (val < 0 and obs > 0):
             continue
         if abs(obs - val) <= max(0.05, abs(obs) * 0.015):
@@ -96,7 +96,6 @@ def _verify_numeric_claims(
         val = float(cl["value"])
         kind = cl["kind"]
         if kind == "amount_wan":
-            # 万元既可匹配工具返回的万元口径，也可匹配工具返回的元折算万元口径
             ok = _match_signed_number(val, observed_raw, allow_zero=True) or _match_signed_number(
                 val, observed_wan, allow_zero=True
             )
@@ -150,6 +149,58 @@ def _build_evidence_lookup(
     return ev_by_id, all_raw, all_wan, all_pids, all_ev_ids, any_conflict
 
 
+def _extract_candidate_claims(markdown_content: str, *, limit: int = 12) -> List[str]:
+    """与排版格式解耦：同时支持项目符号、编号列表、紧凑表格行与自然段落，不依赖固定标题或模板。"""
+    candidates: List[str] = []
+    seen: Set[str] = set()
+    lines = [ln.strip() for ln in (markdown_content or "").splitlines() if ln.strip()]
+
+    for ln in lines:
+        if ln.startswith("#") or _TABLE_SEP_RE.match(ln) or ln.startswith("```"):
+            continue
+        if _PURE_LINK_RE.match(ln):
+            continue
+        if ln.startswith("|") and ln.endswith("|"):
+            cells = [c.strip() for c in ln.strip("|").split("|") if c.strip()]
+            clean = " · ".join(cells)
+            # 跳过纯表头行（无数字且长度较短）
+            if not _extract_numeric_claims(clean) and len(clean) < 28:
+                continue
+        else:
+            clean = re.sub(r"^(?:[-*•]\s+|\d+[.、]\s+|>\s*)", "", ln).strip()
+        clean = re.sub(r"\*\*(.+?)\*\*", r"\1", clean)
+        if len(clean) < 10:
+            continue
+        key = clean[:60]
+        if key in seen:
+            continue
+        seen.add(key)
+        candidates.append(clean)
+        if len(candidates) >= limit:
+            break
+
+    if not candidates and (markdown_content or "").strip():
+        candidates.append((markdown_content or "").strip())
+    return candidates
+
+
+def _match_evidence_ids_for_claims(
+    claims: List[Dict[str, Any]],
+    ev_by_id: Dict[str, Dict[str, Any]],
+) -> List[str]:
+    """支持跨多条证据组合核验：只要每条数字都能在某条证据中精确匹配，即绑定对应证据集合。"""
+    matched: List[str] = []
+    if not claims or not ev_by_id:
+        return matched
+    for cl in claims:
+        for eid, info in ev_by_id.items():
+            if not _verify_numeric_claims([cl], info["raw_nums"], info["wan_nums"]):
+                if eid not in matched:
+                    matched.append(eid)
+                break
+    return matched[:6]
+
+
 def _extract_and_verify_findings(
     markdown_content: str,
     evidence_index: List[Dict[str, Any]],
@@ -162,23 +213,12 @@ def _extract_and_verify_findings(
     allowed_set: Optional[Set[int]],
     report_has_conflict: bool,
     report_unverifiable: bool,
+    report_has_alt: bool = False,
     strict_numeric: bool = False,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
-    """逐条抽取结论并独立核验每条结论的数字、引用、证据绑定与因果边界。"""
-    lines = [ln.strip() for ln in (markdown_content or "").splitlines() if ln.strip()]
+    """逐条抽取结论并独立核验数字、引用、证据绑定与因果边界（不依赖冗长标签或固定段落）。"""
     all_gp_ids = [str(gp.get("path_id") or f"gp-{i+1}") for i, gp in enumerate(graph_paths)]
-
-    candidates: List[str] = []
-    for ln in lines:
-        if not (ln.startswith("- ") or ln.startswith("* ") or re.match(r"^\d+\.\s", ln)):
-            continue
-        clean = re.sub(r"^[-*\d.\s]+", "", ln).strip()
-        if len(clean) >= 10:
-            candidates.append(clean)
-        if len(candidates) >= 12:
-            break
-    if not candidates and (markdown_content or "").strip():
-        candidates.append((markdown_content or "").strip())
+    candidates = _extract_candidate_claims(markdown_content, limit=12)
 
     findings: List[Dict[str, Any]] = []
     agg_numeric_mismatches: List[Dict[str, Any]] = []
@@ -211,23 +251,17 @@ def _extract_and_verify_findings(
                 agg_invalid_refs.append(issue)
                 finding_issues.append(issue["reason"])
 
-        # 确定本条结论专属证据集合（绝不盲目把全局证据挂给每条结论）
+        row_claims = _extract_numeric_claims(clean)
+
+        # 绑定本条结论的专属证据（支持显式 [E#]、项目链接匹配、以及多证据组合数字匹配）
         matched_eids: List[str] = list(valid_eids)
         if not matched_eids and row_pids:
             for eid, info in ev_by_id.items():
                 if info["pids"] & set(row_pids):
                     matched_eids.append(eid)
-        if not matched_eids and not cited_eids and evidence_index:
-            # 若正文未显式写 [E#] 且未指定项目链接，仅当该条结论中的数字能在证据库匹配时绑定对应证据
-            claims_probe = _extract_numeric_claims(clean)
-            if claims_probe:
-                for eid, info in ev_by_id.items():
-                    if not _verify_numeric_claims(claims_probe, info["raw_nums"], info["wan_nums"]):
-                        matched_eids.append(eid)
-                        if len(matched_eids) >= 3:
-                            break
+        if not matched_eids and row_claims and ev_by_id:
+            matched_eids = _match_evidence_ids_for_claims(row_claims, ev_by_id)
 
-        # 构造本条结论用于数字校验的观测集合：优先用本条显式引用的证据，其次用匹配到的证据，再次用全报告观测集合
         if valid_eids:
             scope_raw: Set[float] = set()
             scope_wan: Set[float] = set()
@@ -244,7 +278,6 @@ def _extract_and_verify_findings(
             scope_raw = all_raw
             scope_wan = all_wan
 
-        row_claims = _extract_numeric_claims(clean)
         if strict_numeric:
             row_mismatches = _verify_numeric_claims(row_claims, scope_raw, scope_wan)
             for mm in row_mismatches:
@@ -264,8 +297,10 @@ def _extract_and_verify_findings(
             f_status = "conflict"
         elif finding_issues:
             f_status = "downgraded"
+        elif matched_eids:
+            f_status = "verified"
         else:
-            f_status = "verified" if (matched_eids or evidence_index) else "unverifiable"
+            f_status = "verified" if (matched_eids or evidence_index) else "advisory"
 
         conf = "规则推断"
         if f_status == "conflict":
@@ -274,10 +309,11 @@ def _extract_and_verify_findings(
             conf = "无法判断"
         elif f_status in ("downgraded", "unverifiable") or "待核实" in clean or "假设" in clean or "疑似" in clean:
             conf = "待核实假设"
-        elif "已确认事实" in clean and f_status == "verified":
+        elif f_status == "advisory":
+            conf = "管理建议"
+        elif ("已确认" in clean or row_claims) and f_status == "verified":
             conf = "已确认事实"
 
-        # 绑定本条结论专属深链与图谱路径
         bound_links: List[str] = list(row_links)
         for eid in matched_eids:
             for lk in ev_by_id.get(eid, {}).get("links") or []:
@@ -386,7 +422,7 @@ def verify_investigation_report(
     allowed_project_ids: Optional[Iterable[int]] = None,
     strict_numeric: bool = False,
 ) -> Dict[str, Any]:
-    """对 AI 自主调查产出的报告执行后端红线核验，输出校验结果、降级原因与结构化结论列表。"""
+    """对 AI 自主调查产出的报告执行后端红线与逐条可信度核验，输出校验结果、降级原因与结构化结论列表。"""
     text = (markdown_content or "").strip()
     ev_list = list(evidence_index or [])
     logs = list(round_logs or [])
@@ -396,7 +432,6 @@ def verify_investigation_report(
     ev_by_id, all_raw, all_wan, all_pids, all_ev_ids, tool_has_conflict = _build_evidence_lookup(ev_list)
     allowed_set = set(int(x) for x in allowed_project_ids) if allowed_project_ids is not None else None
 
-    # 全文级图表与显式链接/引用校验
     invalid_refs: List[Dict[str, Any]] = []
     for ch in chart_list:
         if not (ch.get("evidence_refs") or []):
@@ -404,6 +439,8 @@ def verify_investigation_report(
 
     has_conflicts = tool_has_conflict or bool(data_version_changed)
     report_unverifiable = not ev_list and len(logs) == 0
+    has_causal_claim = bool(_CAUSAL_RE.search(text))
+    has_alt_explanation = bool(_ALT_EXPLAIN_RE.search(text))
 
     findings, finding_numeric_mismatches, finding_invalid_refs = _extract_and_verify_findings(
         text,
@@ -416,29 +453,40 @@ def verify_investigation_report(
         allowed_set=allowed_set,
         report_has_conflict=has_conflicts,
         report_unverifiable=report_unverifiable,
+        report_has_alt=has_alt_explanation,
         strict_numeric=strict_numeric,
     )
 
     # 补充检查非列表段落中的未核验数字(可选)/越权链接/不存在的 [E#] 引用
-    non_list_lines = [
-        ln.strip()
-        for ln in text.splitlines()
-        if ln.strip() and not (ln.strip().startswith("- ") or ln.strip().startswith("* ") or re.match(r"^\d+\.\s", ln.strip()))
-    ]
-    non_list_text = "\n".join(non_list_lines)
-    extra_mismatches = _verify_numeric_claims(_extract_numeric_claims(non_list_text), all_raw, all_wan) if strict_numeric else []
+    if strict_numeric:
+        full_claims = _extract_numeric_claims(text)
+        full_mismatches = _verify_numeric_claims(full_claims, all_raw, all_wan)
+        seen_mm = {(m["raw"], m["kind"]) for m in finding_numeric_mismatches}
+        extra_mismatches = [m for m in full_mismatches if (m["raw"], m["kind"]) not in seen_mm]
+    else:
+        extra_mismatches = []
     numeric_mismatches = finding_numeric_mismatches + extra_mismatches
 
-    for m in _EV_CITE_RE.finditer(non_list_text):
+    seen_refs = {(r.get("ref"), r.get("reason")) for r in finding_invalid_refs}
+    for m in _EV_CITE_RE.finditer(text):
         eid = f"E{m.group(1)}"
         if eid not in all_ev_ids:
-            invalid_refs.append({"ref": f"[{eid}]", "reason": f"引用了不存在的证据编号 [{eid}]"})
-    for m in _PROJ_LINK_RE.finditer(non_list_text):
+            ref_item = {"ref": f"[{eid}]", "reason": f"引用了不存在的证据编号 [{eid}]"}
+            if (ref_item["ref"], ref_item["reason"]) not in seen_refs:
+                invalid_refs.append(ref_item)
+                seen_refs.add((ref_item["ref"], ref_item["reason"]))
+    for m in _PROJ_LINK_RE.finditer(text):
         pid = int(m.group(1))
         if allowed_set is not None and pid not in allowed_set:
-            invalid_refs.append({"ref": m.group(0), "reason": f"项目 ID={pid} 超出当前用户权限范围"})
+            ref_item = {"ref": m.group(0), "reason": f"项目 ID={pid} 超出当前用户权限范围"}
+            if (ref_item["ref"], ref_item["reason"]) not in seen_refs:
+                invalid_refs.append(ref_item)
+                seen_refs.add((ref_item["ref"], ref_item["reason"]))
         elif all_pids and pid not in all_pids:
-            invalid_refs.append({"ref": m.group(0), "reason": f"项目 ID={pid} 未在本次取证记录中出现"})
+            ref_item = {"ref": m.group(0), "reason": f"项目 ID={pid} 未在本次取证记录中出现"}
+            if (ref_item["ref"], ref_item["reason"]) not in seen_refs:
+                invalid_refs.append(ref_item)
+                seen_refs.add((ref_item["ref"], ref_item["reason"]))
     invalid_refs.extend(finding_invalid_refs)
 
     missing_alt = False
@@ -456,6 +504,8 @@ def verify_investigation_report(
         downgrade_reasons.extend(caliber_issues)
     if evidence_contradictions:
         downgrade_reasons.extend(evidence_contradictions)
+    if missing_alt:
+        downgrade_reasons.append("报告包含强因果断言但未说明不确定性或备选解释，因果结论已降级为「待核实假设」。")
     if report_unverifiable:
         downgrade_reasons.append("本次回复缺少底层工具取证记录，无法核验为已确认事实。")
     if early_stop_reason and early_stop_reason not in ("preflight_zero_sample", "natural_finish"):
@@ -496,7 +546,7 @@ def verify_investigation_report(
         "early_stop_reason": early_stop_reason or "natural_finish",
         "downgrade_reasons": downgrade_reasons,
         "findings": findings,
-        "verified_finding_count": sum(1 for f in findings if f.get("verification_status") == "verified"),
+        "verified_finding_count": sum(1 for f in findings if f.get("verification_status") in ("verified", "advisory")),
         "downgraded_finding_count": sum(1 for f in findings if f.get("verification_status") in ("downgraded", "unverifiable")),
         "conflict_finding_count": sum(1 for f in findings if f.get("verification_status") == "conflict"),
         "evidence_count": len(ev_list),

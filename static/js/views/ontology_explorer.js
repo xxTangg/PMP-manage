@@ -43,7 +43,7 @@ export async function renderProcessMapView(targetEl) {
   if (!container) return;
 
   if (!catalogCache) {
-    container.innerHTML = `<div class="data-panel"><div class="detail-panel-body muted">正在加载项目管理业务流程全景（React Flow）...</div></div>`;
+    container.innerHTML = `<div class="data-panel"><div class="detail-panel-body muted">正在加载业务流程全景...</div></div>`;
   }
 
   try {

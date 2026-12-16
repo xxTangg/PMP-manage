@@ -110,15 +110,16 @@ class AIToolRegistry:
                 "enabled": False,
                 "message": "Neo4j 知识图谱未启用或未连接，请改用 trace_ontology_skeleton / inspect_rule_evidence。",
             }
-        freshness = self.graph_kg.get_sync_freshness()
-        res = fn(self.graph_kg)
-        if isinstance(res, dict) and not freshness.get("in_sync", True):
-            res = {
-                **res,
-                "graph_stale": True,
-                "stale_notice": freshness.get("notice") or "图谱尚未同步最新 SQLite 变更，请以 SQLite 确定性核算为准。",
+        st = self.graph_kg.check_sync_consistency()
+        if not st.get("in_sync"):
+            return {
+                "enabled": True,
+                "graph_blocked": True,
+                "sync_state": st.get("sync_state"),
+                "diffs": st.get("diffs") or [],
+                "message": "Neo4j 图谱与 SQLite 事实源失步，已禁止参与查询，请改用 SQLite 权威工具（trace_ontology_skeleton / inspect_rule_evidence / get_project_detail）。",
             }
-        return res
+        return fn(self.graph_kg)
 
     def _compact_dashboard(self) -> Dict[str, Any]:
         dash = self.queries.get_dashboard()

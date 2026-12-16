@@ -167,16 +167,22 @@ class ProjectViewsQueryMixin:
                         g_bl = BaselineRepo.get_current(conn, gpid)
                         g_ledgers = LedgerRepo.list_by_project(conn, gpid)
                         g_sett = SettlementRepo.get(conn, gpid)
-                        g_ref = self._resolve_as_of(gp, as_of)
                         g_contracts = ContractRepo.list_by_project(conn, gpid)
+                        g_ref = self._resolve_as_of(gp, as_of)
+                        if as_of:
+                            g_contracts = [
+                                c for c in g_contracts
+                                if (_parse_date(c.effective_date or c.signed_date) is None or _parse_date(c.effective_date or c.signed_date) <= g_ref)
+                                and (c.signed_date or c.effective_date or _parse_date(c.created_at) is None or _parse_date(c.created_at) <= g_ref)
+                            ]
                         g_active_sum = round(
                             sum(float(c.amount or 0.0) for c in g_contracts if c.contract_type in ("主合同", "补充协议") and c.status != "已终止"),
                             2,
                         )
-                        g_eff_amt = g_active_sum if g_active_sum > 0 else float(gp.contract_amount or 0.0)
+                        g_eff_contract = g_active_sum if g_active_sum > 0 else float(gp.contract_amount or 0.0)
                         g_cost = evaluate_cost_and_margin(
                             gp, g_bl, g_ledgers, as_of=g_ref, settlement=g_sett,
-                            effective_contract_amount=g_eff_amt,
+                            contract_amount_override=g_eff_contract,
                         )
                         group_summaries_mini.append({"project": gp.to_dict(), "metrics": g_cost})
                     pg_consolidation = build_program_group_consolidation(pg_name, group_summaries_mini)

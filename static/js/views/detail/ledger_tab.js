@@ -3,7 +3,7 @@
 import { state } from "../../state.js?v=3.9.0-pmap";
 import { alertBadge, api, esc, fmtMoney } from "../../api.js?v=3.9.0-pmap";
 import { openVizDrawer } from "../../viz_drawer.js?v=3.9.0-pmap";
-import { openCaseDrawer } from "../../case_drawer.js?v=3.9.0-pmap";
+import { openCaseDrawer } from "../../case_drawer.js?v=4.0.0";
 import { renderFinanceCard } from "./finance.js?v=3.9.0-pmap";
 
 function signedMoney(v) {
@@ -42,7 +42,7 @@ export function renderLedgerTab(container, detail, reload, switchView, onJumpSta
   container.innerHTML = `
     <div class="page-stack">
       <div class="dc-tab-actions">
-        <span class="muted" style="font-size:12.5px;">单项目账目维护：本页支持单笔流水补录与发票追踪；成批预算/科目/流水修改请去「数据中心」。</span>
+        <span class="muted" style="font-size:12.5px;">单项目账目维护：单笔补录与发票追踪统一经数据治理层入库并同步重算指标与图谱；成批台账修改请去「数据中心」。</span>
         <div class="dc-tab-actions-btns">
           ${openCrudDrawer ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-ledger-add-entry">+ 记一笔流水 / 改 ETC</button>` : ""}
           ${openCrudDrawer ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-ledger-edit-invoice">维护发票流转</button>` : ""}

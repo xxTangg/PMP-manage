@@ -1,19 +1,19 @@
-/** 单项目专属宽屏「AI 深度分析」工作台（默认深度调查模式：自主 SQL + Neo4j 多跳 Cypher + 确定性口径） */
+/** 单项目专属宽屏「AI 深度分析」工作台（默认深度调查模式：结合确定性核算口径、台账下钻与关系追溯） */
 
 import { state } from "../../state.js?v=3.9.0-pmap";
-import { api, alertBadge, esc, fmtMoney, toast } from "../../api.js?v=3.9.0-pmap";
+import { api, alertBadge, esc, fmtMoney, renderTokenUsageHtml, toast } from "../../api.js?v=3.9.0-pmap";
 import { renderMarkdown } from "../../markdown.js?v=3.9.0-pmap";
 import { initChart } from "../../charts/base.js?v=3.9.0-pmap";
 
 const TOOL_LABELS = {
   get_semantic_catalog: "业务语义与数据字典",
   calculate_project_metrics: "确定性口径核算引擎",
-  query_sql_readonly: "只读 SQL 台账下钻",
-  query_cypher_readonly: "只读 Cypher 多跳图谱",
+  query_sql_readonly: "台账明细下钻",
+  query_cypher_readonly: "跨项目关联追溯",
   get_source_evidence: "原始单据与凭据溯源",
   search_policy: "管理制度条款检索",
   render_analysis: "结构化图表与路径渲染",
-  deterministic_rules: "离线确定性规则引擎",
+  deterministic_rules: "规则口径核算",
 };
 
 const GRAPH_TOOLS = new Set(["query_cypher_readonly"]);
@@ -76,7 +76,7 @@ function buildProjectTemplates(p) {
       items: [
         {
           title: "沿流程骨架多跳追溯卡点与制度",
-          desc: "Cypher 追溯前置缺失凭据、触发条款与下游影响",
+          desc: "追溯前置缺失凭据、触发条款与下游影响",
           prompt: `请使用图谱多跳查询（query_cypher_readonly）结合原始凭据，沿流程骨架追溯「${name}」当前卡点的上游缺失动作、触发的制度条款与下游阻塞影响。`,
         },
         {
@@ -112,7 +112,7 @@ function bindInternalLinks(container, switchView) {
 function renderAuditList(container, audits) {
   if (!container) return;
   if (!audits.length) {
-    container.innerHTML = `<div class="muted" style="font-size:12px; padding:6px 0;">发起调查后，AI 调用的确定性引擎、SQL 与 Cypher 语句会实时汇总在此，方便逐条审计。</div>`;
+    container.innerHTML = `<div class="muted" style="font-size:12px; padding:6px 0;">发起调查后，查询步骤与底层核验语句会汇总在这里，支持按需展开审计。</div>`;
     return;
   }
   container.innerHTML = audits
@@ -256,7 +256,14 @@ function renderEntryHtml(entry) {
           <span class="muted" style="font-size:11.5px;">证据 ${v.evidence_count || 0} 条 · 图谱路径 ${v.graph_path_count || 0} 条</span>
         </div>
         ${reasons ? `<ul style="margin:4px 0 0 16px;font-size:11.5px;color:#b45309;">${reasons}</ul>` : ""}
-        ${findings}
+        ${
+          findings
+            ? `<details class="pa-evidence-drawer" style="margin-top:6px;">
+                <summary style="cursor:pointer;font-size:12px;color:#475569;user-select:none;">展开证据核验与逐条追问（${(v.findings || []).length} 条）</summary>
+                <div style="margin-top:4px;">${findings}</div>
+              </details>`
+            : ""
+        }
       </div>
     `;
   }
@@ -269,6 +276,12 @@ function renderEntryHtml(entry) {
           ${(entry.graphPaths || []).length ? `<button type="button" class="btn btn-ghost btn-xs" data-view-graph="${entry.id}">在图谱中查看路径</button>` : ""}
         </div>`
       : "";
+
+  const tokenFooterHtml = renderTokenUsageHtml(entry.usage, {
+    mode: entry.backendMode || "",
+    latencyMs: entry.latencyMs || 0,
+    rounds: entry.roundsUsed || 0,
+  });
 
   return `
     <article class="pa-msg pa-msg-bot" data-entry-id="${entry.id}">
@@ -292,7 +305,7 @@ function renderEntryHtml(entry) {
       ${
         entry.usageStats && entry.usageStats.llm_calls !== undefined
           ? `<div class="muted" style="margin-top:8px;padding-top:6px;border-top:1px solid var(--border, #e5e7eb);font-size:11.5px;">已用 Token 数量：<strong>${esc(String(entry.usageStats.total_tokens ?? entry.usageStats.known_total_tokens ?? "未知"))}</strong>（输入 ${esc(String(entry.usageStats.prompt_tokens ?? "未知"))} / 输出 ${esc(String(entry.usageStats.completion_tokens ?? "未知"))}） · 模型调用 ${entry.usageStats.llm_calls} 次</div>`
-          : ""
+          : tokenFooterHtml
       }
       ${errorHtml}
     </article>
@@ -372,8 +385,8 @@ export function renderAiAnalysisTab(container, detail, switchView) {
         <header class="pa-main-header">
           <div class="pa-mode-wrap">
             <div class="seg-tabs" role="tablist" aria-label="单项目分析模式">
-              <button type="button" class="seg-tab ${session.mode === "investigate" ? "active" : ""}" data-pa-mode="investigate" aria-pressed="${session.mode === "investigate"}">深度调查（自主SQL/图谱 · 12轮）</button>
-              <button type="button" class="seg-tab ${session.mode === "standard" ? "active" : ""}" data-pa-mode="standard" aria-pressed="${session.mode === "standard"}">标准问数（快速口径）</button>
+              <button type="button" class="seg-tab ${session.mode === "investigate" ? "active" : ""}" data-pa-mode="investigate" aria-pressed="${session.mode === "investigate"}">深度调查（多步交叉核验）</button>
+              <button type="button" class="seg-tab ${session.mode === "standard" ? "active" : ""}" data-pa-mode="standard" aria-pressed="${session.mode === "standard"}">快速问数</button>
             </div>
             <span class="muted pa-mode-hint" id="pa-mode-hint"></span>
           </div>
@@ -409,8 +422,8 @@ export function renderAiAnalysisTab(container, detail, switchView) {
     if (!modeHintEl) return;
     modeHintEl.textContent =
       session.mode === "investigate"
-        ? "自动锁定当前项目 · 可自主组合确定性口径 + SQL 台账下钻 + Neo4j 多跳 Cypher"
-        : "自动锁定当前项目 · 快速调用 6 个只读原语给出确定性结论";
+        ? "已锁定当前项目上下文 · 结论自动关联台账与制度依据"
+        : "已锁定当前项目上下文 · 快速返回确定性口径指标";
   };
 
   const syncBusyUi = () => {
@@ -424,8 +437,8 @@ export function renderAiAnalysisTab(container, detail, switchView) {
     if (!session.entries.length) {
       msgBox.innerHTML = `
         <div class="pa-welcome">
-          <h3>单项目 AI 深度分析工作台</h3>
-          <p class="muted">已自动锁定 <strong>${esc(p.project_code || "待编号")} · ${esc(p.name)}</strong>。点击左侧任一专题模板，或在下方直接提出开放式经营问题——AI 将像经营分析师一样先核对确定性核算口径，再自主执行只读 SQL 流水下钻与 Neo4j 多跳图谱追溯，所有数字与查询语句均可逐条审计。</p>
+          <h3>单项目 AI 深度分析</h3>
+          <p class="muted">已锁定 <strong>${esc(p.project_code || "待编号")} · ${esc(p.name)}</strong>。点击左侧专题模板或直接输入问题，结论将关联确定性指标与原始凭据。</p>
         </div>
       `;
     } else {
@@ -551,10 +564,14 @@ export function renderAiAnalysisTab(container, detail, switchView) {
                 toast("提示：底层台账已更新，本次追问已按最新数据重新核验", "info");
               }
               botEntry.loadingText = "";
-              botEntry.badgeText = res.mode === "deterministic_rules" ? "确定性规则引擎（离线追问）" : `深度追问 · ${res.model || "DeepSeek"}`;
+              botEntry.backendMode = res.mode || "llm";
+              botEntry.badgeText = res.mode === "deterministic_rules" ? "规则口径核算" : "深度追问";
               botEntry.badgeCls = res.mode === "deterministic_rules" ? "badge-蓝" : "badge-ok";
               botEntry.content = res.content || "";
               botEntry.reasoning = res.reasoning_content || "";
+              botEntry.usage = res.usage || null;
+              botEntry.latencyMs = res.latency_ms || 0;
+              botEntry.roundsUsed = res.rounds_used || 0;
               botEntry.verification = res.verification || null;
               botEntry.charts = res.charts || [];
               botEntry.graphPaths = res.graph_paths || [];
@@ -621,15 +638,18 @@ export function renderAiAnalysisTab(container, detail, switchView) {
     try {
       const res = await api("/api/ai/ask", {
         method: "POST",
-        body: JSON.stringify({ question: scopedQuestion, history: session.history }),
+        body: JSON.stringify({ question: scopedQuestion, history: session.history, scope_project_ids: [p.id] }),
       });
       session.history.push({ role: "user", content: scopedQuestion });
       session.history.push({ role: "assistant", content: res.content });
       if (session.history.length > 10) session.history.splice(0, session.history.length - 10);
 
       const isRule = res.mode === "deterministic_rules";
-      botEntry.badgeText = isRule ? "确定性规则引擎" : `DeepSeek · ${res.model}`;
+      botEntry.backendMode = res.mode || "llm";
+      botEntry.badgeText = isRule ? "规则口径核算" : "AI 深度分析";
       botEntry.badgeCls = isRule ? "badge-蓝" : "badge-ok";
+      botEntry.usage = res.usage || null;
+      botEntry.latencyMs = res.latency_ms || 0;
       botEntry.metaText = res.latency_ms > 0 ? `${(res.latency_ms / 1000).toFixed(1)}s` : "";
       botEntry.toolTags = res.tool_calls_used || [];
       botEntry.reasoning = res.reasoning_content || "";
@@ -671,7 +691,7 @@ export function renderAiAnalysisTab(container, detail, switchView) {
       question: rawQuestion,
       badgeText: "深度调查启动中...",
       badgeCls: "badge-蓝",
-      metaText: "上限 12 轮",
+      metaText: "上限 4 轮",
       offlineNotice: "",
       steps: [],
       reasoning: "",
@@ -782,6 +802,10 @@ export function renderAiAnalysisTab(container, detail, switchView) {
         botEntry.metaText = [callTxt, tokTxt, costTxt, sec].filter(Boolean).join(" · ") + lim;
         botEntry.usageStats = usage;
         botEntry.scopePreflight = ev.scope_preflight || {};
+        botEntry.usage = ev.usage || null;
+        botEntry.latencyMs = ev.latency_ms || 0;
+        botEntry.roundsUsed = ev.rounds_used || 0;
+        if (ev.mode) botEntry.backendMode = ev.mode;
         botEntry.charts = ev.charts || [];
         botEntry.graphPaths = ev.graph_paths || [];
         botEntry.roundLogs = ev.round_logs || [];
@@ -799,7 +823,13 @@ export function renderAiAnalysisTab(container, detail, switchView) {
       const resp = await fetch("/api/ai/investigate/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: scopedQuestion, history: session.history, max_rounds: 12, request_id: reqId }),
+        body: JSON.stringify({
+          question: scopedQuestion,
+          history: session.history,
+          max_rounds: 4,
+          scope_project_ids: [p.id],
+          request_id: reqId,
+        }),
         signal: controller.signal,
       });
       if (!resp.ok || !resp.body) {

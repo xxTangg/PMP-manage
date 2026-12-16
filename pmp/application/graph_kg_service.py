@@ -1764,9 +1764,16 @@ class GraphKGService:
         threading.Thread(target=_worker, daemon=True, name="pmp-neo4j-sync").start()
 
     def _ensure_synced(self) -> None:
-        """P0.2: 只读查询路径严禁触发整图重建，仅校验图谱已启用。"""
+        """只读查询路径严禁触发整图重建，但必须校验 Neo4j 与 SQLite 事实源严格同步，失步时禁止参与查询。"""
         if not self.client.enabled:
             raise Neo4jError("未配置 NEO4J_HTTP_URL，无法执行 Cypher 知识图谱查询。")
+        st = self.check_sync_consistency()
+        if not st.get("in_sync"):
+            diffs = st.get("diffs") or []
+            detail = "；".join(str(x) for x in diffs[:3]) or "图谱版本与业务事实库不一致"
+            raise Neo4jError(
+                f"Neo4j 图谱与 SQLite 事实源失步（sync_state={st.get('sync_state')}）：{detail}"
+            )
 
     def query_project_loss_attribution(self, project_id: int) -> Dict[str, Any]:
         """Cypher 归因查询 1：单项目亏损/超支金额、分项成本节点归属、触发制度告警与变更风险事件。"""

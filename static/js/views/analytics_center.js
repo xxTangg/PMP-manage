@@ -12,7 +12,7 @@ import {
 } from "../charts.js?v=3.9.0-pmap";
 import { renderPortfolioSection } from "./impact/portfolio.js?v=3.9.0-pmap";
 import { sendPromptToAi } from "./impact/shared.js?v=3.9.0-pmap";
-import { renderEntityGraphSection } from "./entity_graph.js?v=3.9.0-pmap";
+import { renderEntityGraphSection } from "./entity_graph.js?v=4.0.0";
 
 const ANALYTICS_TABS = [
   { key: "profit", label: "盈利与成本", dims: [["cost", "费用超支科目"], ["inventory", "滞留存货敞口"]] },
@@ -183,7 +183,7 @@ function renderTrendAndBenchmark(body, data, switchView) {
       <div class="data-panel-header">
         <div>
           <h2 class="data-panel-title">分支机构经营与毛利对标</h2>
-          <div class="data-panel-caption">点击分支机构行，下钻至项目管理台账</div>
+          <div class="data-panel-caption">点击分支机构行，下钻至项目全景</div>
         </div>
       </div>
       ${(data.by_branch || []).length ? `<div class="table-wrap"><table class="data-table">

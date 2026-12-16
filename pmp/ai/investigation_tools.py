@@ -443,6 +443,202 @@ class InvestigationToolRegistry:
         if allowed is not None and int(project_id) not in allowed:
             raise AccessDeniedError(f"当前权限范围无权访问项目 ID={project_id}。")
 
+    @staticmethod
+    def _strip_noise_dict(obj: Dict[str, Any], *, max_str_len: int = 240) -> Dict[str, Any]:
+        """剔除空值/冗余审计字段并截断超长文本，减少无效 Token 消耗。"""
+        out: Dict[str, Any] = {}
+        for k, v in obj.items():
+            if v is None or v == "" or v == [] or v == {}:
+                continue
+            if k in ("created_at", "updated_at", "import_batch_id", "is_voided", "raw_payload_json"):
+                continue
+            if isinstance(v, str) and len(v) > max_str_len:
+                out[k] = v[:max_str_len] + "…"
+            else:
+                out[k] = v
+        return out
+
+    @classmethod
+    def _slim_project_detail(cls, d: Dict[str, Any], pid: int) -> Dict[str, Any]:
+        """精简单项目核算输出：移除 findings 中每条约 13KB 的 flow_attribution 与冗余完整项，保留全部权威指标。"""
+        raw_proj = d.get("project") or {}
+        slim_proj = cls._strip_noise_dict(dict(raw_proj), max_str_len=200)
+        slim_proj["id"] = raw_proj.get("id", pid)
+
+        raw_metrics = dict(d.get("metrics") or {})
+        slim_metrics: Dict[str, Any] = {}
+        for mk, mv in raw_metrics.items():
+            if mv is None or mv == "" or mv == [] or mv == {}:
+                continue
+            if mk == "cost_structure_variance" and isinstance(mv, list):
+                slim_metrics[mk] = [
+                    {
+                        k: item.get(k)
+                        for k in ("code", "category", "budget", "actual", "variance", "variance_pct", "is_overrun")
+                        if item.get(k) is not None
+                    }
+                    for item in mv
+                    if isinstance(item, dict)
+                ]
+            elif mk == "receivable" and isinstance(mv, dict):
+                rec_copy = {k: v for k, v in mv.items() if k not in ("nodes", "items") and v is not None and v != ""}
+                rec_fields = (
+                    "milestone", "name", "planned_date", "due_date", "planned_amount", "amount",
+                    "received_amount", "unpaid_amount", "overdue_amount", "overdue_days",
+                    "overdue_months", "status", "supervision_level",
+                )
+                for list_key in ("nodes", "items"):
+                    if isinstance(mv.get(list_key), list):
+                        rec_copy[list_key] = [
+                            {
+                                k: n.get(k)
+                                for k in rec_fields
+                                if n.get(k) is not None and n.get(k) != ""
+                            }
+                            for n in mv[list_key][:12]
+                            if isinstance(n, dict)
+                        ]
+                slim_metrics[mk] = rec_copy
+            elif mk == "schedule" and isinstance(mv, dict):
+                sch_copy = {k: v for k, v in mv.items() if k != "milestones" and v is not None and v != ""}
+                if isinstance(mv.get("milestones"), list):
+                    sch_copy["milestones"] = [
+                        {
+                            k: ms.get(k)
+                            for k in ("name", "planned_date", "actual_date", "status", "delay_days", "verified")
+                            if ms.get(k) is not None and ms.get(k) != ""
+                        }
+                        for ms in mv["milestones"][:12]
+                        if isinstance(ms, dict)
+                    ]
+                slim_metrics[mk] = sch_copy
+            else:
+                slim_metrics[mk] = mv
+
+        _sev_rank = {"红": 0, "高": 0, "橙": 1, "中": 1, "黄": 2, "低": 2, "蓝": 3}
+        raw_findings = [f for f in (d.get("findings") or []) if isinstance(f, dict)]
+        raw_findings.sort(
+            key=lambda f: _sev_rank.get(str(f.get("alert_level") or f.get("severity") or "").strip(), 4)
+        )
+        slim_findings: List[Dict[str, Any]] = []
+        for f in raw_findings[:16]:
+            item: Dict[str, Any] = {}
+            for fk in (
+                "rule_id", "code", "category", "alert_level", "severity", "title",
+                "fact", "summary", "policy_clause", "citation", "impact_amount",
+                "owner", "stage_key", "stage_name", "suggestion",
+            ):
+                val = f.get(fk)
+                if val is not None and val != "":
+                    item[fk] = val[:160] + "…" if isinstance(val, str) and len(val) > 160 else val
+            fa = f.get("flow_attribution")
+            if isinstance(fa, dict):
+                act = fa.get("activity") if isinstance(fa.get("activity"), dict) else {}
+                act_code = act.get("code") or fa.get("activity_code") or ""
+                act_name = act.get("name") or fa.get("activity_name") or ""
+                if act_code or act_name:
+                    item["flow_activity"] = f"{act_code} {act_name}".strip()
+            slim_findings.append(item)
+
+        _dc_done_statuses = {"已确认", "不适用", "完整", "已补齐", "通过", "complete", "ok"}
+        raw_dc = d.get("data_completeness") or {}
+        slim_dc: Dict[str, Any] = {}
+        if isinstance(raw_dc, dict):
+            for k, v in raw_dc.items():
+                if k in ("items", "dimensions", "checks") and isinstance(v, list):
+                    incomplete: List[Dict[str, Any]] = []
+                    for it in v:
+                        if not isinstance(it, dict):
+                            continue
+                        if str(it.get("status") or "").strip() in _dc_done_statuses:
+                            continue
+                        proj_it = {
+                            dk: (it[dk][:120] + "…" if isinstance(it[dk], str) and len(it[dk]) > 120 else it[dk])
+                            for dk in ("key", "name", "status", "responsible_dept", "remediation_hint")
+                            if it.get(dk) is not None and it.get(dk) != ""
+                        }
+                        incomplete.append(proj_it or cls._strip_noise_dict(it, max_str_len=120))
+                    slim_dc[k] = incomplete
+                    slim_dc["complete_items_count"] = max(0, len(v) - len(incomplete))
+                elif v is not None and v != "":
+                    slim_dc[k] = v
+
+        raw_gaps = d.get("data_gaps") or []
+        slim_gaps = [
+            cls._strip_noise_dict(g, max_str_len=160) if isinstance(g, dict) else str(g)[:160]
+            for g in raw_gaps[:20]
+        ]
+
+        raw_settle = d.get("settlement")
+        slim_settle = cls._strip_noise_dict(dict(raw_settle), max_str_len=200) if isinstance(raw_settle, dict) else raw_settle
+
+        return {
+            "scope": "project",
+            "project": slim_proj,
+            "metrics": slim_metrics,
+            "settlement": slim_settle,
+            "findings": slim_findings,
+            "data_gaps": slim_gaps,
+            "data_completeness": slim_dc,
+            "links": {
+                "overview": f"#/projects/{pid}/overview",
+                "ledger": f"#/projects/{pid}/ledger",
+                "process": f"#/projects/{pid}/process",
+                "issues": f"#/projects/{pid}/issues",
+                "settlement": f"#/projects/{pid}/settlement",
+            },
+        }
+
+    def build_compact_project_packet(
+        self,
+        project_id: int,
+        *,
+        access_context: Optional[AccessContext] = None,
+    ) -> Dict[str, Any]:
+        """单项目 0-Token 后端预取数据包：一次性汇总确定性指标、精简原始凭据与 Neo4j 语义摘要。"""
+        pid = int(project_id)
+        ctx = access_context or DEFAULT_FULL_ACCESS
+        self._check_project_access(pid, ctx)
+        proj_metrics = self._calculate_project_metrics(scope="project", project_id=pid, access_context=ctx)
+        src_ev = self._get_source_evidence(project_id=pid, evidence_kind="all", limit=4, access_context=ctx)
+        compact_ev = {
+            k: v
+            for k, v in (src_ev.get("evidence") or {}).items()
+            if k not in ("settlement", "entity_links") and isinstance(v, dict) and int(v.get("count") or 0) > 0
+        }
+        packet: Dict[str, Any] = {
+            "prefetched": True,
+            "project": proj_metrics.get("project"),
+            "metrics": proj_metrics.get("metrics"),
+            "settlement": proj_metrics.get("settlement"),
+            "findings": proj_metrics.get("findings") or [],
+            "data_gaps": proj_metrics.get("data_gaps") or [],
+            "data_completeness": proj_metrics.get("data_completeness") or {},
+            "source_evidence": compact_ev,
+            "links": proj_metrics.get("links") or {},
+        }
+        if self.graph_kg and self.graph_kg.client.enabled and ctx.is_full_access:
+            try:
+                fresh = self.graph_kg.get_sync_freshness()
+                if not fresh.get("in_sync"):
+                    packet["graph_blocked"] = True
+                    packet["graph_sync_state"] = fresh.get("sync_state")
+                    packet["graph_diffs"] = fresh.get("diffs") or []
+                else:
+                    gev = self.graph_kg.build_project_semantic_evidence(pid)
+                    if isinstance(gev, dict):
+                        packet["graph_summary"] = {
+                            k: v
+                            for k, v in gev.items()
+                            if k in ("project_node", "rule_alerts", "upstream_root_causes", "downstream_impacts", "cross_project_links")
+                            and v
+                        }
+            except Exception as exc:
+                packet["graph_blocked"] = True
+                packet["graph_sync_state"] = "failed"
+                packet["graph_diffs"] = [str(exc)]
+        return packet
+
     def _get_semantic_catalog(
         self,
         section: str = "all",
@@ -459,13 +655,18 @@ class InvestigationToolRegistry:
 
         if sec in ("all", "sql"):
             table_items: List[Dict[str, Any]] = []
+            skip_tables = {
+                "system_meta", "investigation_audit_logs", "proactive_configs",
+                "proactive_tasks", "proactive_findings", "investigation_reports",
+                "ai_triage_reports", "compiled_ontology_rules",
+            }
             with self.queries.db.read_session() as conn:
                 t_rows = conn.execute(
                     "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
                 ).fetchall()
                 for tr in t_rows:
                     tname = str(tr["name"])
-                    if tname in ("system_meta", "investigation_audit_logs"):
+                    if tname in skip_tables:
                         continue
                     if requested_tables and tname.lower() not in requested_tables:
                         continue
@@ -476,47 +677,44 @@ class InvestigationToolRegistry:
                         table_items.append({"table": tname, "description": desc})
                         continue
                     cols = [
-                        {"name": str(c["name"]), "type": str(c["type"] or "")}
+                        str(c["name"])
                         for c in conn.execute(f"PRAGMA table_info({tname})").fetchall()
+                        if str(c["name"]) not in ("created_at", "updated_at")
                     ]
                     if kw and not requested_tables:
-                        hay = f"{tname} {desc} " + " ".join(c["name"] for c in cols)
+                        hay = f"{tname} {desc} " + " ".join(cols)
                         if kw not in hay.lower():
                             continue
                     table_items.append(
                         {
                             "table": tname,
                             "description": desc,
-                            "columns": [f"{c['name']}({c['type']})" if c["type"] else c["name"] for c in cols],
+                            "columns": cols,
                         }
                     )
             out["sql_schema"] = {
                 "dialect": "SQLite3 (read-only)",
                 "enums": {
                     "cost_and_cash_ledger.entry_type": list(LEDGER_CATEGORIES_BY_TYPE.keys()),
-                    "cost_and_cash_ledger.categories_by_type": {k: list(v) for k, v in LEDGER_CATEGORIES_BY_TYPE.items()},
                     "projects.business_type": list(BUSINESS_TYPES),
                     "projects.scale_level": list(SCALE_LEVELS),
                     "projects.branch": list(BRANCHES),
                     "projects.status": list(PROJECT_STATUSES),
                 },
                 "units_and_null_rules": {
-                    "amount_unit_in_db": "元（人民币）",
-                    "display_unit_for_management": "万元（保留两位小数，1万元=10000元）",
-                    "void_filter_required_tables": [
+                    "amount_unit_in_db": "元（展示折算万元保留2位小数）",
+                    "void_filter_tables": [
                         "cost_and_cash_ledger",
                         "labor_allocations",
                         "process_settlements",
                         "change_and_risk_records",
                         "invoice_trackings",
                     ],
-                    "null_semantics": "缺失指标（如缺ETC时的eac_cost/estimated_margin_rate、无上期时的同比变化率、分母为0时的比率）保持为 null，严禁用 0 替代缺失数据。",
+                    "null_semantics": "缺失指标保持 null，严禁用 0 替代。",
                 },
                 "query_rules": [
-                    "查询 cost_and_cash_ledger / labor_allocations / process_settlements / change_and_risk_records / invoice_trackings 时务必过滤 is_voided = 0",
-                    f"cost_and_cash_ledger.entry_type 真实枚举为：{_LEDGER_ENTRY_TYPES_TEXT}（注意实际成本为「实际成本」，不是「成本发生」）",
-                    "金额字段在 SQLite 中单位均为【元】，输出给管理者时折算为万元保留两位小数",
-                    "严禁用裸 SQL 自行重新定义毛利率、自然月逾期督办等级、EAC 或关闭合规口径——权威经营指标与跨期对比必须调用 calculate_project_metrics",
+                    f"过滤 is_voided=0；entry_type 枚举：{_LEDGER_ENTRY_TYPES_TEXT}",
+                    "权威毛利率/EAC/逾期督办等级以 calculate_project_metrics 为准，勿用裸 SQL 重算",
                 ],
                 "tables": table_items,
                 "on_demand_filtered": bool(requested_tables),
@@ -1243,22 +1441,7 @@ class InvestigationToolRegistry:
 
         if sc == "project":
             d = self.queries.get_project_detail(pid, as_of=as_of_date)
-            return {
-                "scope": "project",
-                "project": d["project"],
-                "metrics": d["metrics"],
-                "settlement": d.get("settlement"),
-                "findings": d.get("findings") or [],
-                "data_gaps": d.get("data_gaps") or [],
-                "data_completeness": d.get("data_completeness") or {},
-                "links": {
-                    "overview": f"#/projects/{pid}/overview",
-                    "ledger": f"#/projects/{pid}/ledger",
-                    "process": f"#/projects/{pid}/process",
-                    "issues": f"#/projects/{pid}/issues",
-                    "settlement": f"#/projects/{pid}/settlement",
-                },
-            }
+            return self._slim_project_detail(d, pid)
         if sc == "cost_trace":
             return {"scope": "cost_trace", **self.queries.get_project_cost_trace(pid, as_of=as_of_date)}
         if sc == "closeout":
@@ -1344,12 +1527,19 @@ class InvestigationToolRegistry:
 
         t0 = time.monotonic()
         try:
-            # P0.2: 查询路径严禁触发整图重建，仅检查同步新鲜度并显式标注
-            stale_notice = ""
+            # 图谱投影门禁：失步或同步失败时严禁参与关系查询及 AI 归因分析
             if hasattr(self.graph_kg, "get_sync_freshness"):
                 fresh = self.graph_kg.get_sync_freshness()
-                if not fresh.get("in_sync", True):
-                    stale_notice = fresh.get("notice") or "图谱存在待同步变更，请优先以 SQLite 核算为准或先在数据中心触发同步。"
+                if not fresh.get("in_sync", False):
+                    return {
+                        "ok": False,
+                        "enabled": True,
+                        "graph_blocked": True,
+                        "sync_state": fresh.get("sync_state"),
+                        "diffs": fresh.get("diffs") or [],
+                        "error": fresh.get("notice") or "Neo4j 图谱与 SQLite 事实源失步，已禁止参与归因查询。",
+                        "hint": "图谱与 SQLite 失步，已禁止参与归因查询，请改用 query_sql_readonly 或 calculate_project_metrics。",
+                    }
             cap = max(1, min(200, int(max_rows or 100)))
             rows = read_client.run_guarded_readonly_cypher(
                 cypher,
@@ -1357,7 +1547,7 @@ class InvestigationToolRegistry:
                 max_hops=6,
                 timeout_sec=10,
             )
-            out_res = {
+            return {
                 "ok": True,
                 "enabled": True,
                 "row_count": len(rows),
@@ -1366,10 +1556,6 @@ class InvestigationToolRegistry:
                 "reason": reason,
                 "rows": rows,
             }
-            if stale_notice:
-                out_res["graph_stale"] = True
-                out_res["stale_notice"] = stale_notice
-            return out_res
         except Neo4jError as exc:
             return {
                 "ok": False,
@@ -1425,7 +1611,7 @@ class InvestigationToolRegistry:
         if pid is None and kind == "all":
             return {"ok": False, "error": "查询全项目汇总证据时必须指定具体的 evidence_kind（如 risk_cases、ledger）。"}
 
-        per_kind_limit = min(lim, 10) if kind == "all" else lim
+        per_kind_limit = min(lim, 6) if kind == "all" else lim
         evidence: Dict[str, Any] = {}
         total_rows = 0
         total_available_rows = 0
@@ -1489,12 +1675,23 @@ class InvestigationToolRegistry:
 
                 sql = f"SELECT * FROM {tbl} {where_sql} ORDER BY {spec['order']} LIMIT ?"
                 rows = []
+                _rc_keep = (
+                    "id", "case_no", "category", "alert_level", "priority", "title",
+                    "case_status", "risk_status", "impact_amount", "owner", "due_date", "confirmed_fact",
+                )
                 for r in conn.execute(sql, [*params, per_kind_limit]).fetchall():
-                    row_dict = dict(r)
+                    raw_row = dict(r)
+                    if kind == "all" and k == "risk_cases":
+                        raw_row = {rk: raw_row.get(rk) for rk in _rc_keep if raw_row.get(rk) is not None}
+                        row_dict = self._strip_noise_dict(raw_row, max_str_len=140)
+                    else:
+                        row_dict = self._strip_noise_dict(raw_row, max_str_len=160 if kind == "all" else 200)
                     if restricted:
                         row_dict = {rk: rv for rk, rv in row_dict.items() if rk.lower() not in restricted}
                     rows.append(row_dict)
                 route_info = _EVIDENCE_ROUTES[k](pid) if pid is not None else {"hash": "#/cases", "label": "授权范围明细"}
+                if kind == "all" and not rows:
+                    continue
                 evidence[k] = {
                     "count": len(rows),
                     "total_count": total_cnt,

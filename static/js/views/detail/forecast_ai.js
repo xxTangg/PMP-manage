@@ -21,7 +21,7 @@ export function renderAiForecastResult(panelEl, project, aiData, reload) {
   panelEl.innerHTML = `
     <div class="detail-section-header">
       <div class="ai-exec-badges">
-        <span class="detail-copy detail-strong">DeepSeek 情景推演与干预方案</span>
+        <span class="detail-copy detail-strong">AI 情景推演与干预方案</span>
         <span class="badge ${verdictCls}">${esc(aiData.trajectory_verdict || "—")}</span>
         <span class="muted detail-caption">模型 ${esc(aiData.model || "deepseek")} · ${(aiData.latency_ms / 1000).toFixed(1)}s</span>
       </div>

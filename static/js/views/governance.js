@@ -83,7 +83,7 @@ function renderDryRunBlock(dryRun, explanation = "", cannotReason = "") {
     <div class="sub-panel" style="margin-top:12px;">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
         <h3 style="margin:0;">全库真实数据试跑报告</h3>
-        <span class="badge badge-ok">AST 安全校验通过</span>
+        <span class="badge badge-ok">规则校验通过</span>
       </div>
       ${explanation ? `<p style="margin:0 0 10px; font-size:13px;"><strong>规则口径说明：</strong>${esc(explanation)}</p>` : ""}
       <div style="display:flex; gap:14px; flex-wrap:wrap; font-size:13px; margin-bottom:10px;">
@@ -213,11 +213,11 @@ async function openRuleCompilerModal(ruleItem, onActivated) {
 
     <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:12px;">
       <button type="button" class="btn btn-primary btn-sm" id="rc-btn-ai-compile">AI 试编并全库试跑</button>
-      <button type="button" class="btn btn-secondary btn-sm" id="rc-btn-dry-run">按下方 AST 重新试跑</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="rc-btn-dry-run">按调整后规则重新试跑</button>
     </div>
 
     <details style="margin-top:10px;" ${initialAst ? "" : ""}>
-      <summary class="muted" style="cursor:pointer; font-size:12.5px;">高级：查看或微调确定性规则 AST（JSON）</summary>
+      <summary class="muted" style="cursor:pointer; font-size:12.5px;">高级：查看或微调规则定义（JSON）</summary>
       <textarea id="rc-ast-editor" rows="7" style="width:100%; margin-top:6px; font-family:monospace; font-size:12px; padding:8px; border:1px solid var(--border-strong); border-radius:6px;">${
         initialAst ? esc(JSON.stringify(initialAst, null, 2)) : ""
       }</textarea>
@@ -257,7 +257,7 @@ async function openRuleCompilerModal(ruleItem, onActivated) {
   btnAiCompile.addEventListener("click", async () => {
     btnAiCompile.disabled = true;
     btnDryRun.disabled = true;
-    resultBox.innerHTML = `<p class="muted" style="margin-top:12px;">正在调用大模型编译规则并在全库真实项目上试跑...</p>`;
+    resultBox.innerHTML = `<p class="muted" style="margin-top:12px;">正在解析规则并在全库真实项目上试跑...</p>`;
     try {
       const res = await ontologyRulesApi.compileDraft(ruleItem.rule_id, {
         object_id: objSelect.value,
@@ -289,7 +289,7 @@ async function openRuleCompilerModal(ruleItem, onActivated) {
     try {
       parsedAst = JSON.parse(astEditor.value || "null");
     } catch {
-      toast("AST JSON 格式不合法，请检查语法。", "err");
+      toast("规则定义 JSON 格式不合法，请检查语法。", "err");
       return;
     }
     btnDryRun.disabled = true;
@@ -421,7 +421,7 @@ export async function renderGovernanceView(switchView) {
           ? `<section class="data-panel" aria-label="制度规则运行态活化工作台">
               <div class="data-panel-header" style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
                 <div>
-                  <div class="data-panel-title">制度规则活化工作台（不改代码 · 试跑验真 · 人工批准生效）</div>
+                  <div class="data-panel-title">制度规则配置与试跑验证</div>
                   <div class="muted" style="font-size:12.5px; margin-top:2px;">
                     共 <strong>${ruleStatuses.total}</strong> 条制度规则 ·
                     已自动校验 <strong>${activeTotal}</strong> 条（原生 ${counts.native} / 运行态启用 ${counts.compiled_active}） ·

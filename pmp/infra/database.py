@@ -488,7 +488,8 @@ CREATE TABLE IF NOT EXISTS risk_cases (
     impact_label TEXT NOT NULL DEFAULT '',
     case_status TEXT NOT NULL DEFAULT '待核实',
     task_status TEXT NOT NULL DEFAULT '待办理',
-    risk_status TEXT NOT NULL DEFAULT '经营风险仍存在',
+    tracking_status TEXT NOT NULL DEFAULT '未跟进',
+    risk_status TEXT NOT NULL DEFAULT '风险持续',
     residual_impact_amount REAL NOT NULL DEFAULT 0,
     residual_impact_days INTEGER NOT NULL DEFAULT 0,
     residual_summary TEXT NOT NULL DEFAULT '',
@@ -690,6 +691,7 @@ CREATE TABLE IF NOT EXISTS proactive_findings (
     graph_paths_json TEXT NOT NULL DEFAULT '[]',
     charts_json TEXT NOT NULL DEFAULT '[]',
     report_id INTEGER,
+    promoted_case_id INTEGER,
     revision_count INTEGER NOT NULL DEFAULT 0,
     revision_note TEXT NOT NULL DEFAULT '',
     user_note TEXT NOT NULL DEFAULT '',
@@ -777,6 +779,7 @@ class Database:
         reason: str = "",
         conn: Optional[sqlite3.Connection] = None,
         project_id: Optional[int] = None,
+        project_ids: Optional[list[int]] = None,
     ) -> int:
         """业务变更时在同事务内递增持久化 data_revision 并记录待同步脏项目集合。"""
         ts = now_iso()
@@ -797,7 +800,10 @@ class Database:
                 )
             full_row = c.execute("SELECT value FROM system_meta WHERE key = 'pending_full_sync'").fetchone()
             is_full = bool(full_row and str(full_row["value"]) == "1")
-            if project_id is None:
+            scoped_ids = sorted({int(x) for x in (project_ids or []) if x is not None})
+            if project_id is not None:
+                scoped_ids = sorted(set(scoped_ids) | {int(project_id)})
+            if not scoped_ids and project_ids is None:
                 c.execute(
                     "INSERT OR REPLACE INTO system_meta(key, value, updated_at) VALUES ('pending_full_sync', '1', ?)",
                     (ts,),
@@ -806,13 +812,13 @@ class Database:
                     "INSERT OR REPLACE INTO system_meta(key, value, updated_at) VALUES ('pending_sync_project_ids', '[]', ?)",
                     (ts,),
                 )
-            elif not is_full:
+            elif scoped_ids and not is_full:
                 p_row = c.execute("SELECT value FROM system_meta WHERE key = 'pending_sync_project_ids'").fetchone()
                 try:
                     pids = set(int(x) for x in json.loads(p_row["value"]) if str(x).isdigit()) if p_row else set()
                 except Exception:
                     pids = set()
-                pids.add(int(project_id))
+                pids.update(scoped_ids)
                 c.execute(
                     "INSERT OR REPLACE INTO system_meta(key, value, updated_at) VALUES ('pending_sync_project_ids', ?, ?)",
                     (json.dumps(sorted(pids)), ts),
@@ -1025,7 +1031,8 @@ class Database:
         """兼容升级 v300 增量字段（幂等添加列，保持 PRAGMA user_version = 300 不变）。"""
         migrations = {
             "risk_cases": [
-                ("risk_status", "TEXT NOT NULL DEFAULT '经营风险仍存在'"),
+                ("tracking_status", "TEXT NOT NULL DEFAULT '未跟进'"),
+                ("risk_status", "TEXT NOT NULL DEFAULT '风险持续'"),
                 ("residual_impact_amount", "REAL NOT NULL DEFAULT 0"),
                 ("residual_impact_days", "INTEGER NOT NULL DEFAULT 0"),
                 ("residual_summary", "TEXT NOT NULL DEFAULT ''"),
@@ -1033,6 +1040,9 @@ class Database:
                 ("accepted_basis", "TEXT NOT NULL DEFAULT ''"),
                 ("recurrence_count", "INTEGER NOT NULL DEFAULT 0"),
                 ("verification_detail_json", "TEXT NOT NULL DEFAULT '{}'"),
+            ],
+            "proactive_findings": [
+                ("promoted_case_id", "INTEGER"),
             ],
             "settlement_and_closeout": [
                 ("abnormal_close_approver", "TEXT NOT NULL DEFAULT ''"),

@@ -1,8 +1,9 @@
-/** 视图：项目台账目录（全量检索 · 互斥同步筛选 · 新建项目主入口 · 统一点击进工作区） */
+/** 视图：项目全景（高频/低频筛选分层 · 经营指标/风险/数据完整性 · 点击直达单项目工作区） */
 
 import { state } from "../state.js?v=3.9.0-pmap";
 import { alertBadge, api, esc, fmtMoney } from "../api.js?v=3.9.0-pmap";
-import { openAnomalyDrawer } from "../anomaly_drawer.js?v=3.9.0-pmap";
+
+let moreFiltersOpen = false;
 
 let projectsPage = 1;
 const PROJECTS_PAGE_SIZE = 15;
@@ -44,11 +45,14 @@ export async function renderProjectsList(switchView) {
   if (projectsPage > totalPages) projectsPage = totalPages;
   const pageItems = filteredItems.slice((projectsPage - 1) * PROJECTS_PAGE_SIZE, projectsPage * PROJECTS_PAGE_SIZE);
 
+  const hasLowFreqActive = Boolean(state.filters.business_type || state.filters.scale_level || state.filters.status);
+  const showMoreFilters = moreFiltersOpen || hasLowFreqActive;
+
   el.innerHTML = `
     <div class="page-stack projects-page">
       <section class="filter-panel" aria-label="项目台账筛选">
         <div class="filter-grid">
-          <div class="filter-field filter-field-wide">
+          <div class="filter-field">
             <label for="flt-keyword">项目关键词</label>
             <input id="flt-keyword" placeholder="项目名称 / 编号 / 项目经理" value="${esc(state.filters.keyword)}" />
           </div>
@@ -56,6 +60,17 @@ export async function renderProjectsList(switchView) {
             <label for="flt-alert">风险等级</label>
             <select id="flt-alert">${optHtml(state.meta.alert_levels, state.filters.alert_level, "风险等级")}</select>
           </div>
+          <div class="filter-field">
+            <label for="flt-branch">分支机构</label>
+            <select id="flt-branch">${optHtml([...new Set([...state.meta.branches, state.filters.branch].filter(Boolean))], state.filters.branch, "分支机构")}</select>
+          </div>
+          <div class="filter-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-toggle-more-filters" aria-expanded="${showMoreFilters}">${showMoreFilters ? "收起筛选 ▲" : "更多筛选 ▼"}${hasLowFreqActive ? " · 已选" : ""}</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-reset-filters">重置</button>
+          </div>
+        </div>
+
+        <div class="filter-grid filter-more-row ${showMoreFilters ? "" : "hidden"}" id="proj-more-filters">
           <div class="filter-field">
             <label for="flt-business">业务类型</label>
             <select id="flt-business">${optHtml(state.meta.business_types, state.filters.business_type, "业务类型")}</select>
@@ -68,44 +83,36 @@ export async function renderProjectsList(switchView) {
             <label for="flt-status">项目状态</label>
             <select id="flt-status">${optHtml(state.meta.project_statuses, state.filters.status, "项目状态")}</select>
           </div>
-          <div class="filter-field">
-            <label for="flt-branch">分支机构</label>
-            <select id="flt-branch">${optHtml([...new Set([...state.meta.branches, state.filters.branch].filter(Boolean))], state.filters.branch, "分支机构")}</select>
-          </div>
-        </div>
-
-        <div class="filter-footer">
-          <button type="button" class="btn btn-ghost btn-sm" id="btn-reset-filters">重置筛选</button>
-          <div class="filter-footer-actions">
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-export-projects-csv">导出台账 CSV</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-print-projects">打印 / PDF</button>
-          </div>
         </div>
       </section>
 
       <section class="data-panel" aria-label="项目台账数据">
         <div class="data-panel-header">
           <div class="data-panel-title">项目台账 · ${esc(presetLabels[activePreset] || "全部项目")} <span class="count-badge">${totalItems}</span></div>
-          <div style="display:flex;align-items:center;gap:10px;">
-            <span class="data-panel-caption">点击项目行进入项目体检工作区</span>
+          <div class="panel-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-export-projects-csv">导出 CSV</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-print-projects">打印 / PDF</button>
             <button type="button" class="btn btn-primary btn-sm" id="btn-projects-new">+ 新建项目</button>
           </div>
         </div>
         <div class="table-wrap">
-          <table class="data-table projects-table" aria-label="项目台账列表">
+          <table class="erp-ledger-table projects-table" aria-label="项目台账列表">
             <thead>
               <tr>
+                <th scope="col" style="width:108px;">项目编号</th>
                 <th scope="col">项目名称</th>
-                <th scope="col">风险等级</th>
-                <th scope="col" class="num">合同额 / 实际成本</th>
-                <th scope="col" class="num">预计毛利率</th>
-                <th scope="col">较上期变化</th>
-                <th scope="col">数据截止 / 完整性</th>
-                <th scope="col" class="col-actions">操作</th>
+                <th scope="col" style="width:82px;">项目经理</th>
+                <th scope="col" style="width:94px;">风险等级</th>
+                <th scope="col" class="num" style="width:102px;">合同金额</th>
+                <th scope="col" class="num" style="width:102px;">实际成本</th>
+                <th scope="col" class="num" style="width:88px;">预计毛利率</th>
+                <th scope="col" style="width:108px;">较上期变化</th>
+                <th scope="col" style="width:144px;">数据截止 / 完整度</th>
+                <th scope="col" style="width:106px;text-align:right;">操作</th>
               </tr>
             </thead>
             <tbody>
-              ${pageItems.length === 0 ? `<tr><td colspan="7"><div class="empty-state">没有匹配当前条件的项目，可点击「重置筛选」查看全部台账。</div></td></tr>` :
+              ${pageItems.length === 0 ? `<tr><td colspan="10"><div class="empty-state">没有匹配当前条件的项目，可点击「重置筛选」查看全部台账。</div></td></tr>` :
                 pageItems.map((item) => {
                   const p = item.project;
                   const m = item.metrics;
@@ -120,31 +127,24 @@ export async function renderProjectsList(switchView) {
                       : trend.includes("改善")
                         ? "badge-ok"
                         : "badge-status";
+                  const metaTip = [p.customer_name, p.branch, p.business_type, p.status].filter(Boolean).join(" · ");
+                  const marginTip = `目标毛利控制线 ${m.target_margin_rate}%`;
                   return `<tr class="clickable" data-open-id="${p.id}">
-                    <td>
-                      <div class="cell-strong">${esc(p.name)}</div>
-                      <div class="muted">${esc(p.project_code || "待编号")} · ${esc(p.project_manager)} · ${esc(p.branch)} · ${esc(p.status)}</div>
+                    <td class="num muted" style="text-align:left;">${esc(p.project_code || "待编号")}</td>
+                    <td title="${esc(metaTip)}"><span class="cell-strong">${esc(p.name)}</span></td>
+                    <td style="white-space:nowrap;">${esc(p.project_manager || "—")}</td>
+                    <td style="white-space:nowrap;">${alertBadge(m.overall_alert_level)}${findings.length ? ` <span class="muted" style="font-size:11.5px;">${findings.length}项</span>` : ""}</td>
+                    <td class="num cell-strong">${fmtMoney(m.contract_amount)}</td>
+                    <td class="num" title="${m.eac_reliable ? `EAC ${fmtMoney(m.eac_cost)}` : "缺ETC"}">${fmtMoney(m.actual_cost)}</td>
+                    <td class="num ${m.margin_alert ? "text-red" : "cell-strong"}" title="${esc(marginTip)}">${m.estimated_margin_reliable ? `${m.estimated_margin_rate}%` : `<span class="muted">—</span>`}</td>
+                    <td style="white-space:nowrap;"><span class="badge ${trendCls}">${esc(trend)}</span></td>
+                    <td class="num" style="text-align:left;white-space:nowrap;">
+                      <span>${esc(m.as_of_date || "—")}</span>
+                      ${gaps.length ? ` <span class="badge badge-黄">缺${gaps.length}项</span>` : ""}
                     </td>
-                    <td>
-                      ${alertBadge(m.overall_alert_level)}
-                      <div class="muted">${findings.length ? `${findings.length} 项异常` : "无预警"}</div>
-                    </td>
-                    <td class="num">
-                      <div class="cell-strong">${fmtMoney(m.contract_amount)}</div>
-                      <div class="muted">实发 ${fmtMoney(m.actual_cost)}${m.eac_reliable ? ` · EAC ${fmtMoney(m.eac_cost)}` : " · 缺ETC"}</div>
-                    </td>
-                    <td class="num ${m.margin_alert ? "text-red" : ""}">
-                      <div class="cell-strong">${m.estimated_margin_reliable ? `${m.estimated_margin_rate}%` : `<span class="muted">未评估</span>`}</div>
-                      <div class="muted">控制线 ${m.target_margin_rate}%</div>
-                    </td>
-                    <td><span class="badge ${trendCls}">${esc(trend)}</span></td>
-                    <td>
-                      <div class="cell-strong">${esc(m.as_of_date)}</div>
-                      <div class="muted">${gaps.length ? `<span class="text-orange">缺 ${gaps.length} 项数据</span>` : "数据完整"}</div>
-                    </td>
-                    <td>
-                      <div class="row-actions">
-                        <button type="button" class="link-action" data-proj-anom="${p.id}">快览</button>
+                    <td style="text-align:right;white-space:nowrap;">
+                      <div class="row-actions" style="justify-content:flex-end;">
+                        <button type="button" class="link-action" data-proj-diag="${p.id}">风险诊断</button>
                         ${gaps.length ? `<button type="button" class="link-action" data-proj-datacenter="${p.id}">补数</button>` : ""}
                       </div>
                     </td>
@@ -247,14 +247,18 @@ export async function renderProjectsList(switchView) {
       switchView("detail", Number(tr.dataset.openId), {
         detailTab: "overview",
         fromView: "projects",
-        fromLabel: "项目台账",
+        fromLabel: "项目全景",
       });
     });
   });
-  el.querySelectorAll("[data-proj-anom]").forEach((btn) => {
+  document.getElementById("btn-toggle-more-filters")?.addEventListener("click", () => {
+    moreFiltersOpen = !moreFiltersOpen;
+    renderProjectsList(switchView);
+  });
+  el.querySelectorAll("[data-proj-diag]").forEach((btn) => {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      openAnomalyDrawer(btn.dataset.projAnom);
+      switchView("cases", null, { routeContext: { project_id: Number(btn.dataset.projDiag) } });
     });
   });
   el.querySelectorAll("[data-proj-datacenter]").forEach((btn) => {
@@ -268,7 +272,7 @@ export async function renderProjectsList(switchView) {
       switchView("imports", pid, {
         importsSubTab: "overview",
         fromView: "projects",
-        fromLabel: "项目台账",
+        fromLabel: "项目全景",
       });
     });
   });

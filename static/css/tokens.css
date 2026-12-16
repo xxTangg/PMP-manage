@@ -6,9 +6,10 @@
   --surface-active: #e6f4ff;
   --border: #d9d9d9;
   --border-strong: #bfbfbf;
-  --text: #1f2329;
-  --text-secondary: #434343;
-  --muted: #8c8c8c;
+  --text: #141414;
+  --text-secondary: #262626;
+  --muted: #595959;
+  --placeholder: #8c8c8c;
 
   --primary: #1677ff;
   --primary-hover: #0958d9;
