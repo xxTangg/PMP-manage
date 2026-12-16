@@ -113,10 +113,10 @@ export function refreshAIAssistantContext() {
   }
 
   if (scopeHintEl) scopeHintEl.textContent = hint;
-  const openProjTabBtn = document.getElementById("btn-ai-open-project-tab");
-  if (openProjTabBtn) {
-    const showJump = state.currentView === "detail" && Boolean(state.selectedProjectId) && state.detailTab !== "ai_analysis";
-    openProjTabBtn.classList.toggle("hidden", !showJump);
+  const openWbBtn = document.getElementById("btn-ai-open-workbench");
+  if (openWbBtn) {
+    const inProject = state.currentView === "detail" && Boolean(state.selectedProjectId);
+    openWbBtn.textContent = inProject ? "单项目宽屏分析" : "深度工作台";
   }
   quickBoxEl.innerHTML = questions
     .map((q) => `<button type="button" class="ai-chip" data-quick-q="${esc(q)}">${esc(q)}</button>`)
@@ -199,13 +199,17 @@ export function initAIAssistant() {
   };
 
   const topbarOpenBtn = document.getElementById("btn-open-ai-assistant");
-  const openProjTabBtn = document.getElementById("btn-ai-open-project-tab");
+  const openWbBtn = document.getElementById("btn-ai-open-workbench");
+  const briefingBtn = document.getElementById("btn-open-ai-briefing");
   fab?.addEventListener("click", () => toggle());
   topbarOpenBtn?.addEventListener("click", () => toggle());
-  openProjTabBtn?.addEventListener("click", () => {
-    if (state.selectedProjectId) {
-      toggle(false);
+  briefingBtn?.addEventListener("click", () => toggle(false));
+  openWbBtn?.addEventListener("click", () => {
+    toggle(false);
+    if (state.currentView === "detail" && state.selectedProjectId) {
       window.location.hash = `#/projects/${state.selectedProjectId}/ai_analysis`;
+    } else {
+      window.location.hash = "#/ai_workbench/investigate";
     }
   });
   document.addEventListener("keydown", (e) => {
@@ -406,7 +410,7 @@ export function initAIAssistant() {
             ev.mode === "preflight"
               ? "数据预检（0 次模型调用）"
               : isRule
-                ? "确定性规则引擎（离线）"
+                ? "规则口径核算（离线）"
                 : `深度调查 · ${ev.model || "DeepSeek"}`;
           metaEl.textContent = ev.max_llm_calls != null ? `上限 ${ev.max_llm_calls} 次模型调用` : `上限 ${ev.max_rounds || 12} 轮`;
           if (ev.offline_notice) {
@@ -560,7 +564,7 @@ export function initAIAssistant() {
               state.highlightedGraphPath = (ev.graph_paths || [])[0] || null;
               const pid = (ev.evidence_index || []).flatMap((x) => x.project_ids || [])[0];
               if (pid) state.entityGraphProjectId = pid;
-              window.location.hash = "#/analytics";
+              window.location.hash = "#/graph";
             });
           }
         }

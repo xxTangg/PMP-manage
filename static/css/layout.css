@@ -370,6 +370,126 @@ button { font-family: inherit; }
   font-family: inherit;
 }
 
+/* ── 统一身份切换器（合并管理视角与操作人） ── */
+.identity-switcher-wrap {
+  position: relative;
+}
+
+.identity-trigger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+}
+
+.identity-trigger-btn #identity-summary-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.identity-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--primary);
+  flex-shrink: 0;
+}
+
+.identity-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 288px;
+  padding: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-lg);
+  z-index: 115;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.identity-popover.hidden { display: none; }
+
+.identity-popover-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text);
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.identity-popover .form-field {
+  margin: 0;
+}
+
+.identity-popover .erp-role-select,
+.identity-popover input[type="text"] {
+  width: 100%;
+  height: var(--control-height-md);
+  padding: 0 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-xs);
+}
+
+.identity-popover-hint {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 3px;
+  line-height: 1.4;
+}
+
+/* ── 紧凑下拉操作菜单（数据中心模板切换等） ── */
+.inline-menu {
+  position: relative;
+  display: inline-block;
+}
+
+.inline-menu > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.inline-menu > summary::-webkit-details-marker { display: none; }
+
+.inline-menu-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 168px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-md);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.inline-menu-item {
+  border: none;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  padding: 6px 10px;
+  border-radius: var(--radius-xs);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.inline-menu-item:hover {
+  background: var(--surface-hover);
+  color: var(--primary);
+}
+
 /* ── 视图容器与标准栅格 ── */
 .view-section {
   display: none;

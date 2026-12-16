@@ -144,6 +144,54 @@ export function setupNewProjectModal(onProjectCreated) {
     });
   };
 
+  const statusSel = document.getElementById("new-proj-status");
+  const blBox = document.getElementById("new-proj-baseline-box");
+  const step1Pane = document.getElementById("new-proj-step-1");
+  const step2Pane = document.getElementById("new-proj-step-2");
+  const step1Btn = document.getElementById("btn-new-proj-step-1");
+  const step2Btn = document.getElementById("btn-new-proj-step-2");
+  const btnPrev = document.getElementById("btn-new-proj-prev");
+  const btnNext = document.getElementById("btn-new-proj-next");
+  const btnQuickSave = document.getElementById("btn-new-proj-quick-save");
+  const btnSubmit = document.getElementById("btn-new-proj-submit");
+  const btnCancel = document.getElementById("btn-cancel-new-project");
+  let wizardStep = 1;
+
+  const setWizardStep = (step) => {
+    const isFormal = statusSel.value === "已立项执行";
+    wizardStep = isFormal && step === 2 ? 2 : 1;
+    step1Pane?.classList.toggle("hidden", wizardStep !== 1);
+    step2Pane?.classList.toggle("hidden", wizardStep !== 2);
+    if (step2Btn) step2Btn.classList.toggle("hidden", !isFormal);
+    if (step1Btn) {
+      step1Btn.classList.toggle("is-active", wizardStep === 1);
+      step1Btn.classList.toggle("is-done", wizardStep === 2);
+      step1Btn.setAttribute("aria-selected", String(wizardStep === 1));
+    }
+    if (step2Btn) {
+      step2Btn.classList.toggle("is-active", wizardStep === 2);
+      step2Btn.setAttribute("aria-selected", String(wizardStep === 2));
+    }
+    btnPrev?.classList.toggle("hidden", wizardStep !== 2);
+    btnCancel?.classList.toggle("hidden", wizardStep === 2);
+    btnNext?.classList.toggle("hidden", wizardStep !== 1 || !isFormal);
+    if (btnQuickSave) {
+      btnQuickSave.classList.toggle("hidden", wizardStep !== 1);
+      btnQuickSave.className = isFormal ? "btn btn-secondary" : "btn btn-primary";
+      btnQuickSave.textContent = isFormal ? "跳过基线，直接建档" : "确认建档并保存";
+    }
+    btnSubmit?.classList.toggle("hidden", wizardStep !== 2);
+    if (blBox) blBox.style.display = isFormal ? "block" : "none";
+  };
+
+  const validateStep1 = () => {
+    const requiredInputs = step1Pane ? [...step1Pane.querySelectorAll("[required]")] : [];
+    for (const inp of requiredInputs) {
+      if (!inp.reportValidity()) return false;
+    }
+    return true;
+  };
+
   const open = async () => {
     state.meta = await api("/api/meta");
     const fill = (id, arr) => {
@@ -157,8 +205,10 @@ export function setupNewProjectModal(onProjectCreated) {
     fill("new-proj-basis", state.meta.initiation_basis_types);
     paymentsEdited = false;
     formDirty = false;
+    const moreMeta = document.getElementById("new-proj-more-meta");
+    if (moreMeta) moreMeta.open = false;
     syncDefaultPayments();
-    blBox.style.display = statusSel.value === "已立项执行" ? "block" : "none";
+    setWizardStep(1);
     renderDynamicFields();
     renderPlanTables();
     modal.classList.remove("hidden");
@@ -178,6 +228,17 @@ export function setupNewProjectModal(onProjectCreated) {
   });
   form.addEventListener("input", () => { formDirty = true; });
 
+  btnNext?.addEventListener("click", () => {
+    if (!validateStep1()) return;
+    setWizardStep(2);
+  });
+  btnPrev?.addEventListener("click", () => setWizardStep(1));
+  step1Btn?.addEventListener("click", () => setWizardStep(1));
+  step2Btn?.addEventListener("click", () => {
+    if (!validateStep1()) return;
+    setWizardStep(2);
+  });
+
   document.getElementById("btn-add-ms-row").addEventListener("click", () => {
     milestones.push({ name: "新里程碑节点", planned_days: 30, status: "未开始" });
     formDirty = true;
@@ -190,10 +251,8 @@ export function setupNewProjectModal(onProjectCreated) {
     renderPlanTables();
   });
 
-  const statusSel = document.getElementById("new-proj-status");
-  const blBox = document.getElementById("new-proj-baseline-box");
   statusSel.addEventListener("change", () => {
-    blBox.style.display = statusSel.value === "已立项执行" ? "block" : "none";
+    setWizardStep(wizardStep);
     renderDynamicFields();
   });
 

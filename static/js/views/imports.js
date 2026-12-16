@@ -20,6 +20,12 @@ const ROLE_LABELS = {
   ignore: "忽略此工作表",
 };
 
+const AMOUNT_SCOPE_LABELS = {
+  cumulative: "累计口径",
+  transaction: "逐笔流水",
+  period: "本期发生",
+};
+
 const contractRef = ["contract_no", "合同编号"];
 const accounting = ["accounting_status", "入账状态"];
 const ROLE_FIELDS = {
@@ -346,10 +352,10 @@ function buildSingleProjectOverviewHtml(detail) {
       <section class="data-panel">
         <div class="data-panel-header">
           <div>
-            <div class="data-panel-title">一、权威业务事实台账（SQLite 唯一事实源 · 10 类）</div>
-            <div class="data-panel-caption">修改权威台账将自动重算毛利率/EAC/逾期督办、刷新风险诊断并同步 Neo4j 图谱；汇总指标与风险结论均为只读派生，禁止人工覆写。</div>
+            <div class="data-panel-title">一、项目经营台账（基础 4 表 + 专项 5 表 + 工时）</div>
+            <div class="data-panel-caption">修改台账后将自动重算毛利率、预计完工成本(EAC)与逾期督办，并同步更新风险诊断；汇总指标与风险结论由系统自动计算。</div>
           </div>
-          <button type="button" class="btn btn-primary btn-sm" data-ov-grid-sheet="项目经营总表">在线编表（载入全套 9 表）</button>
+          <button type="button" class="btn btn-primary btn-sm" data-ov-grid-sheet="项目经营总表">在线改表（全套台账）</button>
         </div>
         <div class="panel-body">
           <div class="dc-asset-grid">
@@ -377,8 +383,8 @@ function buildSingleProjectOverviewHtml(detail) {
       <section class="data-panel">
         <div class="data-panel-header">
           <div>
-            <div class="data-panel-title">二、过程佐证、审批与文本留痕（4 类 · 过程佐证数据）</div>
-            <div class="data-panel-caption">用于流程合规校验、阶段验收依据与审计留痕，与只读派生指标严格分离。</div>
+            <div class="data-panel-title">二、审批与过程记录（随业务在项目内维护）</div>
+            <div class="data-panel-caption">用于流程合规核验、阶段验收依据与变更审计留痕。</div>
           </div>
         </div>
         <div class="panel-body">
@@ -538,8 +544,8 @@ export async function renderImportsView(switchView) {
       <section class="data-panel" aria-label="数据接入工作台">
         <div class="data-panel-header">
           <div>
-            <div class="data-panel-title">${activeMode === "grid" ? "在线粘贴与全表编辑（核心 4 表 / 全套 9 表）" : "批量上传 Excel / CSV 文件"}</div>
-            <div class="data-panel-caption">影响范围提示：变更合同/预算/流水/回款/ETC 后，系统将统一经数据治理层重算经营指标、对账风险工单、生成历史快照并同步关联图谱。</div>
+            <div class="data-panel-title">${activeMode === "grid" ? "在线填报与改表" : "批量上传 Excel / CSV 文件"}</div>
+            <div class="data-panel-caption">更新台账后，系统会自动重算项目毛利、回款与风险预警，并保留本期历史快照。</div>
           </div>
           ${activeMode === "upload" ? `<span class="muted">仅上传脱敏经营数据，严禁上传盖章扫描件</span>` : ""}
         </div>
@@ -552,12 +558,17 @@ export async function renderImportsView(switchView) {
                   <option value="">— 选择已有项目载入当前数据 —</option>
                   ${state.projectsCache.map((x) => `<option value="${x.project.id}" ${loadedTargetProjectId === x.project.id ? "selected" : ""}>[${esc(x.project.project_code || "未编号")}] ${esc(x.project.name)}</option>`).join("")}
                 </select>
-                <button type="button" class="btn btn-secondary btn-sm" id="btn-load-proj-grid">载入全部台账(9表)</button>
-                <button type="button" class="btn btn-ghost btn-sm" id="btn-load-proj-core">仅载入核心4表</button>
-                <button type="button" class="btn btn-ghost btn-sm" id="btn-load-blank-grid">载入空白全套模板</button>
-                <button type="button" class="btn btn-ghost btn-sm" id="btn-load-sample-grid">载入演示样例</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-load-proj-grid">载入项目台账</button>
+                <details class="inline-menu">
+                  <summary class="btn btn-ghost btn-sm">更多模板 ▾</summary>
+                  <div class="inline-menu-list">
+                    <button type="button" class="inline-menu-item" id="btn-load-proj-core">仅载入基础 4 表</button>
+                    <button type="button" class="inline-menu-item" id="btn-load-blank-grid">载入空白全套模板</button>
+                    <button type="button" class="inline-menu-item" id="btn-load-sample-grid">载入演示样例</button>
+                  </div>
+                </details>
               </div>
-              <button type="button" class="btn btn-primary" id="btn-parse-online-grid">解析在线表格并核对映射</button>
+              <button type="button" class="btn btn-primary" id="btn-parse-online-grid">解析并核对入库</button>
             </div>
             <div id="online-sheet-editor-host"></div>
           </div>
@@ -599,7 +610,7 @@ export async function renderImportsView(switchView) {
                   <td>#${b.id}</td>
                   <td><strong>${esc(b.filename)}</strong></td>
                   <td>${esc(b.data_as_of)}</td>
-                  <td>${esc(b.amount_unit)} · ${esc(b.amount_scope)}</td>
+                  <td>${esc(b.amount_unit)} · ${esc(AMOUNT_SCOPE_LABELS[b.amount_scope] || b.amount_scope)}</td>
                   <td class="muted">${esc((b.sheet_names || []).join("、"))}</td>
                   <td class="muted">${esc(b.operator)} · ${esc(b.created_at)}</td>
                   <td><a class="btn btn-secondary btn-sm" href="/api/imports/batches/${b.id}/download" download>下载原件</a></td>
@@ -997,26 +1008,32 @@ export async function renderImportsView(switchView) {
   el.querySelectorAll("[data-jump-project]").forEach((btn) => {
     btn.addEventListener("click", () => {
       switchView("detail", Number(btn.dataset.jumpProject), {
-        detailTab: "changes",
+        detailTab: "overview",
         fromView: "imports",
-        fromLabel: "更新经营数据",
+        fromLabel: "数据中心",
       });
     });
   });
 }
 
 function renderDraftConfirmCard(draft) {
+  const conflictSheets = new Set((draft.row_conflicts || []).map((c) => c.sheet_name).filter(Boolean));
+  const activeSheets = (draft.sheets || []).filter((s) => s.role && s.role !== "ignore");
+  const issueCount = (draft.row_conflicts || []).length + (draft.baseline_drift_warnings || []).length;
   return `
     <section id="card-confirm-import" class="data-panel data-panel-accent" aria-label="确认数据口径与字段映射">
       <div class="data-panel-header">
-        <div class="data-panel-title">确认数据口径与字段映射：${esc(draft.filename)}</div>
-        <span class="badge ${draft.reused_mapping_profile ? "badge-ok" : "badge-status"}">${draft.reused_mapping_profile ? "已自动复用上次映射" : "首次自动识别"}</span>
+        <div>
+          <div class="data-panel-title">确认数据口径并入库：${esc(draft.filename)}</div>
+          <div class="data-panel-caption">已自动识别 ${activeSheets.length} 张工作表 · ${issueCount > 0 ? `发现 ${issueCount} 项需优先处理的异常，已为您自动展开` : "字段校验正常，核对下方截止日与单位后即可直接入库（如需微调映射可展开各表）"}</div>
+        </div>
+        <span class="badge ${issueCount > 0 ? "badge-黄" : "badge-ok"}">${issueCount > 0 ? `待处理异常 ${issueCount} 项` : (draft.reused_mapping_profile ? "已自动匹配（复用上次规则）" : "自动识别通过")}</span>
       </div>
       <div class="panel-body">
 
       ${(draft.row_conflicts || []).length ? `
         <div class="banner banner-yellow" aria-label="行级冲突与异常预检">
-          <div><strong>发现 ${(draft.row_conflicts || []).length} 项行级冲突或对账异常（可在下方预览表中原地双击修改后重算预览）：</strong>
+          <div><strong>发现 ${(draft.row_conflicts || []).length} 项行级冲突或对账异常（可在下方对应表中原地双击修改后重算预览）：</strong>
             ${(draft.row_conflicts || []).map((c) => `<div>• <span class="badge ${c.severity === "error" ? "badge-红" : "badge-黄"}">${esc(c.sheet_name || "跨表")}${c.row_index ? ` 第 ${c.row_index} 行` : ""}</span> ${esc(c.message)} <span class="muted">建议：${esc(c.suggested_fix || "")}</span></div>`).join("")}
           </div>
         </div>
@@ -1024,13 +1041,13 @@ function renderDraftConfirmCard(draft) {
 
       ${draft.missing_warnings.length ? `
         <div class="banner banner-yellow">
-          <div><strong>数据完整性预检（缺失项将标为数据不足，不强制拦截）：</strong>
+          <div><strong>数据完整性提醒（缺失项将标为数据不足，不影响入库）：</strong>
             ${draft.missing_warnings.map((w) => `<div>• ${esc(w)}</div>`).join("")}
           </div>
         </div>
       ` : ""}
 
-      ${draft.lifecycle_previews.length ? `<details id="lifecycle-import-preview" class="sub-panel" open>
+      ${draft.lifecycle_previews.length ? `<details id="lifecycle-import-preview" class="sub-panel">
         <summary>生命周期补齐预览</summary>
         ${draft.lifecycle_previews.map((project) => `<div class="lc-check">
           <strong>${esc(project.project_name)}</strong> · 预计剩余前置缺项 ${project.prerequisite_missing_count}
@@ -1131,12 +1148,15 @@ function renderDraftConfirmCard(draft) {
               const sheetLabel = [meta.project_code, meta.project_name, meta.stat_month].filter(Boolean).join(" · ");
               const visibleMatched = fields.filter(([fkey]) => Boolean((s.mapping || {})[fkey])).length;
               const isEdited = Boolean(draftEditedSheets[s.sheet_name]);
+              const hasConflict = conflictSheets.has(s.sheet_name);
+              const needsAttention = hasConflict || isEdited || (s.role !== "ignore" && visibleMatched === 0);
               return `
-                <details class="finding-item" ${idx === 0 ? "open" : ""}>
+                <details class="finding-item" ${needsAttention ? "open" : ""}>
                   <summary class="finding-summary">
                     <div class="finding-summary-main">
                       <strong>${esc(s.sheet_name)}</strong>
                       <span class="muted">(${s.row_count} 行)</span>
+                      ${hasConflict ? `<span class="badge badge-红">含冲突需核对</span>` : (s.role !== "ignore" && visibleMatched > 0 ? `<span class="badge badge-ok">已匹配 ${visibleMatched}/${fields.length}</span>` : "")}
                       <select data-sheet-role="${idx}" onclick="event.stopPropagation()" class="compact-select">
                         ${Object.entries(ROLE_LABELS).map(([k, v]) => `<option value="${k}" ${s.role === k ? "selected" : ""}>${esc(v)}</option>`).join("")}
                       </select>
@@ -1146,7 +1166,7 @@ function renderDraftConfirmCard(draft) {
                       </select>
                       ${s.attachment_hint ? `<span class="muted">${esc(s.attachment_hint)}</span>` : ""}
                       ${sheetLabel ? `<span class="muted">${esc(sheetLabel)}</span>` : ""}
-                      <span class="muted">已映射 ${visibleMatched} / ${fields.length} 字段${s.unmapped_headers && s.unmapped_headers.length ? ` · 原表未映射 ${s.unmapped_headers.length} 列` : ""}</span>
+                      ${s.unmapped_headers && s.unmapped_headers.length ? `<span class="muted">未映射 ${s.unmapped_headers.length} 列</span>` : ""}
                       <span id="draft-sheet-edited-badge-${idx}" class="badge badge-黄 ${isEdited ? "" : "hidden"}">已原地修改</span>
                     </div>
                     <span class="finding-chevron">▶</span>
@@ -1175,19 +1195,22 @@ function renderDraftConfirmCard(draft) {
                       </table>
                     </div>` : ""}
                     ${fields.length === 0 ? `<div class="muted">当前工作表已设为忽略。</div>` : `
-                      <div class="form-grid">
-                        ${fields.map(([fkey, flbl]) => {
-                          const curCol = (s.mapping || {})[fkey] || "";
-                          const hint = !curCol && s.role === "project_summary" && derivedHints[fkey] ? ` <span class="muted">(${derivedHints[fkey]})</span>` : "";
-                          return `<div class="form-field">
-                            <label>${esc(flbl)}${hint}</label>
-                            <select data-col-map-sheet="${idx}" data-col-map-field="${esc(fkey)}">
-                              <option value="">— 未映射 —</option>
-                              ${(s.headers || []).map((h) => `<option value="${esc(h)}" ${curCol === h ? "selected" : ""}>${esc(h)}</option>`).join("")}
-                            </select>
-                          </div>`;
-                        }).join("")}
-                      </div>
+                      <details class="sub-panel" style="margin-top:8px;" ${visibleMatched === 0 ? "open" : ""}>
+                        <summary class="muted" style="cursor:pointer;">微调字段映射（已自动匹配 ${visibleMatched} / ${fields.length} 项）</summary>
+                        <div class="form-grid" style="margin-top:8px;">
+                          ${fields.map(([fkey, flbl]) => {
+                            const curCol = (s.mapping || {})[fkey] || "";
+                            const hint = !curCol && s.role === "project_summary" && derivedHints[fkey] ? ` <span class="muted">(${derivedHints[fkey]})</span>` : "";
+                            return `<div class="form-field">
+                              <label>${esc(flbl)}${hint}</label>
+                              <select data-col-map-sheet="${idx}" data-col-map-field="${esc(fkey)}">
+                                <option value="">— 未映射 —</option>
+                                ${(s.headers || []).map((h) => `<option value="${esc(h)}" ${curCol === h ? "selected" : ""}>${esc(h)}</option>`).join("")}
+                              </select>
+                            </div>`;
+                          }).join("")}
+                        </div>
+                      </details>
                     `}
                   </div>
                 </details>

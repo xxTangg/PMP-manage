@@ -1,10 +1,13 @@
-/** 统一风险诊断抽屉（四维正交语义 + 四层归因 + 分类型影响预测 + 实时事实核验 + 非 OA 轻量跟进） */
+/** 统一风险诊断抽屉（四维正交语义 + 四层归因 + 分类型影响预测 + 实时事实核验 + 原地补录闭环） */
 
 import { addDaysStr, invalidateAllCaches, state } from "./state.js?v=5.3.0";
 import { alertBadge, api, esc, fmtMoney, getOperator, refreshProjectsCache, toast } from "./api.js?v=5.3.0";
+import { closeVizDrawer, openVizDrawer } from "./viz_drawer.js?v=5.3.0";
+import { renderEvidencePerspective } from "./views/detail/evidence.js?v=5.3.0";
 
 let drawerHooks = {
   navigateToDetail: () => {},
+  navigateToGraph: () => {},
   afterMutate: () => {},
 };
 let activeCaseId = null;
@@ -51,6 +54,14 @@ function buildAiDeepPrompt(c, ver) {
 function isProcessRisk(c) {
   const text = `${c.category || ""} ${c.object_id || ""} ${c.rule_family || ""}`;
   return /流程|进度|倒挂|schedule|inversion/.test(text);
+}
+
+function resolveQuickFixSection(c) {
+  const text = `${c.category || ""} ${c.title || ""} ${c.rule_family || ""}`;
+  if (/发票|开票/.test(text)) return { key: "invoice", label: "原地登记/更新发票" };
+  if (/变更|基线/.test(text)) return { key: "change", label: "原地登记变更审批" };
+  if (/涉密|主档|立项依据|缺失/.test(text)) return { key: "profile", label: "原地补录项目主档" };
+  return { key: "ledger", label: "原地补录流水/ETC" };
 }
 
 export function initCaseDrawer(hooks = {}) {
@@ -144,18 +155,40 @@ function renderCaseDrawerContent(data, opts = {}) {
   const evidenceRefs = Array.isArray(sem.evidence_refs) ? sem.evidence_refs : [];
 
   bodyEl.innerHTML = `
-    <!-- 四维正交语义 + 独立人工跟进状态 -->
-    <div class="erp-case-meta-bar">
-      <div><span class="muted">结论 / 质量 / 核验：</span>${badgeForConclusion(sem.conclusion_type)} ${badgeForDataQuality(sem.data_quality)} ${badgeForVerification(sem.verification_status)}</div>
-      <div><span class="muted">客观风险状态：</span>${badgeForObjectiveRisk(objRiskStatus)}${c.recurrence_count ? ` <span class="badge badge-红">复发 ${c.recurrence_count} 次</span>` : ""}</div>
-      <div><span class="muted">人工跟进状态：</span>${badgeForTracking(trackingStatus)} <span class="muted" style="font-size:11.5px;">（责任人：${esc(c.owner || "未指定")} · 目标日：${esc(c.due_date || "未设定")}）</span></div>
-      <div><span class="muted">预警与类别：</span>${alertBadge(c.alert_level)} <span class="badge badge-status">${esc(c.category)}</span></div>
-      <div><span class="muted">经营影响：</span><strong class="${c.impact_amount > 0 ? "text-red" : ""}">${esc(c.impact_label || "—")}</strong>${showResidual ? ` <span class="muted">(当前剩余 ¥${(residualAmt / 10000).toFixed(2)}万)</span>` : ""}</div>
-      <div><span class="muted">首次 / 最近发现：</span>${esc(c.first_seen_date || "—")} / ${esc(c.last_seen_date || "—")}</div>
+    <!-- 顶部收敛：3 核心态卡片 + 1 可信度核验胶囊 -->
+    <div class="case-status-grid">
+      <div class="case-status-tile">
+        <span class="case-status-tile-label">客观风险状态</span>
+        <div class="case-status-tile-val">${alertBadge(c.alert_level)} ${badgeForObjectiveRisk(objRiskStatus)}${c.recurrence_count ? ` <span class="badge badge-红">复发${c.recurrence_count}次</span>` : ""}</div>
+        <span class="case-status-tile-sub">类别：${esc(c.category)}</span>
+      </div>
+      <div class="case-status-tile">
+        <span class="case-status-tile-label">经营影响</span>
+        <div class="case-status-tile-val"><strong class="${c.impact_amount > 0 ? "text-red" : ""}">${esc(c.impact_label || "—")}</strong></div>
+        <span class="case-status-tile-sub">${showResidual ? `当前剩余 ¥${(residualAmt / 10000).toFixed(2)}万` : `最近发现：${esc(c.last_seen_date || "—")}`}</span>
+      </div>
+      <div class="case-status-tile">
+        <span class="case-status-tile-label">人工跟进</span>
+        <div class="case-status-tile-val">${badgeForTracking(trackingStatus)}</div>
+        <span class="case-status-tile-sub">${esc(c.owner || "未指定")} · ${esc(c.due_date || "未设期限")}</span>
+      </div>
     </div>
 
+    <details class="case-cred-pill">
+      <summary>
+        <span>可信度与口径：<strong>${esc(sem.conclusion_type || "规则推导")}</strong> · ${esc(sem.data_quality || "完整可计算")} · ${esc(sem.verification_status || "已核实成立")}</span>
+        <span class="muted">详情 ▾</span>
+      </summary>
+      <div class="case-cred-detail">
+        <span>结论：${badgeForConclusion(sem.conclusion_type)}</span>
+        <span>质量：${badgeForDataQuality(sem.data_quality)}</span>
+        <span>核验：${badgeForVerification(sem.verification_status)}</span>
+        <span>首次 / 最近发现：${esc(c.first_seen_date || "—")} / ${esc(c.last_seen_date || "—")}</span>
+      </div>
+    </details>
+
     ${ver ? `
-      <div class="banner ${ver.still_exists ? "banner-red" : "banner-blue"}" style="margin:8px 0;">
+      <div class="banner ${ver.still_exists ? "banner-red" : "banner-blue"}" style="margin:2px 0;">
         <div>
           <strong>实时数据核验（${esc(ver.risk_domain || c.category)}）：</strong>${esc(ver.summary)}
           ${(ver.checked_items || []).length ? `<div class="muted" style="font-size:12px;margin-top:4px;">${ver.checked_items.map((x) => esc(x)).join(" · ")}</div>` : ""}
@@ -163,18 +196,32 @@ function renderCaseDrawerContent(data, opts = {}) {
       </div>
     ` : ""}
 
-    <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:6px 0 10px;">
-      ${!isClosed && factCleared ? `
-        <button type="button" class="btn btn-primary btn-sm" id="btn-case-quick-close">数据已消除，确认解除</button>
-      ` : ""}
-      <button type="button" class="btn ${!factCleared && !preferProcess ? "btn-primary" : "btn-secondary"} btn-sm" id="btn-case-goto-ledger">去经营账核对/修正</button>
-      <button type="button" class="btn ${!factCleared && preferProcess ? "btn-primary" : "btn-secondary"} btn-sm" id="btn-case-goto-process">定位流程与卡点</button>
-      <button type="button" class="btn btn-secondary btn-sm" id="btn-case-goto-ai">AI 专项排查 →</button>
-    </div>
+    ${(() => {
+      const qf = resolveQuickFixSection(c);
+      return `
+        <div class="case-action-zone">
+          <div class="case-action-zone-head">
+            <strong>路径 A · 改数据消警（改变客观风险状态）</strong>
+            <span class="muted">更新台账后系统自动重算并复核消警</span>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            ${!isClosed && factCleared ? `
+              <button type="button" class="btn btn-primary btn-sm" id="btn-case-quick-close">数据已消除，确认解除</button>
+            ` : ""}
+            ${!isClosed && !factCleared && !preferProcess ? `
+              <button type="button" class="btn btn-primary btn-sm" id="btn-case-inline-fix" data-fix-section="${qf.key}">${esc(qf.label)}</button>
+            ` : ""}
+            <button type="button" class="btn ${!isClosed && !factCleared && preferProcess ? "btn-primary" : "btn-secondary"} btn-sm" id="btn-case-goto-process">定位流程与卡点</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-case-goto-ledger">去经营账查看</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-case-goto-ai">AI 专项排查 →</button>
+          </div>
+        </div>
+      `;
+    })()}
 
-    <!-- 四层归因结构：业务流程 → 制度规则 → 数据血缘 → 图谱线索（非因果） -->
+    <!-- 四层归因结构：业务流程 → 制度规则 → 关联台账 → 跨项目线索 -->
     <div class="erp-case-section">
-      <div class="erp-case-section-head">1. 四层归因与证据溯源（截至 ${esc(c.data_as_of || c.last_seen_date || "最新")}）</div>
+      <div class="erp-case-section-head">1. 归因分析与证据溯源（截至 ${esc(c.data_as_of || c.last_seen_date || "最新")}）</div>
       <div class="erp-case-section-body" style="display:flex;flex-direction:column;gap:8px;">
         <div>
           <strong>① 业务流程与上下游事实：</strong>
@@ -188,7 +235,7 @@ function renderCaseDrawerContent(data, opts = {}) {
           ${c.possible_causes ? `<div class="muted" style="font-size:12px;margin-top:2px;">计算与成因依据：${esc(c.possible_causes)}</div>` : ""}
         </div>
         <div>
-          <strong>③ 原始数据血缘与项目快照：</strong>
+          <strong>③ 关联台账数据与项目快照：</strong>
           <div class="erp-compare-kv" style="margin-top:2px;">
             合同额 ${fmtMoney(snap.contract_amount || 0)} · 实际成本 ${fmtMoney(snap.actual_cost || 0)} · 预计完工 ${fmtMoney(snap.eac_cost || 0)} · 满月逾期 ${fmtMoney(snap.overdue_amount || 0)}
           </div>
@@ -198,11 +245,14 @@ function renderCaseDrawerContent(data, opts = {}) {
             </div>
           ` : ""}
         </div>
-        <div style="border-top:1px dashed var(--border);padding-top:6px;">
-          <strong>④ 跨项目图谱关联线索</strong> <span class="badge badge-黄" style="font-weight:400;">辅助排查线索 · 非因果依据</span>
-          <div class="muted" style="font-size:12px;margin-top:2px;">
-            如需核查同一客户（${esc(c.customer_name || "当前客户")}）、同分支机构或同项目经理的关联异常，可跳转关系查询做横向比对，图谱关联不直接作为因果定性依据。
+        <div style="border-top:1px dashed var(--border);padding-top:6px;display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">
+          <div style="flex:1;min-width:220px;">
+            <strong>④ 跨项目关联排查线索</strong> <span class="badge badge-黄" style="font-weight:400;">辅助线索 · 非因果依据</span>
+            <div class="muted" style="font-size:12px;margin-top:2px;">
+              可横向核查同一客户（${esc(c.customer_name || "当前客户")}）、同分支或同项目经理是否存在共性异常。
+            </div>
           </div>
+          <button type="button" class="btn btn-secondary btn-xs" id="btn-case-goto-graph">查「${esc(c.customer_name || c.project_name)}」关联 →</button>
         </div>
       </div>
     </div>
@@ -216,7 +266,7 @@ function renderCaseDrawerContent(data, opts = {}) {
       </div>
     ` : `
       <div class="erp-case-section">
-        <div class="erp-case-section-head">2. 轻量跟进备忘（仅记录人工跟进，不改变客观风险状态）</div>
+        <div class="erp-case-section-head">2. 路径 B · 登记人工跟进（仅记录进展，不消除客观风险）</div>
         <div class="erp-case-section-body">
           <form id="form-case-note" style="display:flex; flex-direction:column; gap:8px;">
             <div class="form-grid" style="grid-template-columns:1fr 1fr 1fr; gap:8px;">
@@ -279,6 +329,45 @@ function renderCaseDrawerContent(data, opts = {}) {
     </div>
   `;
 
+  bodyEl.querySelector("#btn-case-inline-fix")?.addEventListener("click", async (e) => {
+    const section = e.currentTarget.dataset.fixSection || "ledger";
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      const detail = await api(`/api/projects/${c.project_id}`);
+      const bl = detail.current_baseline;
+      openVizDrawer({
+        title: `原地补录：${detail.project.name}`,
+        subtitle: `关联风险 ${c.case_no} · 保存后自动重算指标并刷新当前风险核验`,
+        badgeHtml: `<span class="badge badge-蓝">原地闭环</span>`,
+        bodyHtml: `<div id="case-inline-fix-slot" class="page-stack"></div>`,
+        onBind: (drawerBody) => {
+          renderEvidencePerspective(
+            drawerBody.querySelector("#case-inline-fix-slot"),
+            detail,
+            bl,
+            async () => {
+              closeVizDrawer();
+              await refreshProjectsCache();
+              invalidateAllCaches();
+              await openCaseDrawer(c.id, opts);
+              if (typeof opts.onUpdated === "function") opts.onUpdated();
+              if (typeof drawerHooks.afterMutate === "function") drawerHooks.afterMutate();
+            },
+            section
+          );
+        },
+      });
+    } catch (err) {
+      toast("加载原地维护表单失败：" + err.message, "err");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  bodyEl.querySelector("#btn-case-goto-graph")?.addEventListener("click", () => {
+    closeCaseDrawer();
+    drawerHooks.navigateToGraph(c.project_id, c.customer_name || "", c.customer_name ? "Customer" : "");
+  });
   bodyEl.querySelector("#btn-case-goto-ledger")?.addEventListener("click", () => {
     closeCaseDrawer();
     drawerHooks.navigateToDetail(c.project_id, "ledger");

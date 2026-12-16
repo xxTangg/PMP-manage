@@ -49,11 +49,11 @@ export function renderProcessTab(container, detail, reload, switchView, openEvid
   const renderLineageDetail = (node) => {
     if (!node) return "";
     const statusLabelMap = {
-      frontier: "最新到达节点（数据锚点）",
-      before_ok: "前置节点（数据齐全）",
-      before_missing: "前置节点（数据缺失）",
-      before_inverted: "前置节点（顺序倒挂）",
-      upcoming: "后续待推进步骤",
+      frontier: "当前到达环节",
+      before_ok: "前置环节（数据齐全）",
+      before_missing: "前置环节（数据缺失）",
+      before_inverted: "前置环节（顺序倒挂）",
+      upcoming: "后续待推进环节",
     };
     const badgeCls =
       node.status === "frontier"
@@ -163,11 +163,11 @@ export function renderProcessTab(container, detail, reload, switchView, openEvid
       </section>
 
       ${prog?.mainline_nodes?.length ? `
-        <section class="data-panel" aria-label="主干流程锚定与数据反推">
+        <section class="data-panel" aria-label="主干流程进度与数据核验">
           <div class="data-panel-header">
-            <h2 class="data-panel-title">主干流程锚定与数据反推（9 表血缘）</h2>
+            <h2 class="data-panel-title">主干流程进度与数据核验</h2>
             <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-              ${(prog.bypass_tracks || []).filter((bt) => bt.active).map((bt) => `<span class="badge badge-status">旁路激活：${esc(bt.name)}</span>`).join("")}
+              ${(prog.bypass_tracks || []).filter((bt) => bt.active).map((bt) => `<span class="badge badge-status">已触发专项流程：${esc(bt.name)}</span>`).join("")}
             </div>
           </div>
           <div class="detail-panel-body">
@@ -186,12 +186,12 @@ export function renderProcessTab(container, detail, reload, switchView, openEvid
         </section>
       ` : ""}
 
-      <!-- 按需切换：流程与问题关联图谱 / 完整凭据核验工作区 -->
+      <!-- 按需切换：流程与问题关联视图 / 完整凭据核验工作区 -->
       <section class="data-panel">
         <div class="data-panel-header">
           <h2 class="data-panel-title">流程深层分析与凭据核验</h2>
           <div class="seg-tabs" role="group" aria-label="流程分析模式">
-            <button type="button" class="seg-tab active" data-proc-mode="map" aria-pressed="true">预警与流程关联图谱</button>
+            <button type="button" class="seg-tab active" data-proc-mode="map" aria-pressed="true">预警与流程关联视图</button>
             <button type="button" class="seg-tab" data-proc-mode="evidence" aria-pressed="false">完整流程与凭据核验</button>
           </div>
         </div>
@@ -274,19 +274,7 @@ export function renderProcessTab(container, detail, reload, switchView, openEvid
       slot.innerHTML = `<div id="proc-map-inner" class="page-stack"></div>`;
       issueWorkspace = renderProcessIssueWorkspace(slot.querySelector("#proc-map-inner"), detail, () => {
         mode = "evidence";
-        container.querySelector("#proc-tab-root")?.addEventListener("click", (e) => {
-    const locateBtn = e.target.closest("[data-locate-activity]");
-    if (!locateBtn) return;
-    const actCode = locateBtn.dataset.locateActivity;
-    if (!actCode) return;
-    if (mode !== "map" || !issueWorkspace) {
-      mode = "map";
-      renderDeep();
-    }
-    issueWorkspace?.focusStage(actCode, true);
-  });
-
-  renderDeep();
+        renderDeep();
       });
     } else {
       issueWorkspace = null;
@@ -298,19 +286,7 @@ export function renderProcessTab(container, detail, reload, switchView, openEvid
   modeBtns.forEach((b) => {
     b.addEventListener("click", () => {
       mode = b.dataset.procMode;
-      container.querySelector("#proc-tab-root")?.addEventListener("click", (e) => {
-    const locateBtn = e.target.closest("[data-locate-activity]");
-    if (!locateBtn) return;
-    const actCode = locateBtn.dataset.locateActivity;
-    if (!actCode) return;
-    if (mode !== "map" || !issueWorkspace) {
-      mode = "map";
       renderDeep();
-    }
-    issueWorkspace?.focusStage(actCode, true);
-  });
-
-  renderDeep();
     });
   });
 

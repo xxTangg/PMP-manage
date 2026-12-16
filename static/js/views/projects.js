@@ -258,7 +258,7 @@ export async function renderProjectsList(switchView) {
   el.querySelectorAll("[data-proj-diag]").forEach((btn) => {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      switchView("cases", null, { routeContext: { project_id: Number(btn.dataset.projDiag) } });
+      switchView("cases", null, { routeContext: { project_id: Number(btn.dataset.projDiag) }, fromView: "projects", fromLabel: "项目全景" });
     });
   });
   el.querySelectorAll("[data-proj-datacenter]").forEach((btn) => {

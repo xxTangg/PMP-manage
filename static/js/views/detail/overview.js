@@ -82,7 +82,7 @@ function renderTriageCard(triagePanel, project, rep, triggerTriage) {
         bodyHtml: `
           <div class="drawer-verdict detail-flush">${esc(h.summary || "")}</div>
           <div class="sub-panel detail-flush">
-            <h4>引用的原始证据锚点</h4>
+            <h4>引用的原始凭据</h4>
             <ul class="detail-list">${(h.evidence_refs || []).map((r) => `<li><code>${esc(r)}</code></li>`).join("")}</ul>
           </div>
         `,
@@ -129,7 +129,8 @@ export function renderOverviewPerspective(container, detail, forecast, projectCa
         </div>
         <div class="panel-actions">
           <button type="button" class="btn btn-secondary btn-sm" id="btn-ov-completeness">数据可信度 ${dc.credibility_score ?? 0}分</button>
-          <button type="button" class="btn btn-ghost btn-sm" data-ov-goto="process">流程与进度 →</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-ov-goto="settlement">${p.status === "商机筹备" ? "商机转立项 →" : "验收交付 →"}</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-ov-goto="ai_analysis">AI 深度分析 →</button>
         </div>
       </div>
       <div class="detail-panel-body">
@@ -158,12 +159,15 @@ export function renderOverviewPerspective(container, detail, forecast, projectCa
       </div>
     </section>
 
-    <!-- 2. 经营四维速览（结构化键值表，零散文堆砌） -->
+    <!-- 2. 经营四维导览（一页看清全貌，状态徽标指示优先进入哪个页签） -->
     <div class="grid-2">
       <section class="data-panel" aria-label="盈利与毛利">
         <div class="data-panel-header">
-          <h2 class="data-panel-title">盈利与毛利</h2>
-          <button type="button" class="link-action" data-ov-goto="ledger">经营账 →</button>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <h2 class="data-panel-title">盈利与毛利</h2>
+            <span class="badge ${estProfit != null && estProfit < 0 ? "badge-红" : estLoss > 0 ? "badge-橙" : estProfit == null ? "badge-status" : "badge-ok"}">${estProfit != null && estProfit < 0 ? "预计亏损" : estLoss > 0 ? "预计减利" : estProfit == null ? "待补ETC" : "受控"}</span>
+          </div>
+          <button type="button" class="link-action" data-ov-goto="ledger">查经营账明细 →</button>
         </div>
         <div class="detail-panel-body">
           <table class="erp-kv-table">
@@ -179,13 +183,16 @@ export function renderOverviewPerspective(container, detail, forecast, projectCa
 
       <section class="data-panel" aria-label="进度与交付">
         <div class="data-panel-header">
-          <h2 class="data-panel-title">进度与交付</h2>
-          <button type="button" class="link-action" data-ov-goto="process">流程与里程碑 →</button>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <h2 class="data-panel-title">进度与交付</h2>
+            ${alertBadge(sch.alert_level || "未评估")}
+          </div>
+          <button type="button" class="link-action" data-ov-goto="process">查业务流程 →</button>
         </div>
         <div class="detail-panel-body">
           <table class="erp-kv-table">
             <tbody>
-              <tr><th>进度判断</th><td>${alertBadge(sch.alert_level || "未评估")} <strong style="margin-left:4px;">${esc(sch.label || "数据不足")}</strong></td></tr>
+              <tr><th>进度判断</th><td><strong>${esc(sch.label || "数据不足")}</strong></td></tr>
               <tr><th>工期消耗</th><td class="num" style="text-align:left;">已耗 <strong>${sch.actual_elapsed_days != null ? sch.actual_elapsed_days : "—"}</strong> / 计划 <strong>${sch.planned_duration_days > 0 ? sch.planned_duration_days : "待补"}</strong> 天${sch.delay_ratio_reliable ? `（${sch.delay_days >= 0 ? "+" : ""}${sch.delay_days}天）` : ""}</td></tr>
               <tr><th>里程碑异常</th><td>延期 <strong>${delayedMs.length}</strong> 个（最长 ${sch.max_milestone_delay_days || 0} 天）${unverifiedMs.length ? ` · 缺凭据 <strong class="text-orange">${unverifiedMs.length}</strong> 个` : ""}</td></tr>
               <tr><th>下一重点节点</th><td>${nextMilestone ? `<strong>${esc(nextMilestone.name)}</strong>（${esc(nextMilestone.planned_end || "—")} · ${esc(nextMilestone.status)}）` : "—"}</td></tr>
@@ -198,8 +205,11 @@ export function renderOverviewPerspective(container, detail, forecast, projectCa
     <div class="grid-2">
       <section class="data-panel" aria-label="回款与资金">
         <div class="data-panel-header">
-          <h2 class="data-panel-title">回款与资金</h2>
-          <button type="button" class="link-action" data-ov-goto="ledger">资金与回款账 →</button>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <h2 class="data-panel-title">回款与资金</h2>
+            <span class="badge ${(rec.total_overdue_amount || 0) > 0 ? "badge-红" : (rec.due_unpaid_amount || 0) > 0 ? "badge-橙" : rec.assessment_status === "data_missing" ? "badge-status" : "badge-ok"}">${(rec.total_overdue_amount || 0) > 0 ? "存在满月逾期" : (rec.due_unpaid_amount || 0) > 0 ? "有到期未收" : rec.assessment_status === "data_missing" ? "待补计划" : "回款正常"}</span>
+          </div>
+          <button type="button" class="link-action" data-ov-goto="ledger">查收款核销 →</button>
         </div>
         <div class="detail-panel-body">
           <table class="erp-kv-table">
@@ -215,8 +225,11 @@ export function renderOverviewPerspective(container, detail, forecast, projectCa
 
       <section class="data-panel" aria-label="核心风险归因">
         <div class="data-panel-header">
-          <h2 class="data-panel-title">核心风险归因</h2>
-          <button type="button" class="link-action" data-ov-goto="process">因果证据链 →</button>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <h2 class="data-panel-title">核心风险归因</h2>
+            ${openCases.length ? `<span class="badge badge-红">${openCases.length} 项待处理</span>` : `<span class="badge badge-ok">无未结风险</span>`}
+          </div>
+          <button type="button" class="link-action" data-ov-goto="issues">处理风险问题 →</button>
         </div>
         <div class="detail-panel-body">
           ${topCorr ? `

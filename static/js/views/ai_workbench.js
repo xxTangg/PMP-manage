@@ -1,7 +1,7 @@
 /** 顶级一级入口：AI 经营分析工作台（自由提问与深度调查 / 已保存调查报告 / AI 主动经营发现） */
 
 import { state } from "../state.js?v=5.3.0";
-import { api, esc, getOperator, renderTokenUsageHtml, toast } from "../api.js?v=5.3.0";
+import { api, confirmAction, esc, getOperator, renderTokenUsageHtml, toast } from "../api.js?v=5.3.0";
 import { renderMarkdown } from "../markdown.js?v=5.3.0";
 import { initChart } from "../charts/base.js?v=5.3.0";
 
@@ -237,9 +237,8 @@ function bindFindingActions(root, findings, reportId, switchView, onFollowup) {
       const f = findings[idx];
       if (!f || !f.graph_path) return;
       state.highlightedGraphPath = f.graph_path;
-      state.graphReturnHash = window.location.hash || "#/ai_workbench";
       if (f.project_id) state.entityGraphProjectId = Number(f.project_id);
-      switchView("graph");
+      switchView("graph", null, { fromView: "ai_workbench", fromLabel: "AI 经营分析" });
     });
   });
   root.querySelectorAll("[data-wb-followup-finding]").forEach((btn) => {
@@ -549,7 +548,7 @@ async function renderInvestigateSubtab(body, projects, switchView) {
         const isRule = evt.mode === "deterministic_rules";
         if (liveBadgeEl) {
           liveBadgeEl.className = `badge ${isRule ? "badge-蓝" : "badge-ok"}`;
-          liveBadgeEl.textContent = isRule ? "确定性规则引擎（离线）" : `深度调查 · ${evt.model || "DeepSeek"}`;
+          liveBadgeEl.textContent = isRule ? "规则口径核算（离线）" : `深度调查 · ${evt.model || "DeepSeek"}`;
         }
         if (liveMetaEl && evt.max_rounds) {
           liveMetaEl.textContent = `上限 ${evt.max_rounds} 轮`;
@@ -560,7 +559,7 @@ async function renderInvestigateSubtab(body, projects, switchView) {
           liveNoticeEl.textContent = evt.offline_notice;
         }
         statusEl.textContent = isRule
-          ? "已切换至离线确定性规则引擎，正在检索数据…"
+          ? "已切换至离线规则口径核算，正在检索数据…"
           : `已连接 ${evt.model || "DeepSeek"}，正在执行自主调查…`;
       } else if (evt.type === "preflight" && evt.preflight) {
         const pf = evt.preflight;
@@ -790,7 +789,13 @@ async function renderReportsSubtab(body, switchView) {
 
     async function deleteReport(rid, title) {
       const label = title ? `（${title}）` : "";
-      if (!window.confirm(`确认永久删除报告 #${rid}${label}？删除后不可恢复。`)) return;
+      const ok = await confirmAction({
+        title: "确认删除调查报告",
+        message: `确认永久删除报告 #${rid}${label}？删除后不可恢复。`,
+        confirmText: "确认删除",
+        danger: true,
+      });
+      if (!ok) return;
       try {
         await api(`/api/ai/reports/${rid}`, { method: "DELETE" });
         if (Number(selectedReportDetail?.id) === Number(rid)) {
@@ -999,117 +1004,4 @@ async function renderReportsSubtab(body, switchView) {
   }
 }
 
-async function renderProactiveSubtab(body, switchView) {
-  body.innerHTML = `<div class="muted" style="padding:16px;">正在加载 AI 主动经营发现…</div>`;
-  try {
-    const res = await api("/api/ai/proactive/findings?include_retracted=false&limit=50");
-    const items = res.items || res.findings || [];
-    body.innerHTML = `
-      <section class="data-panel">
-        <div class="data-panel-header">
-          <div>
-            <h2 class="data-panel-title">AI 主动巡检线索（${items.length} 项）</h2>
-            <div class="data-panel-caption">主动巡检线索统一汇入「风险诊断」进行事实核验与转正</div>
-          </div>
-          <div style="display:flex;gap:8px;align-items:center;">
-            <button type="button" class="btn btn-secondary btn-sm" id="aiwb-goto-cases-proactive">去风险诊断核验 →</button>
-            <button type="button" class="btn btn-primary btn-sm" id="aiwb-run-proactive">立即执行主动巡检</button>
-          </div>
-        </div>
-        ${items.length ? `
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>严重度</th>
-                  <th>异常主题与摘要</th>
-                  <th>状态</th>
-                  <th>发现时间</th>
-                  <th class="col-actions">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${items.map((f) => {
-                  const st = String(f.status || "");
-                  const isAnnotated = st === "已标注" || st === "acknowledged";
-                  const isDismissed = st === "已忽略" || st === "dismissed";
-                  return `
-                  <tr>
-                    <td>${severityBadge(f.severity)}</td>
-                    <td>
-                      <div><strong>${esc(f.title || f.finding_type || "")}</strong></div>
-                      <div class="muted" style="font-size:12px;">${esc(f.summary || "")}</div>
-                    </td>
-                    <td><span class="badge badge-status">${esc(f.status || "待核验")}</span></td>
-                    <td class="muted">${esc(f.detected_at || f.created_at || "—")}</td>
-                    <td>
-                      <div class="row-actions">
-                        <button type="button" class="btn btn-secondary btn-xs" data-pf-diag="${f.id}">风险诊断核验</button>
-                        <button type="button" class="btn btn-primary btn-xs" data-pf-investigate="${esc(f.title || f.summary || "")}">深度调查</button>
-                        ${!isAnnotated && f.status !== "已转正式风险" ? `<button type="button" class="btn btn-secondary btn-xs" data-pf-ack="${f.id}">已阅</button>` : ""}
-                        ${!isDismissed && f.status !== "已转正式风险" ? `<button type="button" class="btn btn-ghost btn-xs" data-pf-dismiss="${f.id}">忽略</button>` : ""}
-                      </div>
-                    </td>
-                  </tr>
-                `;
-                }).join("")}
-              </tbody>
-            </table>
-          </div>
-        ` : `<div class="detail-panel-body"><div class="empty-state">当前暂无未处理的主动发现，可点击右上角「立即执行主动巡检」触发全库扫描。</div></div>`}
-      </section>
-    `;
 
-    body.querySelector("#aiwb-run-proactive")?.addEventListener("click", async (e) => {
-      const btn = e.currentTarget;
-      btn.disabled = true;
-      btn.textContent = "巡检中…";
-      try {
-        await api("/api/ai/proactive/run", { method: "POST", body: JSON.stringify({}) });
-        toast("主动经营巡检已完成");
-        await renderProactiveSubtab(body, switchView);
-      } catch (err) {
-        toast("巡检失败：" + err.message, "err");
-        btn.disabled = false;
-        btn.textContent = "立即执行主动巡检";
-      }
-    });
-
-    body.querySelector("#aiwb-goto-cases-proactive")?.addEventListener("click", () => {
-      switchView("cases", null, { routeContext: { tab: "proactive" } });
-    });
-    body.querySelectorAll("[data-pf-diag]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        switchView("cases", null, { routeContext: { finding_id: Number(btn.dataset.pfDiag) } });
-      });
-    });
-    body.querySelectorAll("[data-pf-investigate]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.pendingWorkbenchQuestion = `请深入调查主动发现的经营异常：${btn.dataset.pfInvestigate}`;
-        state.aiWorkbenchTab = "investigate";
-        renderAIWorkbench(switchView);
-      });
-    });
-
-    const reviewFinding = async (id, action) => {
-      try {
-        await api(`/api/ai/proactive/findings/${id}/review`, {
-          method: "POST",
-          body: JSON.stringify({ action, note: "" }),
-        });
-        toast(action === "annotate" ? "已标注该线索" : "已忽略该线索");
-        await renderProactiveSubtab(body, switchView);
-      } catch (err) {
-        toast(err.message, "err");
-      }
-    };
-    body.querySelectorAll("[data-pf-ack]").forEach((btn) => {
-      btn.addEventListener("click", () => reviewFinding(Number(btn.dataset.pfAck), "annotate"));
-    });
-    body.querySelectorAll("[data-pf-dismiss]").forEach((btn) => {
-      btn.addEventListener("click", () => reviewFinding(Number(btn.dataset.pfDismiss), "dismiss"));
-    });
-  } catch (err) {
-    body.innerHTML = `<div class="banner banner-red">加载主动发现失败：${esc(err.message)}</div>`;
-  }
-}

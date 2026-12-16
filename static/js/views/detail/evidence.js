@@ -18,6 +18,32 @@ const SECTION_LABELS = {
   ledger: "单笔收支流水与 ETC 补录",
 };
 
+function snapshotMetricsForFeedback(projectId) {
+  const hit = (state.projectsCache || []).find((x) => Number(x.project?.id) === Number(projectId));
+  const m = hit?.metrics || {};
+  return {
+    margin: m.forecast_margin_rate ?? m.actual_margin_rate ?? null,
+    alert: m.overall_alert_level || "",
+    overdue: Number(m.receivable?.total_overdue_amount || 0),
+  };
+}
+
+function formatImpactToast(projectId, before, baseMsg) {
+  const after = snapshotMetricsForFeedback(projectId);
+  const parts = [baseMsg];
+  if (before.margin != null && after.margin != null && Math.abs(Number(after.margin) - Number(before.margin)) >= 0.05) {
+    parts.push(`预计毛利率 ${Number(before.margin).toFixed(1)}% → ${Number(after.margin).toFixed(1)}%`);
+  }
+  if (before.alert && after.alert && before.alert !== after.alert) {
+    parts.push(`预警等级 ${before.alert} → ${after.alert}`);
+  }
+  if (Math.abs(after.overdue - before.overdue) >= 100) {
+    parts.push(`逾期回款 ${(before.overdue / 10000).toFixed(1)}万 → ${(after.overdue / 10000).toFixed(1)}万`);
+  }
+  if (parts.length === 1) parts.push("经营指标与风险已同步重算");
+  return parts.join(" · ");
+}
+
 export function renderEvidencePerspective(container, detail, bl, reload, focusSection = "all") {
   const p = detail.project;
   const m = detail.metrics;
@@ -87,10 +113,11 @@ function bindProfileForm(p, reload) {
       reason: "更新项目基础主档与专项管理字段",
     };
     if (satRaw !== "") payload.satisfaction_score = Number(satRaw);
+    const before = snapshotMetricsForFeedback(p.id);
     try {
       await api(`/api/projects/${p.id}/profile`, { method: "PUT", body: JSON.stringify(payload) });
-      toast("项目主档与管理字段已保存");
       await refreshProjectsCache();
+      toast(formatImpactToast(p.id, before, "项目主档已保存"));
       reload();
     } catch (err) { toast(err.message, "err"); }
   });
@@ -148,6 +175,7 @@ function bindChangeAndLedgerHandlers(container, p, costCats, reload) {
     formNewChange.addEventListener("submit", async (e) => {
       e.preventDefault();
       const fd = new FormData(formNewChange);
+      const before = snapshotMetricsForFeedback(p.id);
       try {
         await api(`/api/projects/${p.id}/changes`, {
           method: "POST",
@@ -163,8 +191,8 @@ function bindChangeAndLedgerHandlers(container, p, costCats, reload) {
             operator: getOperator(),
           }),
         });
-        toast("已登记批准的变更");
         await refreshProjectsCache();
+        toast(formatImpactToast(p.id, before, "已登记批准变更"));
         reload();
       } catch (err) { toast(err.message, "err"); }
     });
@@ -182,11 +210,12 @@ function bindChangeAndLedgerHandlers(container, p, costCats, reload) {
         danger: true,
       });
       if (!ok) return;
+      const before = snapshotMetricsForFeedback(p.id);
       try {
         const q = new URLSearchParams({ operator: getOperator(), reason: `手工纠错作废：${desc}` });
         await api(`/api/ledgers/${lid}/void?${q.toString()}`, { method: "POST" });
-        toast("台账记录已留痕作废");
         await refreshProjectsCache();
+        toast(formatImpactToast(p.id, before, "台账记录已作废"));
         reload();
       } catch (err) { toast(err.message, "err"); }
     });
@@ -198,6 +227,7 @@ function bindChangeAndLedgerHandlers(container, p, costCats, reload) {
       e.preventDefault();
       const fd = new FormData(fp);
       const etcRaw = String(fd.get("etc_cost") || "").trim();
+      const before = snapshotMetricsForFeedback(p.id);
       try {
         await api(`/api/projects/${p.id}/progress`, {
           method: "POST",
@@ -208,7 +238,8 @@ function bindChangeAndLedgerHandlers(container, p, costCats, reload) {
             reason: "手工修正实际工期与 ETC",
           }),
         });
-        toast("进度与 ETC 已更新");
+        await refreshProjectsCache();
+        toast(formatImpactToast(p.id, before, "进度与 ETC 已更新"));
         reload();
       } catch (err) { toast(err.message, "err"); }
     });
@@ -231,6 +262,7 @@ function bindChangeAndLedgerHandlers(container, p, costCats, reload) {
     fl.addEventListener("submit", async (e) => {
       e.preventDefault();
       const fd = new FormData(fl);
+      const before = snapshotMetricsForFeedback(p.id);
       try {
         await api(`/api/projects/${p.id}/ledgers`, {
           method: "POST",
@@ -243,8 +275,8 @@ function bindChangeAndLedgerHandlers(container, p, costCats, reload) {
             operator: getOperator(),
           }),
         });
-        toast("台账记录已保存");
         await refreshProjectsCache();
+        toast(formatImpactToast(p.id, before, "台账记录已保存"));
         reload();
       } catch (err) { toast(err.message, "err"); }
     });

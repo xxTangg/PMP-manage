@@ -340,7 +340,10 @@ export async function renderEntityGraphSection(container, switchView) {
       crossSource.innerHTML = sourceBadge(data.source);
       const rows = data.entities || [];
       if (!rows.length) {
-        crossSlot.innerHTML = `<div class="empty-state">当前筛选条件下暂无跨 2 个及以上项目的共享实体。</div>`;
+        const kwText = keyword.trim();
+        crossSlot.innerHTML = kwText
+          ? `<div class="empty-state">「${esc(kwText)}」当前仅关联 1 个项目，未形成跨项目传导；下方已展示本项目实体关系图谱。</div>`
+          : `<div class="empty-state">当前筛选条件下暂无跨 2 个及以上项目的共享实体。</div>`;
         return;
       }
 

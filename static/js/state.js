@@ -52,7 +52,6 @@ export const VIEW_META = {
   projects: ["项目全景", "统一项目台账、横向比较与单项目工作区入口"],
   graph: ["关系查询", "跨项目实体关联排查（辅助排查线索）"],
   cases: ["风险诊断", "正式风险台账、AI 待核验线索、四层归因与数据驱动复核"],
-  analytics: ["专题分析", "盈利与成本、回款与资金、交付与资源、趋势与对标"],
   imports: ["数据中心", "Excel 导入、在线维护、缺数补录与数据质量核验"],
   detail: ["项目全景", "项目概况 · 经营账 · 业务流程 · 风险问题 · 验收交付 · AI 深度分析"],
   process_map: ["制度与口径", "业务流程全景与制度映射"],
@@ -84,8 +83,6 @@ export const state = {
   pendingWorkbenchQuestion: null,
   highlightedGraphPath: null,
   graphReturnHash: null,
-  // 经营分析 5 二级页签：profit | cash | delivery | trend | entities
-  analyticsTab: "profit",
   // 制度与设置 2 二级页签：rules | process_map
   governanceTab: "rules",
   // 数据中心子页签：overview | grid | upload | timesheet | knowledge | proactive_config

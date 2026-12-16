@@ -56,6 +56,15 @@ export async function renderProjectDetail(switchView) {
   const curStage = detail.process_lifecycle?.current_stage;
   const curStageText = curStage ? `${curStage.key} ${curStage.name}` : "—";
   const activeCasesCount = casesResp?.counts?.active || 0;
+  const dataGapsCount = (detail.data_gaps || []).length;
+  let primaryCta = { action: "upload", label: "更新项目数据" };
+  if (activeCasesCount > 0 && tab !== "issues") {
+    primaryCta = { action: "issues", label: `处理 ${activeCasesCount} 项风险` };
+  } else if (dataGapsCount > 0) {
+    primaryCta = { action: "upload", label: `补齐 ${dataGapsCount} 项数据` };
+  } else if ((p.status === "决算中" || p.status === "验收中") && tab !== "settlement") {
+    primaryCta = { action: "settlement", label: "办理验收与决算" };
+  }
   const el = document.getElementById("view-detail");
 
   el.innerHTML = `
@@ -76,9 +85,9 @@ export async function renderProjectDetail(switchView) {
               <option value="" ${!state.asOfDate ? "selected" : ""}>最新 (${esc(m.as_of_date || p.data_as_of || "今日")})</option>
               ${(state.availableAsOfDates || []).slice(0, 15).map((d) => `<option value="${esc(d)}" ${d === state.asOfDate ? "selected" : ""}>截止 ${esc(d)}</option>`).join("")}
             </select>
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-detail-archive">项目主档与原始留痕</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-detail-upload">数据全景与补录</button>
-            <button type="button" class="btn btn-primary btn-sm" id="btn-detail-diagnose">智能诊断</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-detail-archive">项目档案与留痕</button>
+            ${primaryCta.action !== "upload" ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-detail-upload">数据维护</button>` : ""}
+            <button type="button" class="btn btn-primary btn-sm" id="btn-detail-primary-cta" data-cta-action="${primaryCta.action}">${esc(primaryCta.label)}</button>
           </div>
         </div>
         <dl class="erp-meta-grid">
@@ -188,7 +197,7 @@ function bindDetailHeaderActions(p, detail, bl, switchView, reload) {
     openArchiveDrawer(detail, bl, reload);
   });
 
-  document.getElementById("btn-detail-upload")?.addEventListener("click", () => {
+  const openProjectDataOverview = () => {
     state.importTargetProject = { id: p.id, project_code: p.project_code, name: p.name };
     switchView("imports", p.id, {
       importsSubTab: "overview",
@@ -197,19 +206,18 @@ function bindDetailHeaderActions(p, detail, bl, switchView, reload) {
       fromDetailTab: state.detailTab,
       fromLabel: `「${p.name}」`,
     });
-  });
+  };
 
-  document.getElementById("btn-detail-diagnose")?.addEventListener("click", async () => {
-    if (state.detailTab !== "overview") {
-      state.detailTriggerTriage = true;
-      switchView("detail", p.id, { detailTab: "overview", preserveReturn: true });
-      return;
-    }
-    const body = document.getElementById("detail-tab-body");
-    if (body && typeof body._triggerTriage === "function") {
-      body._triggerTriage(false);
+  document.getElementById("btn-detail-upload")?.addEventListener("click", openProjectDataOverview);
+
+  document.getElementById("btn-detail-primary-cta")?.addEventListener("click", (e) => {
+    const act = e.currentTarget.dataset.ctaAction;
+    if (act === "issues") {
+      switchView("detail", p.id, { detailTab: "issues", preserveReturn: true });
+    } else if (act === "settlement") {
+      switchView("detail", p.id, { detailTab: "settlement", preserveReturn: true });
     } else {
-      renderAiDiagnosis(document.getElementById("ai-diagnosis"), p.id, document.getElementById("btn-detail-diagnose"));
+      openProjectDataOverview();
     }
   });
 }

@@ -135,6 +135,7 @@ export async function renderSettingsView(switchView) {
       const roleSelect = document.getElementById("global-role-select");
       if (roleSelect) roleSelect.value = role;
     }
+    window.dispatchEvent(new Event("pmp:identity-changed"));
     toast("个人设置已保存");
   });
 

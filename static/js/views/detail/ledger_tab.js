@@ -42,7 +42,7 @@ export function renderLedgerTab(container, detail, reload, switchView, onJumpSta
   container.innerHTML = `
     <div class="page-stack">
       <div class="dc-tab-actions">
-        <span class="muted" style="font-size:12.5px;">单项目账目维护：单笔补录与发票追踪统一经数据治理层入库并同步重算指标与图谱；成批台账修改请去「数据中心」。</span>
+        <span class="muted" style="font-size:12.5px;">单项目账目维护：单笔补录与发票追踪保存后自动重算经营指标；批量改表请去「数据中心」。</span>
         <div class="dc-tab-actions-btns">
           ${openCrudDrawer ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-ledger-add-entry">+ 记一笔流水 / 改 ETC</button>` : ""}
           ${openCrudDrawer ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-ledger-edit-invoice">维护发票流转</button>` : ""}
@@ -118,12 +118,12 @@ export function renderLedgerTab(container, detail, reload, switchView, onJumpSta
         </div>
       </div>
 
-      <!-- 零、四算联动十节点与利润变化可核对归因 -->
-      <section class="data-panel">
-        <div class="data-panel-header">
-          <h2 class="data-panel-title">四算联动链与利润变化归因</h2>
-          <span class="data-panel-caption">区分批准基线调整与真实经营变化 · 缺 ETC 不伪造完工毛利</span>
-        </div>
+      <!-- 零、四算联动十节点与利润变化归因（渐进展开，首屏聚焦三账与穿透表） -->
+      <details class="data-panel detail-disclosure">
+        <summary style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+          <span class="data-panel-title" style="border-left-width:3px;">四算联动链与利润变化归因（${(m.four_budget_linkage || []).length} 个核算节点）</span>
+          <span class="muted" style="font-size:12px;">${m.profit_attribution?.vs_original_profit_delta != null ? `较原目标利润 ${signedMoney(m.profit_attribution.vs_original_profit_delta)} · ` : ""}点击展开明细 ▾</span>
+        </summary>
         <div class="detail-panel-body">
           <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:8px; margin-bottom:10px;">
             ${(m.four_budget_linkage || []).map((node) => `
@@ -141,7 +141,7 @@ export function renderLedgerTab(container, detail, reload, switchView, onJumpSta
             </div>
           ` : ""}
         </div>
-      </section>
+      </details>
 
       <!-- 一、成本科目偏差穿透表（单列未解释的剩余估计差额，不硬凑） -->
       <section class="data-panel">

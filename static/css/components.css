@@ -473,14 +473,36 @@ th.num {
   flex-direction: column;
   transition: border-color 0.14s var(--ease), background 0.14s var(--ease);
 }
-.kpi-card.kpi-interactive { cursor: pointer; }
+.kpi-card.kpi-interactive {
+  cursor: pointer;
+  position: relative;
+  border-left: 3px solid var(--border-strong);
+}
 .kpi-card.kpi-interactive:hover {
   border-color: var(--primary-border);
+  border-left-color: var(--primary);
   background: var(--surface-subtle);
 }
 .kpi-card.kpi-interactive.is-active {
   border-color: var(--primary);
+  border-left-color: var(--primary);
   background: var(--primary-soft);
+}
+.kpi-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.kpi-filter-hint {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.kpi-card.kpi-interactive:hover .kpi-filter-hint,
+.kpi-card.kpi-interactive.is-active .kpi-filter-hint {
+  color: var(--primary);
+  font-weight: 600;
 }
 .kpi-label { font-size: var(--text-xs); color: var(--text-secondary); font-weight: 500; }
 .kpi-value {
@@ -499,12 +521,168 @@ th.num {
   margin: 0;
   background: var(--surface);
 }
+.erp-kpi-strip.cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
 .erp-kpi-cell { padding: 10px 14px; border-right: 1px solid #f0f0f0; }
 .erp-kpi-cell:last-child { border-right: none; }
 .erp-kpi-cell dt { font-size: var(--text-xs); color: var(--muted); margin-bottom: 3px; }
 .erp-kpi-cell dd { margin: 0; }
 .erp-kpi-val { font-size: 16px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
 .erp-kpi-sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+
+/* ── 两步式建档向导、折叠筛选与风险抽屉收敛样式 ── */
+.wizard-steps {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.wizard-step-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  cursor: pointer;
+}
+.wizard-step-btn.is-active {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary);
+  font-weight: 600;
+}
+.wizard-step-btn.is-done {
+  border-color: var(--green-border);
+  color: var(--green-fg);
+  background: var(--green-bg);
+}
+.wizard-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--border-strong);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+}
+.wizard-step-btn.is-active .wizard-step-num { background: var(--primary); }
+.wizard-step-btn.is-done .wizard-step-num { background: var(--green-fg); }
+
+.dash-more-filters {
+  position: relative;
+  display: inline-block;
+}
+.dash-more-filters > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.dash-more-filters > summary::-webkit-details-marker { display: none; }
+.dash-more-popover {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 40;
+  width: 300px;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dash-more-popover .form-field label { font-size: 11.5px; }
+
+.case-status-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.case-status-tile {
+  padding: 8px 10px;
+  border: 1px solid #e8e8e8;
+  border-radius: var(--radius-xs);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.case-status-tile-label {
+  font-size: 11px;
+  color: var(--muted);
+}
+.case-status-tile-val {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.case-status-tile-sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+.case-cred-pill {
+  border: 1px solid #e8e8e8;
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  font-size: 12px;
+}
+.case-cred-pill > summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 6px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-secondary);
+}
+.case-cred-pill > summary::-webkit-details-marker { display: none; }
+.case-cred-pill > summary:hover { background: var(--surface-subtle); }
+.case-cred-detail {
+  padding: 8px 10px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.case-action-zone {
+  padding: 10px 12px;
+  border: 1px solid var(--primary-border);
+  background: #f5f9ff;
+  border-radius: var(--radius-xs);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.case-action-zone-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
 
 /* ── 表格、预警明细表与分页 ── */
 .table-wrap {

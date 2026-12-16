@@ -372,10 +372,16 @@ export async function renderDashboard(switchView) {
 
   const el = document.getElementById("view-dashboard");
   const dateOpts = (state.availableAsOfDates || []).slice(0, 18);
+  const secondaryFilterCount = [
+    state.dashboardFocusManager,
+    state.dashboardFocusBusinessType,
+    state.dashboardFocusScale,
+    state.dashboardFocusDecision,
+  ].filter(Boolean).length;
 
   el.innerHTML = `
     <div class="page-stack">
-      <!-- 顶部工作台切换栏 + 统一截止日与多维筛选 -->
+      <!-- 顶部工作台切换栏 + 统一截止日与收口筛选 -->
       <div class="filter-bar filter-bar-spread" style="gap:10px; flex-wrap:wrap;">
         <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
           <div class="seg-tabs" role="tablist" aria-label="工作台视图">
@@ -389,68 +395,103 @@ export async function renderDashboard(switchView) {
             <option value="">全部分支（${allProjects.length}）</option>
             ${branches.map((b) => `<option value="${esc(b)}" ${b === state.dashboardFocusBranch ? "selected" : ""}>${esc(b)}</option>`).join("")}
           </select>
-          <select id="wb-manager-select" class="compact-select" aria-label="项目经理">
-            <option value="">全部经理</option>
-            ${managers.map((m) => `<option value="${esc(m)}" ${m === state.dashboardFocusManager ? "selected" : ""}>${esc(m)}</option>`).join("")}
-          </select>
-          <select id="wb-btype-select" class="compact-select" aria-label="业务类型">
-            <option value="">全部业务</option>
-            ${businessTypes.map((bt) => `<option value="${esc(bt)}" ${bt === state.dashboardFocusBusinessType ? "selected" : ""}>${esc(bt)}</option>`).join("")}
-          </select>
-          <select id="wb-scale-select" class="compact-select" aria-label="项目规模">
-            <option value="">全部规模</option>
-            ${scales.map((sc) => `<option value="${esc(sc)}" ${sc === state.dashboardFocusScale ? "selected" : ""}>${esc(sc)}</option>`).join("")}
-          </select>
-          <select id="wb-decision-select" class="compact-select" aria-label="战略属性">
-            <option value="">全部属性</option>
-            ${decisions.map((dc) => `<option value="${esc(dc)}" ${dc === state.dashboardFocusDecision ? "selected" : ""}>${esc(dc)}</option>`).join("")}
-          </select>
           <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;">
-            <span class="muted">统计截止日</span>
+            <span class="muted">截止日</span>
             <select id="wb-asof-select" class="compact-select" aria-label="统计截止日">
               <option value="" ${!state.asOfDate ? "selected" : ""}>最新 (${esc(k.as_of_date || "今日")})</option>
               ${dateOpts.map((d) => `<option value="${esc(d)}" ${d === state.asOfDate ? "selected" : ""}>${esc(d)}</option>`).join("")}
             </select>
           </label>
+          <details class="dash-more-filters" id="wb-more-filters">
+            <summary class="btn btn-secondary btn-sm">更多筛选${secondaryFilterCount ? ` (${secondaryFilterCount})` : ""} ▾</summary>
+            <div class="dash-more-popover">
+              <div class="form-field">
+                <label for="wb-manager-select">项目经理</label>
+                <select id="wb-manager-select" class="compact-select" aria-label="项目经理">
+                  <option value="">全部经理</option>
+                  ${managers.map((m) => `<option value="${esc(m)}" ${m === state.dashboardFocusManager ? "selected" : ""}>${esc(m)}</option>`).join("")}
+                </select>
+              </div>
+              <div class="form-field">
+                <label for="wb-btype-select">业务类型</label>
+                <select id="wb-btype-select" class="compact-select" aria-label="业务类型">
+                  <option value="">全部业务</option>
+                  ${businessTypes.map((bt) => `<option value="${esc(bt)}" ${bt === state.dashboardFocusBusinessType ? "selected" : ""}>${esc(bt)}</option>`).join("")}
+                </select>
+              </div>
+              <div class="form-field">
+                <label for="wb-scale-select">项目规模</label>
+                <select id="wb-scale-select" class="compact-select" aria-label="项目规模">
+                  <option value="">全部规模</option>
+                  ${scales.map((sc) => `<option value="${esc(sc)}" ${sc === state.dashboardFocusScale ? "selected" : ""}>${esc(sc)}</option>`).join("")}
+                </select>
+              </div>
+              <div class="form-field">
+                <label for="wb-decision-select">战略属性</label>
+                <select id="wb-decision-select" class="compact-select" aria-label="战略属性">
+                  <option value="">全部属性</option>
+                  ${decisions.map((dc) => `<option value="${esc(dc)}" ${dc === state.dashboardFocusDecision ? "selected" : ""}>${esc(dc)}</option>`).join("")}
+                </select>
+              </div>
+              ${secondaryFilterCount ? `<div style="display:flex;justify-content:flex-end;"><button type="button" class="link-action" id="btn-wb-reset-more">清空次级筛选</button></div>` : ""}
+            </div>
+          </details>
         </div>
       </div>
 
-      <!-- 第一屏：经营大盘总览 + 管理者风险决策 KPI（严格同源后端聚合，可点击筛选） -->
-      <div class="kpi-grid kpi-grid-flush" style="grid-template-columns:repeat(auto-fit, minmax(190px, 1fr));">
-        <div class="kpi-card">
-          <span class="kpi-label">在管合同总额（${scoped.length} 项）</span>
-          <strong class="kpi-value num">${fmtMoney(totalContractAmt)}</strong>
-          <span class="kpi-sub">累计实际成本 ${fmtMoney(totalActualCost)}</span>
-        </div>
-        <div class="kpi-card">
-          <span class="kpi-label">加权预计毛利率</span>
-          <strong class="kpi-value num ${weightedMarginRatePct !== null && weightedMarginRatePct < (k.weighted_target_margin_rate_pct || 0) ? "text-orange" : ""}">${weightedMarginRatePct === null ? "待评估" : `${weightedMarginRatePct}%`}</strong>
-          <span class="kpi-sub">控制线 ${k.weighted_target_margin_rate_pct ?? "—"}% · 覆盖 ${marginCovered.length}/${scoped.length} 项</span>
-        </div>
-        <div class="kpi-card">
-          <span class="kpi-label">累计回款 / 回款率</span>
-          <strong class="kpi-value num">${fmtMoney(totalReceivedAmt)}</strong>
-          <span class="kpi-sub">总体回款率 ${collectionRatePct === null ? "—" : `${collectionRatePct}%`}</span>
-        </div>
-        <button type="button" class="kpi-card kpi-interactive ${flt === "loss" ? "is-active" : ""}" data-wb-kpi="loss">
-          <span class="kpi-label">预计亏损项目 / 损失额</span>
+      <!-- 第一屏：大盘基线摘要条（静态） + 4 张可点击风险决策 KPI 卡 -->
+      <section class="data-panel" aria-label="经营大盘基线">
+        <dl class="erp-kpi-strip cols-3">
+          <div class="erp-kpi-cell">
+            <dt>在管合同总额（${scoped.length} 项）</dt>
+            <dd class="erp-kpi-val">${fmtMoney(totalContractAmt)}</dd>
+            <dd class="erp-kpi-sub">累计实际成本 ${fmtMoney(totalActualCost)}</dd>
+          </div>
+          <div class="erp-kpi-cell">
+            <dt>加权预计毛利率</dt>
+            <dd class="erp-kpi-val ${weightedMarginRatePct !== null && weightedMarginRatePct < (k.weighted_target_margin_rate_pct || 0) ? "text-orange" : ""}">${weightedMarginRatePct === null ? "待评估" : `${weightedMarginRatePct}%`}</dd>
+            <dd class="erp-kpi-sub">控制线 ${k.weighted_target_margin_rate_pct ?? "—"}% · 覆盖 ${marginCovered.length}/${scoped.length} 项</dd>
+          </div>
+          <div class="erp-kpi-cell">
+            <dt>累计回款 / 回款率</dt>
+            <dd class="erp-kpi-val">${fmtMoney(totalReceivedAmt)} <span class="muted" style="font-size:12.5px;font-weight:500;">(${collectionRatePct === null ? "—" : `${collectionRatePct}%`})</span></dd>
+            <dd class="erp-kpi-sub">统计口径截至 ${esc(k.as_of_date || "最新")}</dd>
+          </div>
+        </dl>
+      </section>
+
+      <div class="kpi-grid kpi-grid-flush" style="grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));" aria-label="风险决策筛选指标">
+        <button type="button" class="kpi-card kpi-interactive ${flt === "loss" ? "is-active" : ""}" data-wb-kpi="loss" aria-pressed="${flt === "loss"}">
+          <div class="kpi-card-head">
+            <span class="kpi-label">预计亏损项目 / 损失额</span>
+            <span class="kpi-filter-hint">${flt === "loss" ? "已筛选 ×" : "筛选 ›"}</span>
+          </div>
           <strong class="kpi-value num ${lossProjects.length ? "text-red" : ""}">${lossProjects.length} 项 · ${fmtMoney(totalProjectedLoss)}</strong>
-          <span class="kpi-sub">红灯 ${interveneProjects.filter((x) => x.alertLevel === "红").length} · 橙灯 ${interveneProjects.filter((x) => x.alertLevel === "橙").length}（含可靠EAC亏损）</span>
+          <span class="kpi-sub">红灯 ${interveneProjects.filter((x) => x.alertLevel === "红").length} · 橙灯 ${interveneProjects.filter((x) => x.alertLevel === "橙").length}</span>
         </button>
-        <button type="button" class="kpi-card kpi-interactive ${flt === "overdue" ? "is-active" : ""}" data-wb-kpi="overdue">
-          <span class="kpi-label">到期未收 / 重点催收</span>
+        <button type="button" class="kpi-card kpi-interactive ${flt === "overdue" ? "is-active" : ""}" data-wb-kpi="overdue" aria-pressed="${flt === "overdue"}">
+          <div class="kpi-card-head">
+            <span class="kpi-label">到期未收 / 重点催收</span>
+            <span class="kpi-filter-hint">${flt === "overdue" ? "已筛选 ×" : "筛选 ›"}</span>
+          </div>
           <strong class="kpi-value num ${totalDueUnpaid > 0 ? "text-red" : ""}">${fmtMoney(totalDueUnpaid)}</strong>
-          <span class="kpi-sub">满月督办 ${fmtMoney(totalOverdueGe1m)} · 未满月 ${fmtMoney(totalOverdueUnder1m)} · 重点(≥3月) ${fmtMoney(totalPriorityCollection)}</span>
+          <span class="kpi-sub">满月督办 ${fmtMoney(totalOverdueGe1m)} · 重点(≥3月) ${fmtMoney(totalPriorityCollection)}</span>
         </button>
-        <button type="button" class="kpi-card kpi-interactive ${flt === "delivery" ? "is-active" : ""}" data-wb-kpi="delivery">
-          <span class="kpi-label">重大交付风险 / 需协调</span>
+        <button type="button" class="kpi-card kpi-interactive ${flt === "delivery" ? "is-active" : ""}" data-wb-kpi="delivery" aria-pressed="${flt === "delivery"}">
+          <div class="kpi-card-head">
+            <span class="kpi-label">重大交付风险 / 需协调</span>
+            <span class="kpi-filter-hint">${flt === "delivery" ? "已筛选 ×" : "筛选 ›"}</span>
+          </div>
           <strong class="kpi-value num ${execDecisionProjects.length ? "text-red" : ""}">${deliveryRiskProjects.length} 交付 · ${execDecisionProjects.length} 决策</strong>
           <span class="kpi-sub">里程碑延期 / 流程倒挂</span>
         </button>
-        <button type="button" class="kpi-card kpi-interactive ${flt === "insufficient" ? "is-active" : ""}" data-wb-kpi="insufficient">
-          <span class="kpi-label">数据待补 / 未办结问题</span>
+        <button type="button" class="kpi-card kpi-interactive ${flt === "insufficient" ? "is-active" : ""}" data-wb-kpi="insufficient" aria-pressed="${flt === "insufficient"}">
+          <div class="kpi-card-head">
+            <span class="kpi-label">数据待补 / 未办结问题</span>
+            <span class="kpi-filter-hint">${flt === "insufficient" ? "已筛选 ×" : "筛选 ›"}</span>
+          </div>
           <strong class="kpi-value num ${insufficientProjects.length > 0 ? "text-orange" : ""}">${insufficientProjects.length} 缺口 · ${hasClientFilter ? scopedOpenCases.length : (counts.active ?? scopedOpenCases.length)} 问题</strong>
-          <span class="kpi-sub">不可算核心指标 ${unassessedProjects.length} 项 · 待认领 ${hasClientFilter ? scopedPendingVerify : (counts["待核实"] ?? scopedPendingVerify)} · 超期 ${hasClientFilter ? scopedOverdueCases : (counts.overdue ?? scopedOverdueCases)}</span>
+          <span class="kpi-sub">待认领 ${hasClientFilter ? scopedPendingVerify : (counts["待核实"] ?? scopedPendingVerify)} · 超期 ${hasClientFilter ? scopedOverdueCases : (counts.overdue ?? scopedOverdueCases)}</span>
         </button>
       </div>
 
@@ -640,7 +681,7 @@ export async function renderDashboard(switchView) {
                 </tbody>
               </table>
             </div>
-          ` : `<div class="detail-panel-body"><div class="empty-state">${allProjects.length === 0 ? "当前数据库暂无项目数据，请先前往「数据中心」导入 9 张经营表或新建项目。" : "当前筛选条件下无待干预项目。"}</div></div>`}
+          ` : `<div class="detail-panel-body"><div class="empty-state">${allProjects.length === 0 ? "当前暂无项目数据，请先前往「数据中心」导入经营台账或新建项目。" : "当前筛选条件下无待干预项目。"}</div></div>`}
         </section>
       ` : `
         <section class="data-panel" aria-label="我的待办清单">
@@ -715,7 +756,7 @@ export async function renderDashboard(switchView) {
   // 渲染经营总览 ECharts 图表，点击钻取到风险诊断上下文
   const drillToRisk = (projectId) => {
     if (!projectId) return;
-    switchView("cases", null, { routeContext: { project_id: Number(projectId) } });
+    switchView("cases", null, { routeContext: { project_id: Number(projectId) }, fromView: "dashboard", fromLabel: "经营驾驶舱" });
   };
   if (chartTab === "risk_receivable") {
     if (scopedMatrix.length) renderRiskMatrixChart("wb-chart-risk-matrix", scopedMatrix, drillToRisk);
@@ -810,6 +851,14 @@ export async function renderDashboard(switchView) {
     });
   });
 
+  el.querySelector("#btn-wb-reset-more")?.addEventListener("click", () => {
+    state.dashboardFocusManager = "";
+    state.dashboardFocusBusinessType = "";
+    state.dashboardFocusScale = "";
+    state.dashboardFocusDecision = "";
+    renderDashboard(switchView);
+  });
+
   el.querySelector("#btn-wb-clear-flt")?.addEventListener("click", () => {
     state.dashboardFocusFilter = "all";
     state.dashboardFocusBranch = "";
@@ -820,15 +869,15 @@ export async function renderDashboard(switchView) {
     renderDashboard(switchView);
   });
 
-  el.querySelector("#btn-wb-goto-cases")?.addEventListener("click", () => switchView("cases"));
-  el.querySelector("#btn-wb-goto-imports")?.addEventListener("click", () => switchView("imports"));
-  el.querySelector("#btn-wb-open-ai")?.addEventListener("click", () => switchView("ai_workbench", null, { aiWorkbenchTab: "investigate" }));
-  el.querySelector("#btn-wb-all-proactive")?.addEventListener("click", () => switchView("cases", null, { routeContext: { tab: "proactive" } }));
+  el.querySelector("#btn-wb-goto-cases")?.addEventListener("click", () => switchView("cases", null, { fromView: "dashboard", fromLabel: "经营驾驶舱" }));
+  el.querySelector("#btn-wb-goto-imports")?.addEventListener("click", () => switchView("imports", null, { fromView: "dashboard", fromLabel: "经营驾驶舱" }));
+  el.querySelector("#btn-wb-open-ai")?.addEventListener("click", () => switchView("ai_workbench", null, { aiWorkbenchTab: "investigate", fromView: "dashboard", fromLabel: "经营驾驶舱" }));
+  el.querySelector("#btn-wb-all-proactive")?.addEventListener("click", () => switchView("cases", null, { routeContext: { tab: "proactive" }, fromView: "dashboard", fromLabel: "经营驾驶舱" }));
   el.querySelectorAll("[data-wb-proactive-id]").forEach((node) => {
     node.addEventListener("click", (e) => {
       e.stopPropagation();
       const fid = Number(node.dataset.wbProactiveId);
-      switchView("cases", null, { routeContext: { finding_id: fid } });
+      switchView("cases", null, { routeContext: { finding_id: fid }, fromView: "dashboard", fromLabel: "经营驾驶舱" });
     });
   });
   el.querySelectorAll("[data-wb-diag-proj]").forEach((btn) => {
@@ -836,7 +885,7 @@ export async function renderDashboard(switchView) {
       e.stopPropagation();
       const pid = Number(btn.dataset.wbDiagProj);
       const rid = Number(btn.dataset.wbDiagRisk);
-      switchView("cases", null, { routeContext: { project_id: pid, risk_id: rid } });
+      switchView("cases", null, { routeContext: { project_id: pid, risk_id: rid }, fromView: "dashboard", fromLabel: "经营驾驶舱" });
     });
   });
 

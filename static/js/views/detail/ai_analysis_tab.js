@@ -135,7 +135,7 @@ function renderAuditList(container, audits) {
           <div class="pa-audit-summary">${esc(a.summary || a.reason || "执行中...")}</div>
           ${
             code
-              ? `<details class="pa-audit-code"><summary>查看 ${a.tool === "query_cypher_readonly" ? "Cypher" : "SQL"} 语句</summary><pre>${esc(code)}</pre></details>`
+              ? `<details class="pa-audit-code"><summary>查看只读查询语句</summary><pre>${esc(code)}</pre></details>`
               : ""
           }
         </div>
@@ -514,8 +514,17 @@ export function renderAiAnalysisTab(container, detail, switchView) {
           if (!hit) return;
           state.highlightedGraphPath = (hit.graphPaths || [])[0] || null;
           state.entityGraphProjectId = p.id;
-          state.graphReturnHash = window.location.hash;
-          window.location.hash = "#/graph";
+          if (typeof switchView === "function") {
+            switchView("graph", null, {
+              fromView: "detail",
+              fromProjectId: p.id,
+              fromDetailTab: "ai_analysis",
+              fromLabel: `「${p.name}」`,
+            });
+          } else {
+            state.graphReturnHash = window.location.hash;
+            window.location.hash = "#/graph";
+          }
         });
       });
       msgBox.querySelectorAll("[data-followup-finding]").forEach((btn) => {
@@ -728,7 +737,7 @@ export function renderAiAnalysisTab(container, detail, switchView) {
           ev.mode === "preflight"
             ? "数据预检（0 次模型调用）"
             : isRule
-              ? "确定性规则引擎（离线）"
+              ? "规则口径核算（离线）"
               : `深度调查 · ${ev.model || "DeepSeek"}`;
         botEntry.metaText = ev.max_llm_calls != null ? `上限 ${ev.max_llm_calls} 次模型调用` : `上限 ${ev.max_rounds || 12} 轮`;
         if (ev.offline_notice) botEntry.offlineNotice = ev.offline_notice;

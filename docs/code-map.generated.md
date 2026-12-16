@@ -11,8 +11,8 @@
 | 后端业务模块 (`pmp/` + `run.py`) | 92 个文件 / 44731 行 |
 | FastAPI HTTP 端点 | 128 个 |
 | SQLite 核心数据表 | 31 张 |
-| 前端原生 JS (`static/js/`) | 54 个文件 / 18473 行 |
-| 前端样式 (`static/styles.css` + `static/css/`) | 6 个文件 / 6712 行 |
+| 前端原生 JS (`static/js/`) | 54 个文件 / 18670 行 |
+| 前端样式 (`static/styles.css` + `static/css/`) | 6 个文件 / 7010 行 |
 | 流程图插件源码 (`frontend-process-map/src/`) | 4 个文件 |
 | 自动化测试 (`tests/test_*.py`) | 30 个文件 / 194 个用例 |
 
@@ -287,8 +287,8 @@
 | --- | ---: | --- |
 | `static/js/anomaly_drawer.js` | 217 | `initAnomalyDrawer`, `openAnomalyDrawer` |
 | `static/js/api.js` | 244 | `getOperator`, `toWan`, `fmtMoney`, `fmtFullMoney`, `esc`, `shortName`, `alertBadge`, `toast`, …(+5) |
-| `static/js/assistant.js` | 642 | `refreshAIAssistantContext`, `initAIAssistant` |
-| `static/js/case_drawer.js` | 385 | `initCaseDrawer`, `closeCaseDrawer`, `openCaseDrawer` |
+| `static/js/assistant.js` | 646 | `refreshAIAssistantContext`, `initAIAssistant` |
+| `static/js/case_drawer.js` | 474 | `initCaseDrawer`, `closeCaseDrawer`, `openCaseDrawer` |
 | `static/js/charts/base.js` | 48 | `disposeChart`, `initChart`, `wrapLabel` |
 | `static/js/charts/breakdown.js` | 210 | `renderCostStructureChart`, `renderSimpleRankingChart`, `renderSixDimRadarChart` |
 | `static/js/charts/dashboard.js` | 382 | `renderRiskMatrixChart`, `renderOverdueAgingChart`, `renderDashboardForecastCharts`, `renderMonthlyTrendChart`, `renderOverdueClimbingChart`, `renderCommercialFunnelChart` |
@@ -296,46 +296,46 @@
 | `static/js/charts/profit_bridge.js` | 206 | `orderBridgeItems`, `renderProfitBridgeChart` |
 | `static/js/charts.js` | 13 | - |
 | `static/js/components/flowchart.js` | 521 | `roundedPolylinePath`, `polylineMidpoint`, `routeOrthogonalEdge`, `renderFlowchartCanvas`, `bindFlowchartInteractions` |
-| `static/js/main.js` | 708 | `updateSidebarBadges`, `switchView`, `renderCurrentView` |
+| `static/js/main.js` | 739 | `updateSidebarBadges`, `switchView`, `renderCurrentView` |
 | `static/js/markdown.js` | 148 | `renderMarkdown` |
-| `static/js/modals.js` | 454 | `setupNewProjectModal`, `setupAIBriefingModal` |
+| `static/js/modals.js` | 513 | `setupNewProjectModal`, `setupAIBriefingModal` |
 | `static/js/project_summary.js` | 87 | `processHealth`, `operatingFindings`, `projectVerdictParts`, `projectVerdict`, `renderOperatingFindings` |
 | `static/js/route_context.js` | 60 | `parseHashWithContext`, `buildHashWithContext`, `getCurrentRouteContext` |
 | `static/js/sheet_editor.js` | 433 | `parseClipboardTSV`, `mountSheetEditor` |
 | `static/js/sidebar_sync.js` | 70 | `syncImpactSidebarBadges`, `syncSidebarProjectDetail` |
-| `static/js/state.js` | 139 | `todayStr`, `addDaysStr`, `selectWorkflow`, `ALERT_COLORS`, `ROLE_PRESETS`, `VIEW_META`, `state`, `invalidateAllCaches` |
-| `static/js/views/ai_workbench.js` | 1115 | `renderAIWorkbench` |
+| `static/js/state.js` | 136 | `todayStr`, `addDaysStr`, `selectWorkflow`, `ALERT_COLORS`, `ROLE_PRESETS`, `VIEW_META`, `state`, `invalidateAllCaches` |
+| `static/js/views/ai_workbench.js` | 1007 | `renderAIWorkbench` |
 | `static/js/views/analytics_center.js` | 226 | `renderAnalyticsCenter` |
-| `static/js/views/cases.js` | 695 | `renderCasesView`, `renderProjectCasesTab`, `syncCasesSidebarBadge` |
-| `static/js/views/dashboard.js` | 887 | `renderDashboard` |
-| `static/js/views/detail/ai_analysis_tab.js` | 1004 | `renderAiAnalysisTab` |
+| `static/js/views/cases.js` | 706 | `renderCasesView`, `renderProjectCasesTab`, `syncCasesSidebarBadge` |
+| `static/js/views/dashboard.js` | 936 | `renderDashboard` |
+| `static/js/views/detail/ai_analysis_tab.js` | 1013 | `renderAiAnalysisTab` |
 | `static/js/views/detail/analytics_tab.js` | 188 | `renderAnalyticsTab` |
 | `static/js/views/detail/business_panorama.js` | 266 | `renderBusinessPanorama`, `bindBusinessPanorama` |
 | `static/js/views/detail/causal_graph.js` | 326 | `mountCausalGraph`, `renderIssueChoices`, `sourceLinks`, `renderCausalEvidence` |
 | `static/js/views/detail/changes.js` | 148 | `renderChangesPerspective` |
-| `static/js/views/detail/evidence.js` | 304 | `renderEvidencePerspective` |
+| `static/js/views/detail/evidence.js` | 336 | `renderEvidencePerspective` |
 | `static/js/views/detail/evidence_sections.js` | 430 | `buildPeriodAndSettlementHtml`, `buildMilestonesAndReceivablesHtml`, `buildInvoicesAndLaborHtml`, `buildCluesAndBaselinesHtml`, `buildProfileChangesLedgersHtml` |
 | `static/js/views/detail/finance.js` | 210 | `renderFinanceCard` |
 | `static/js/views/detail/forecast_ai.js` | 120 | `renderAiForecastResult`, `renderAiDiagnosis` |
 | `static/js/views/detail/ledger_tab.js` | 424 | `renderLedgerTab` |
 | `static/js/views/detail/lifecycle.js` | 487 | `renderLifecycleWorkspace` |
-| `static/js/views/detail/overview.js` | 345 | `renderOverviewPerspective` |
+| `static/js/views/detail/overview.js` | 358 | `renderOverviewPerspective` |
 | `static/js/views/detail/process_issue_map.js` | 407 | `buildUnifiedWarnings`, `renderProcessIssueWorkspace` |
-| `static/js/views/detail/process_tab.js` | 330 | `renderProcessTab` |
+| `static/js/views/detail/process_tab.js` | 306 | `renderProcessTab` |
 | `static/js/views/detail/rectification.js` | 189 | `renderRectificationTab` |
 | `static/js/views/detail/settlement_tab.js` | 491 | `renderSettlementTab` |
 | `static/js/views/detail/swimlane.js` | 244 | `renderSwimlane`, `bindSwimlane` |
-| `static/js/views/detail.js` | 215 | `renderProjectDetail` |
-| `static/js/views/entity_graph.js` | 509 | `renderEntityGraphSection` |
+| `static/js/views/detail.js` | 223 | `renderProjectDetail` |
+| `static/js/views/entity_graph.js` | 512 | `renderEntityGraphSection` |
 | `static/js/views/governance.js` | 704 | `renderGovernanceView` |
 | `static/js/views/impact/portfolio.js` | 217 | `renderPortfolioSection` |
 | `static/js/views/impact/project_flows.js` | 80 | `renderProjectSection` |
 | `static/js/views/impact/shared.js` | 93 | `DIM_ORDER`, `DIM_META`, `sendPromptToAi`, `projectPillHtml`, `bindProjectPills`, `readableGapTitle` |
 | `static/js/views/impact_graph.js` | 64 | `renderImpactGraphView` |
-| `static/js/views/imports.js` | 1252 | `renderImportsView` |
+| `static/js/views/imports.js` | 1275 | `renderImportsView` |
 | `static/js/views/ontology_explorer.js` | 81 | `renderProcessMapView`, `mountEmbeddedProcessMap`, `renderOntologyExplorer` |
 | `static/js/views/projects.js` | 279 | `renderProjectsList` |
-| `static/js/views/settings.js` | 212 | `renderSettingsView` |
+| `static/js/views/settings.js` | 213 | `renderSettingsView` |
 | `static/js/views/settlement.js` | 263 | `renderSettlementView` |
 | `static/js/views/timesheet.js` | 421 | `renderTimesheetView` |
 | `static/js/viz_drawer.js` | 63 | `closeVizDrawer`, `openVizDrawer` |
@@ -345,8 +345,8 @@
 | 文件 | 行数 |
 | --- | ---: |
 | `static/styles.css` | 13 |
-| `static/css/components.css` | 945 |
-| `static/css/layout.css` | 420 |
+| `static/css/components.css` | 1123 |
+| `static/css/layout.css` | 540 |
 | `static/css/overlays.css` | 257 |
 | `static/css/tokens.css` | 71 |
 | `static/css/views.css` | 5006 |

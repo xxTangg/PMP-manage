@@ -416,6 +416,51 @@ export async function renderGovernanceView(switchView) {
   el.innerHTML = `
     <div class="page-stack governance-page">
       ${tabBarHtml}
+      <div class="grid-2 governance-grid">
+        <section class="data-panel" aria-label="制度硬规则口径">
+          <div class="data-panel-header">
+            <div class="data-panel-title">已内置的制度硬规则口径（v${esc(gov.rule_version)}，${esc(gov.policy_name)}）</div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table governance-table">
+              <thead><tr><th>管控维度</th><th>制度条款</th><th>确定性规则阈值</th></tr></thead>
+              <tbody>
+                ${(() => {
+                  const change = gov.change_thresholds_pct;
+                  const schedule = gov.schedule_delay_thresholds_pct;
+                  const terminal = gov.terminal_milestone_thresholds_months;
+                  const cost = gov.cost_overrun_thresholds_pct;
+                  const rows = [
+                    ["规模自动划档", "第3条(三)", Object.entries(gov.scale_thresholds_wan).map(([label, range]) => `${label} ${range}`).join(" · ")],
+                    ["立项与涉密卡点", "第7/8/9/61条", "项目立项并取得项目编号后方可执行。涉密项目须通过保密办定密审核。"],
+                    ["变更自动分级", "第12/44条", `相对原始基线 v1 累计超 ${change.important}% 为重要变更（蓝），超 ${change.major}% 为重大变更（黄），超 30% 橙、超 50% 红。变更后毛利率低于控制线 10 个百分点及以上为红。`],
+                    ["进度四色预警", "第17/44条", `工期延期率低于 ${schedule.yellow}% 蓝，达到 ${schedule.yellow}% 黄、${schedule.orange}% 橙、${schedule.red}% 红。终验满 ${["蓝", "黄", "橙", "红"].map((level) => terminal[level]).join("/")} 个自然月分别对应蓝/黄/橙/红。缺阶段起始日时按 30/60/90 天辅助提醒。`],
+                    ["成本与毛利预警", "第37/44条", `单项或总成本超预算黄，总成本超过 ${cost.orange}% 橙，超过 ${cost.red}% 或超合同额红。同期计划单独考核。毛利率为 0% 至低于 ${cost.margin_floor}% 时为橙，亏损为红。介于 3% 与控制线之间时，已获低毛利审批为黄，其余为橙。异常关闭且已有成本、实收为零时为红。`],
+                    ["回款逾期与分包借款", "第27/44/49条", `回款逾期满 ${gov.receivable_overdue_tiers_months.map(({ months, alert }) => `${months}月${alert}`).join(" / ")}。分包借款超 ${gov.subcontract_loan_max_days} 天未冲抵为红。`],
+                    ["质量与满意度", "第44条/附件19", "客户满意度低于 80 分橙，80 至低于 85 分黄，85 至低于 90 分蓝。"],
+                    ["决算封口与关闭", "第10/50/51条", "决算中或已关闭项目拦截变更与采购成本。常规关闭须完成验收、决算、回款及归档，异常关闭须专项审批。"],
+                  ];
+                  return rows.map(([dim, clause, desc]) => `<tr><td><strong>${esc(dim)}</strong></td><td>${esc(clause)}</td><td>${esc(desc)}</td></tr>`).join("");
+                })()}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="data-panel" aria-label="默认毛利控制线与标准成本科目">
+          <div class="data-panel-header"><div class="data-panel-title">9 类业务默认毛利控制线 & 11 项标准成本科目</div></div>
+          <div class="table-wrap">
+            <table class="data-table margin-table">
+              <thead><tr><th>业务类型（第2/3条）</th><th>默认毛利控制线</th></tr></thead>
+              <tbody>
+                ${state.meta.business_types.map((bt) => `<tr><td>${esc(bt)}</td><td><strong>${margins[bt] ?? 20}%</strong></td></tr>`).join("")}
+              </tbody>
+            </table>
+          </div>
+          <div class="muted panel-body"><strong>11 项标准成本科目（附件 5/8/13）：</strong>${state.meta.standard_cost_items.map((x) => `${x.code} ${x.name}`).join(" · ")}</div>
+        </section>
+      </div>
+
       ${
         ruleStatuses
           ? `<section class="data-panel" aria-label="制度规则运行态活化工作台">
@@ -488,51 +533,6 @@ export async function renderGovernanceView(switchView) {
             </section>`
           : ""
       }
-
-      <div class="grid-2 governance-grid">
-        <section class="data-panel" aria-label="制度硬规则口径">
-          <div class="data-panel-header">
-            <div class="data-panel-title">已内置的制度硬规则口径（v${esc(gov.rule_version)}，${esc(gov.policy_name)}）</div>
-          </div>
-          <div class="table-wrap">
-            <table class="data-table governance-table">
-              <thead><tr><th>管控维度</th><th>制度条款</th><th>确定性规则阈值</th></tr></thead>
-              <tbody>
-                ${(() => {
-                  const change = gov.change_thresholds_pct;
-                  const schedule = gov.schedule_delay_thresholds_pct;
-                  const terminal = gov.terminal_milestone_thresholds_months;
-                  const cost = gov.cost_overrun_thresholds_pct;
-                  const rows = [
-                    ["规模自动划档", "第3条(三)", Object.entries(gov.scale_thresholds_wan).map(([label, range]) => `${label} ${range}`).join(" · ")],
-                    ["立项与涉密卡点", "第7/8/9/61条", "项目立项并取得项目编号后方可执行。涉密项目须通过保密办定密审核。"],
-                    ["变更自动分级", "第12/44条", `相对原始基线 v1 累计超 ${change.important}% 为重要变更（蓝），超 ${change.major}% 为重大变更（黄），超 30% 橙、超 50% 红。变更后毛利率低于控制线 10 个百分点及以上为红。`],
-                    ["进度四色预警", "第17/44条", `工期延期率低于 ${schedule.yellow}% 蓝，达到 ${schedule.yellow}% 黄、${schedule.orange}% 橙、${schedule.red}% 红。终验满 ${["蓝", "黄", "橙", "红"].map((level) => terminal[level]).join("/")} 个自然月分别对应蓝/黄/橙/红。缺阶段起始日时按 30/60/90 天辅助提醒。`],
-                    ["成本与毛利预警", "第37/44条", `单项或总成本超预算黄，总成本超过 ${cost.orange}% 橙，超过 ${cost.red}% 或超合同额红。同期计划单独考核。毛利率为 0% 至低于 ${cost.margin_floor}% 时为橙，亏损为红。介于 3% 与控制线之间时，已获低毛利审批为黄，其余为橙。异常关闭且已有成本、实收为零时为红。`],
-                    ["回款逾期与分包借款", "第27/44/49条", `回款逾期满 ${gov.receivable_overdue_tiers_months.map(({ months, alert }) => `${months}月${alert}`).join(" / ")}。分包借款超 ${gov.subcontract_loan_max_days} 天未冲抵为红。`],
-                    ["质量与满意度", "第44条/附件19", "客户满意度低于 80 分橙，80 至低于 85 分黄，85 至低于 90 分蓝。"],
-                    ["决算封口与关闭", "第10/50/51条", "决算中或已关闭项目拦截变更与采购成本。常规关闭须完成验收、决算、回款及归档，异常关闭须专项审批。"],
-                  ];
-                  return rows.map(([dim, clause, desc]) => `<tr><td><strong>${esc(dim)}</strong></td><td>${esc(clause)}</td><td>${esc(desc)}</td></tr>`).join("");
-                })()}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <section class="data-panel" aria-label="默认毛利控制线与标准成本科目">
-          <div class="data-panel-header"><div class="data-panel-title">9 类业务默认毛利控制线 & 11 项标准成本科目</div></div>
-          <div class="table-wrap">
-            <table class="data-table margin-table">
-              <thead><tr><th>业务类型（第2/3条）</th><th>默认毛利控制线</th></tr></thead>
-              <tbody>
-                ${state.meta.business_types.map((bt) => `<tr><td>${esc(bt)}</td><td><strong>${margins[bt] ?? 20}%</strong></td></tr>`).join("")}
-              </tbody>
-            </table>
-          </div>
-          <div class="muted panel-body"><strong>11 项标准成本科目（附件 5/8/13）：</strong>${state.meta.standard_cost_items.map((x) => `${x.code} ${x.name}`).join(" · ")}</div>
-        </section>
-      </div>
 
       <details class="data-panel">
         <summary class="panel-details-summary">可配置管理字段定义</summary>

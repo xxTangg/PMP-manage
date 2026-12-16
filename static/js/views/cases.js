@@ -17,6 +17,7 @@ const OBJ_RISK_TABS = [
 let activeDomainMode = "formal"; // "formal" | "proactive"
 let lastReconcileReceipt = null;
 let lastAutoOpenedRiskId = null;
+let pendingOpenNewCaseForm = false;
 let casesPage = 1;
 let casesPageSize = 10;
 let lastCasesScopeKey = "";
@@ -181,7 +182,7 @@ async function renderCasesWorkspace(
   const receiptHtml = lastReconcileReceipt ? `
     <div class="banner banner-blue" style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:12px;">
       <div>
-        <strong>数据驱动规则复核回执：</strong>
+        <strong>规则复核回执：</strong>
         自动解除 <strong>${lastReconcileReceipt.cleared_count || 0}</strong> 项 ·
         风险恶化 <strong>${lastReconcileReceipt.worsened_count || 0}</strong> 项 ·
         风险缓解 <strong>${lastReconcileReceipt.mitigated_count || 0}</strong> 项 ·
@@ -203,7 +204,7 @@ async function renderCasesWorkspace(
               正式风险台账 <strong>${activeItems.length}</strong>
             </button>
             <button type="button" class="seg-tab ${activeDomainMode === "proactive" ? "active" : ""}" data-diag-mode="proactive">
-              AI 待核验线索（非正式风险） <strong>${proactivePending.length}</strong>
+              AI 待核验线索 <strong>${proactivePending.length}</strong>
             </button>
           </div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -359,8 +360,8 @@ async function renderCasesWorkspace(
         <section class="data-panel">
           <div class="data-panel-header">
             <div>
-              <h2 class="data-panel-title">AI 主动发现线索（待核验假设 · ${proactivePending.length} 项待处理）</h2>
-              <div class="data-panel-caption">AI 巡检产出的跨项目异常属于「AI 假设」，不直接计入正式风险考核；经人工核验并补充业务证据后方可转为正式风险。</div>
+              <h2 class="data-panel-title">AI 主动发现线索（待核验 · ${proactivePending.length} 项）</h2>
+              <div class="data-panel-caption">AI 巡检发现的跨项目异常线索不直接计入正式风险考核，经人工核验并补充业务依据后方可转为正式风险。</div>
             </div>
             <button type="button" class="btn btn-secondary btn-sm" id="btn-goto-ai-investigate">进入 AI 经营分析深度调查 →</button>
           </div>
@@ -548,9 +549,14 @@ async function renderCasesWorkspace(
   });
 
   const formWrap = container.querySelector("#new-case-form-wrap");
+  if (pendingOpenNewCaseForm && formWrap) {
+    pendingOpenNewCaseForm = false;
+    formWrap.classList.remove("hidden");
+  }
   container.querySelector("#btn-toggle-new-case")?.addEventListener("click", () => {
     if (activeDomainMode !== "formal") {
       activeDomainMode = "formal";
+      pendingOpenNewCaseForm = true;
       renderCasesWorkspace(container, { projectId, projectDetail, scopedFromRoute, highlightFindingId, switchView, onMutate, openCrudDrawer });
       return;
     }
@@ -616,7 +622,7 @@ async function renderCasesWorkspace(
 
   // Bind proactive findings actions
   container.querySelector("#btn-goto-ai-investigate")?.addEventListener("click", () => {
-    switchView("ai_workbench", null, { aiWorkbenchTab: "investigate" });
+    switchView("ai_workbench", null, { aiWorkbenchTab: "investigate", fromView: "cases", fromLabel: "风险诊断" });
   });
 
   container.querySelectorAll("[data-toggle-promote]").forEach((btn) => {
@@ -659,7 +665,7 @@ async function renderCasesWorkspace(
   container.querySelectorAll("[data-ask-finding]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.pendingWorkbenchQuestion = `请针对 AI 主动发现线索做深入核验与证据拆解：${btn.dataset.askFinding}`;
-      switchView("ai_workbench", null, { aiWorkbenchTab: "investigate" });
+      switchView("ai_workbench", null, { aiWorkbenchTab: "investigate", fromView: "cases", fromLabel: "风险诊断" });
     });
   });
 
@@ -680,8 +686,13 @@ async function renderCasesWorkspace(
   });
 
   // Auto-open RiskCase drawer if routeContext specified risk_id
-  if (autoOpenRiskId && autoOpenRiskId !== lastAutoOpenedRiskId) {
+  if (!autoOpenRiskId) {
+    lastAutoOpenedRiskId = null;
+  } else if (autoOpenRiskId !== lastAutoOpenedRiskId) {
     lastAutoOpenedRiskId = autoOpenRiskId;
+    if (state.routeContext && "risk_id" in state.routeContext) {
+      delete state.routeContext.risk_id;
+    }
     openCaseDrawer(autoOpenRiskId, { onUpdated: onMutate });
   }
 }
