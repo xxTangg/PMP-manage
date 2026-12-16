@@ -406,7 +406,7 @@ function bindSettlementHandlers(container, p, s, reload) {
       box.innerHTML = `
         <div class="ai-advice-header">
           <div class="ai-meta-group">
-            <span class="badge badge-ok">DeepSeek · ${esc(res.model)}</span>
+            <span class="badge badge-ok">AI 复盘分析</span>
             ${latencyText ? `<span class="muted">${latencyText}</span>` : ""}
           </div>
           ${sug ? `<button type="button" class="btn btn-primary btn-sm" id="btn-apply-ai-settlement">采纳并回填复盘要点</button>` : ""}

@@ -131,7 +131,7 @@ export async function renderSettlementView() {
     box.innerHTML = `<div class="muted">正在汇总该项目收支毛利、成本分项偏差与回款数据起草复盘初稿...</div>`;
     try {
       const res = await api(`/api/ai/settlement-review/${p.id}`, { method: "POST" });
-      const modeLabel = `DeepSeek · ${esc(res.model)}`;
+      const modeLabel = "AI 复盘分析";
       const modeCls = "badge-ok";
       const latencyText = res.latency_ms > 0 ? `耗时 ${(res.latency_ms / 1000).toFixed(1)}s` : "";
       const reasoningHtml = res.reasoning_content

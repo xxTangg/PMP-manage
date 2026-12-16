@@ -1,7 +1,8 @@
 /** 顶级一级入口：AI 经营分析工作台（自由提问与深度调查 / 已保存调查报告 / AI 主动经营发现） */
 
 import { state } from "../state.js?v=3.9.0-pmap";
-import { api, esc, getOperator, renderMarkdown, toast } from "../api.js?v=3.9.0-pmap";
+import { api, esc, getOperator, renderTokenUsageHtml, toast } from "../api.js?v=3.9.0-pmap";
+import { renderMarkdown } from "../markdown.js?v=3.9.0-pmap";
 import { initChart } from "../charts/base.js?v=3.9.0-pmap";
 
 const QUICK_EXECUTIVE_PROMPTS = [
@@ -44,18 +45,15 @@ function severityBadge(sev) {
 function renderFindingsHtml(findings, reportId, switchView) {
   if (!Array.isArray(findings) || !findings.length) return "";
   return `
-    <div class="sub-panel" style="margin-top:12px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-        <h3 style="margin:0;">结构化经营发现与证据链（${findings.length} 项）</h3>
-        <span class="muted" style="font-size:12px;">每项结论均经服务端确定性核验</span>
-      </div>
-      <div class="finding-list">
+    <details class="sub-panel" style="margin-top:12px;">
+      <summary style="cursor:pointer;font-weight:600;user-select:none;">查看结构化证据核验与逐条追问（${findings.length} 项）</summary>
+      <div class="finding-list" style="margin-top:8px;">
         ${findings.map((f, idx) => {
           const fid = f.id || f.finding_id || `F-${idx + 1}`;
           const claim = f.claim || f.title || f.summary || "";
           const detail = f.detail || f.explanation || f.evidence_summary || "";
           const vStatus = f.verification_status || f.status || (f.verified === true ? "verified" : f.verified === false ? "unverified" : "partial");
-          const evList = Array.isArray(f.evidence) ? f.evidence : (Array.isArray(f.evidences) ? f.evidences : []);
+          const evList = Array.isArray(f.evidence) ? f.evidence : (Array.isArray(f.evidences) ? f.evidences : (Array.isArray(f.evidence_ids) ? f.evidence_ids : []));
           const graphPath = f.graph_path || null;
           return `
             <div class="finding-item" style="padding:10px 12px;border:1px solid #e5e7eb;border-radius:6px;margin-bottom:8px;background:#fff;">
@@ -77,13 +75,13 @@ function renderFindingsHtml(findings, reportId, switchView) {
               <div id="wb-ev-box-${idx}" class="hidden" style="margin-top:8px;padding:8px 10px;background:#f8fafc;border-radius:4px;font-size:12px;">
                 ${evList.length
                   ? `<ul class="detail-list" style="margin:0;">${evList.map((e) => `<li><code>${esc(typeof e === "string" ? e : JSON.stringify(e))}</code></li>`).join("")}</ul>`
-                  : `<div class="muted">该发现未附带独立明细条，请查看下方 SQL / Cypher 审计轨迹。</div>`}
+                  : `<div class="muted">该发现未附带独立明细条，请展开下方调查审计轨迹核对。</div>`}
               </div>
             </div>
           `;
         }).join("")}
       </div>
-    </div>
+    </details>
   `;
 }
 
@@ -91,7 +89,7 @@ function renderAuditTraceHtml(steps) {
   if (!Array.isArray(steps) || !steps.length) return "";
   return `
     <details class="sub-panel" style="margin-top:12px;">
-      <summary style="cursor:pointer;font-weight:600;">查看自主调查轨迹与 SQL / Cypher 审计（共 ${steps.length} 步）</summary>
+      <summary style="cursor:pointer;font-weight:600;">查看调查过程与底层查询审计（共 ${steps.length} 步）</summary>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:8px;">
         ${steps.map((s, idx) => `
           <div style="padding:8px 10px;border:1px solid #e5e7eb;border-radius:4px;background:#f8fafc;font-size:12px;">
@@ -148,7 +146,7 @@ export async function renderAIWorkbench(switchView) {
   if (state.pendingWorkbenchQuestion) {
     state.aiWorkbenchTab = "investigate";
   }
-  const activeTab = state.aiWorkbenchTab || "investigate";
+  const activeTab = state.aiWorkbenchTab === "reports" ? "reports" : "investigate";
   const projects = state.projectsCache || [];
 
   el.innerHTML = `
@@ -157,9 +155,8 @@ export async function renderAIWorkbench(switchView) {
         <div class="seg-tabs" role="tablist" aria-label="AI 经营分析功能区">
           <button type="button" class="seg-tab ${activeTab === "investigate" ? "active" : ""}" data-aiwb-tab="investigate">自由提问与深度调查</button>
           <button type="button" class="seg-tab ${activeTab === "reports" ? "active" : ""}" data-aiwb-tab="reports">已保存报告</button>
-          <button type="button" class="seg-tab ${activeTab === "proactive" ? "active" : ""}" data-aiwb-tab="proactive">AI 主动发现</button>
         </div>
-        <span class="muted" style="font-size:12px;">SQLite 确定性核算 + Neo4j 业务知识图谱 · 结论自动核验</span>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-aiwb-goto-proactive">查看 AI 待核验线索（风险诊断） →</button>
       </div>
 
       <div id="aiwb-tab-body"></div>
@@ -172,12 +169,13 @@ export async function renderAIWorkbench(switchView) {
       renderAIWorkbench(switchView);
     });
   });
+  el.querySelector("#btn-aiwb-goto-proactive")?.addEventListener("click", () => {
+    switchView("cases", null, { routeContext: { tab: "proactive" } });
+  });
 
   const body = el.querySelector("#aiwb-tab-body");
   if (activeTab === "reports") {
     await renderReportsSubtab(body, switchView);
-  } else if (activeTab === "proactive") {
-    await renderProactiveSubtab(body, switchView);
   } else {
     await renderInvestigateSubtab(body, projects, switchView);
   }
@@ -191,10 +189,7 @@ async function renderInvestigateSubtab(body, projects, switchView) {
   body.innerHTML = `
     <section class="data-panel">
       <div class="data-panel-header">
-        <div>
-          <h2 class="data-panel-title">AI 自主经营调查</h2>
-          <div class="data-panel-caption">直接输入开放式经营问题，AI 将自主探索知识图谱、生成 SQL/Cypher、交叉验证假设并追溯原始凭据</div>
-        </div>
+        <h2 class="data-panel-title">AI 自主经营调查</h2>
         <select id="aiwb-proj-scope" class="compact-select" aria-label="限定分析项目范围">
           <option value="">全公司跨项目分析</option>
           ${projects.map((x) => `<option value="${x.project.id}" ${Number(lastProjectId) === Number(x.project.id) ? "selected" : ""}>[${esc(x.project.project_code || "待编号")}] ${esc(x.project.name)}</option>`).join("")}
@@ -253,6 +248,7 @@ async function renderInvestigateSubtab(body, projects, switchView) {
           ${chartSpec ? `<div id="aiwb-chart-box" style="width:100%;height:320px;margin-top:12px;"></div>` : ""}
           ${renderFindingsHtml(findings, savedReportId, switchView)}
           ${renderAuditTraceHtml(steps)}
+          ${renderTokenUsageHtml(res.usage, { mode: res.mode || "", latencyMs: res.latency_ms || 0, rounds: res.rounds_used || 0 })}
         </div>
       </section>
     `;
@@ -331,7 +327,7 @@ async function renderInvestigateSubtab(body, projects, switchView) {
 
     runBtn.disabled = true;
     stopBtn.classList.remove("hidden");
-    statusEl.textContent = "正在启动 AI 自主调查（探索图谱、执行 SQL/Cypher 与核验数据）…";
+    statusEl.textContent = "正在执行跨项目经营调查与数据核验…";
 
     const reqId = makeRequestId("wb_inv");
     const streamedSteps = [];
@@ -343,7 +339,7 @@ async function renderInvestigateSubtab(body, projects, switchView) {
         signal: activeAbortController.signal,
         body: JSON.stringify({
           question: q,
-          project_id: lastProjectId,
+          scope_project_ids: lastProjectId ? [Number(lastProjectId)] : null,
           request_id: reqId,
         }),
       });
@@ -354,6 +350,7 @@ async function renderInvestigateSubtab(body, projects, switchView) {
       const decoder = new TextDecoder("utf-8");
       let buf = "";
       let finalPayload = null;
+      let streamedContent = "";
 
       while (true) {
         const { done, value } = await reader.read();
@@ -368,9 +365,11 @@ async function renderInvestigateSubtab(body, projects, switchView) {
           if (!raw || raw === "[DONE]") continue;
           try {
             const evt = JSON.parse(raw);
-            if (evt.type === "step" || evt.type === "tool") {
+            if (evt.type === "content" && evt.delta) {
+              streamedContent += evt.delta;
+            } else if (evt.type === "step" || evt.type === "tool" || evt.type === "tool_result") {
               streamedSteps.push(evt.data || evt);
-              statusEl.textContent = `已完成第 ${streamedSteps.length} 步调查：${evt.data?.tool || evt.tool || evt.message || "检索数据"}…`;
+              statusEl.textContent = `已完成第 ${streamedSteps.length} 步调查：${evt.summary || evt.data?.tool || evt.tool || evt.message || "检索数据"}…`;
             } else if (evt.type === "done" || evt.type === "result" || evt.type === "final") {
               finalPayload = evt.data || evt;
             } else if (evt.type === "error") {
@@ -383,12 +382,19 @@ async function renderInvestigateSubtab(body, projects, switchView) {
           }
         }
       }
+      if (finalPayload && streamedContent && !finalPayload.answer && !finalPayload.content) {
+        finalPayload.answer = streamedContent;
+      }
 
       if (!finalPayload) {
         // 回退到同步端点确保结果完整
         finalPayload = await api("/api/ai/investigate", {
           method: "POST",
-          body: JSON.stringify({ question: q, project_id: lastProjectId, request_id: reqId }),
+          body: JSON.stringify({
+            question: q,
+            scope_project_ids: lastProjectId ? [Number(lastProjectId)] : null,
+            request_id: reqId,
+          }),
         });
       }
       if (!finalPayload.steps && streamedSteps.length) {
@@ -546,10 +552,13 @@ async function renderProactiveSubtab(body, switchView) {
       <section class="data-panel">
         <div class="data-panel-header">
           <div>
-            <h2 class="data-panel-title">AI 主动经营发现（${items.length} 项）</h2>
-            <div class="data-panel-caption">系统在数据导入后及定时巡检时自动扫描跨项目经营异常与隐蔽风险</div>
+            <h2 class="data-panel-title">AI 主动巡检线索（${items.length} 项）</h2>
+            <div class="data-panel-caption">主动巡检线索统一汇入「风险诊断」进行事实核验与转正</div>
           </div>
-          <button type="button" class="btn btn-primary btn-sm" id="aiwb-run-proactive">立即执行主动巡检</button>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button type="button" class="btn btn-secondary btn-sm" id="aiwb-goto-cases-proactive">去风险诊断核验 →</button>
+            <button type="button" class="btn btn-primary btn-sm" id="aiwb-run-proactive">立即执行主动巡检</button>
+          </div>
         </div>
         ${items.length ? `
           <div class="table-wrap">
@@ -571,13 +580,13 @@ async function renderProactiveSubtab(body, switchView) {
                       <div><strong>${esc(f.title || f.finding_type || "")}</strong></div>
                       <div class="muted" style="font-size:12px;">${esc(f.summary || "")}</div>
                     </td>
-                    <td><span class="badge badge-status">${esc(f.status || "new")}</span></td>
+                    <td><span class="badge badge-status">${esc(f.status || "待核验")}</span></td>
                     <td class="muted">${esc(f.detected_at || f.created_at || "—")}</td>
                     <td>
                       <div class="row-actions">
+                        <button type="button" class="btn btn-secondary btn-xs" data-pf-diag="${f.id}">风险诊断核验</button>
                         <button type="button" class="btn btn-primary btn-xs" data-pf-investigate="${esc(f.title || f.summary || "")}">深度调查</button>
-                        ${f.status !== "acknowledged" ? `<button type="button" class="btn btn-secondary btn-xs" data-pf-ack="${f.id}">已阅</button>` : ""}
-                        ${f.status !== "dismissed" ? `<button type="button" class="btn btn-ghost btn-xs" data-pf-dismiss="${f.id}">忽略</button>` : ""}
+                        ${f.status !== "已忽略" && f.status !== "已转正式风险" ? `<button type="button" class="btn btn-ghost btn-xs" data-pf-dismiss="${f.id}">忽略</button>` : ""}
                       </div>
                     </td>
                   </tr>
@@ -604,6 +613,14 @@ async function renderProactiveSubtab(body, switchView) {
       }
     });
 
+    body.querySelector("#aiwb-goto-cases-proactive")?.addEventListener("click", () => {
+      switchView("cases", null, { routeContext: { tab: "proactive" } });
+    });
+    body.querySelectorAll("[data-pf-diag]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        switchView("cases", null, { routeContext: { finding_id: Number(btn.dataset.pfDiag) } });
+      });
+    });
     body.querySelectorAll("[data-pf-investigate]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.pendingWorkbenchQuestion = `请深入调查主动发现的经营异常：${btn.dataset.pfInvestigate}`;
@@ -612,23 +629,23 @@ async function renderProactiveSubtab(body, switchView) {
       });
     });
 
-    const patchFinding = async (id, status) => {
+    const reviewFinding = async (id, action) => {
       try {
-        await api(`/api/ai/proactive/findings/${id}`, {
-          method: "PATCH",
-          body: JSON.stringify({ status, operator: getOperator() }),
+        await api(`/api/ai/proactive/findings/${id}/review`, {
+          method: "POST",
+          body: JSON.stringify({ action, note: "" }),
         });
-        toast(status === "acknowledged" ? "已标记为已阅" : "已忽略该发现");
+        toast(action === "annotate" ? "已标注该线索" : "已忽略该线索");
         await renderProactiveSubtab(body, switchView);
       } catch (err) {
         toast(err.message, "err");
       }
     };
     body.querySelectorAll("[data-pf-ack]").forEach((btn) => {
-      btn.addEventListener("click", () => patchFinding(Number(btn.dataset.pfAck), "acknowledged"));
+      btn.addEventListener("click", () => reviewFinding(Number(btn.dataset.pfAck), "annotate"));
     });
     body.querySelectorAll("[data-pf-dismiss]").forEach((btn) => {
-      btn.addEventListener("click", () => patchFinding(Number(btn.dataset.pfDismiss), "dismissed"));
+      btn.addEventListener("click", () => reviewFinding(Number(btn.dataset.pfDismiss), "dismiss"));
     });
   } catch (err) {
     body.innerHTML = `<div class="banner banner-red">加载主动发现失败：${esc(err.message)}</div>`;

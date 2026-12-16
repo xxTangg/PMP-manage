@@ -50,6 +50,8 @@ def evaluate_cost_and_margin(
     as_of: Optional[date] = None,
     original_baseline: Optional[BaselinePlan] = None,
     settlement: Optional[SettlementAndCloseout] = None,
+    contract_amount_override: Optional[float] = None,
+    contract_amount_conflict: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """第三十七条 + 第四十四条 + 附件 5/13/17：
     - 严禁未来流水污染历史截止日 as_of；
@@ -61,7 +63,7 @@ def evaluate_cost_and_margin(
     ref_date = as_of or date.today()
     scoped_ledgers, excluded_future_count = filter_ledgers_as_of(ledgers, ref_date)
 
-    contract_amount = float(project.contract_amount or 0.0)
+    contract_amount = float(contract_amount_override) if contract_amount_override is not None else float(project.contract_amount or 0.0)
     has_contract = contract_amount > 0.0
     target_cost = float(baseline.total_target_cost) if (baseline and baseline.total_target_cost > 0) else 0.0
     has_budget = target_cost > 0.0
@@ -590,4 +592,5 @@ def evaluate_cost_and_margin(
         "top_overrun_category": top_overrun_category,
         "subcontract_loan": loan_eval,
         "dual_profit_view": dual_profit_view,
+        "contract_amount_conflict": contract_amount_conflict,
     }

@@ -296,6 +296,12 @@ class ProactiveFollowupRequest(BaseModel):
     max_rounds: int = Field(default=10, ge=1, le=20)
 
 
+class ProactivePromoteRequest(BaseModel):
+    project_id: int
+    evidence_note: str = Field(..., min_length=4, max_length=1000)
+    operator: str = "系统用户"
+
+
 @router.get("/proactive/config")
 def get_proactive_config(request: Request):
     return request.app.state.container.proactive.get_config()
@@ -360,5 +366,18 @@ def followup_proactive_finding(request: Request, finding_id: int, payload: Proac
         finding_id,
         question=payload.question,
         max_rounds=payload.max_rounds,
+        access_context=ctx,
+    )
+
+
+@router.post("/proactive/findings/{finding_id}/promote")
+def promote_proactive_finding(request: Request, finding_id: int, payload: ProactivePromoteRequest):
+    ctx = resolve_access_context_from_request(request, request.app.state.container.db)
+    return request.app.state.container.proactive.promote_to_risk_case(
+        finding_id,
+        project_id=payload.project_id,
+        evidence_note=payload.evidence_note,
+        operator=payload.operator,
+        risk_case_service=request.app.state.container.cases,
         access_context=ctx,
     )

@@ -155,7 +155,8 @@ export async function api(path, options = {}) {
 }
 
 export async function refreshProjectsCache() {
-  const res = await api("/api/projects");
+  const qs = state.asOfDate ? `?as_of=${encodeURIComponent(state.asOfDate)}` : "";
+  const res = await api(`/api/projects${qs}`);
   state.projectsCache = res.items;
   return res.items;
 }
@@ -187,3 +188,50 @@ export const ontologyRulesApi = {
       body: JSON.stringify({ operator: getOperator(), ...payload }),
     }),
 };
+
+/** 统一渲染 AI 回复底部的 Token 耗费统计栏 */
+export function renderTokenUsageHtml(usage, { mode = "", latencyMs = 0, rounds = 0 } = {}) {
+  const u = usage && typeof usage === "object" ? usage : {};
+  const total = Number(u.total_tokens || 0);
+  const prompt = Number(u.prompt_tokens || 0);
+  const completion = Number(u.completion_tokens || 0);
+  const cacheHit = Number(u.prompt_cache_hit_tokens || 0);
+  const llmCalls = Number(u.llm_calls || 0);
+
+  if (total <= 0) {
+    if (mode === "deterministic_rules") {
+      const sec = latencyMs > 0 ? ` · 耗时 ${(latencyMs / 1000).toFixed(1)}s` : "";
+      return `
+        <div class="ai-token-footer" style="margin-top:10px;padding-top:7px;border-top:1px solid #eef2f6;display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:11.5px;color:#64748b;">
+          <span>数据来源：规则口径核算${sec}</span>
+        </div>
+      `;
+    }
+    return "";
+  }
+
+  const parts = [];
+  if (prompt > 0 || completion > 0) {
+    parts.push(`输入 ${prompt.toLocaleString()} / 输出 ${completion.toLocaleString()}`);
+  }
+  if (cacheHit > 0) {
+    const pct = prompt > 0 ? Math.round((cacheHit / prompt) * 100) : 0;
+    parts.push(`<span style="color:#059669;">缓存命中 ${cacheHit.toLocaleString()}${pct > 0 ? ` (${pct}%)` : ""}</span>`);
+  }
+  if (llmCalls > 0) {
+    parts.push(`模型调用 ${llmCalls} 次`);
+  }
+  if (rounds > 0) {
+    parts.push(`${rounds} 轮`);
+  }
+  if (latencyMs > 0) {
+    parts.push(`耗时 ${(latencyMs / 1000).toFixed(1)}s`);
+  }
+
+  return `
+    <div class="ai-token-footer" style="margin-top:10px;padding-top:7px;border-top:1px solid #eef2f6;display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:11.5px;color:#64748b;">
+      <span class="muted">计算资源：${total.toLocaleString()} tokens</span>
+      ${parts.map((p) => `<span>${p}</span>`).join(`<span style="color:#cbd5e1;">·</span>`)}
+    </div>
+  `;
+}

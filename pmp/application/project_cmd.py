@@ -11,9 +11,12 @@ from uuid import uuid4
 from collections import defaultdict
 from dataclasses import replace
 from datetime import date
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, TYPE_CHECKING
 
 from pmp.application.analytics_query import AnalyticsQuery
+
+if TYPE_CHECKING:
+    from pmp.application.data_governance import DataGovernanceCoordinator
 from pmp.domain.config import DEFAULT_MARGIN_BY_BUSINESS_TYPE, DEFAULT_TARGET_MARGIN_RATE, LEDGER_CATEGORIES_BY_TYPE, RISK_MEASURE_STATUSES, normalize_cost_category
 from pmp.domain.config import ACCOUNTING_STATUSES, CLUE_REVIEW_STATUSES, CONTRACT_TYPES, ENTITY_LINK_KINDS, EVIDENCE_STATUSES, INVOICE_FLOW_STATUSES, RECONCILIATION_STATUSES
 from pmp.domain.ontology import evidence_definition, load_ontology
@@ -77,9 +80,46 @@ _EVIDENCE_MEDIA = {
 class ProjectCommands:
     """写用例服务：串联 1:1 制度硬规则、跨表原子事务与审计留痕。"""
 
-    def __init__(self, db: Database, queries: AnalyticsQuery) -> None:
+    def __init__(
+        self,
+        db: Database,
+        queries: AnalyticsQuery,
+        governance: Optional["DataGovernanceCoordinator"] = None,
+    ) -> None:
         self.db = db
         self.queries = queries
+        self.governance = governance
+
+    def _record_in_tx(
+        self,
+        conn: Any,
+        *,
+        project_id: Optional[int] = None,
+        project_ids: Optional[List[int]] = None,
+        reason: str = "",
+    ) -> None:
+        if self.governance is not None:
+            self.governance.record_in_tx(conn, project_id=project_id, project_ids=project_ids, reason=reason)
+        else:
+            self.db.bump_data_revision(reason=reason, conn=conn, project_id=project_id, project_ids=project_ids)
+
+    def _after_tx_commit(
+        self,
+        *,
+        project_id: Optional[int] = None,
+        project_ids: Optional[List[int]] = None,
+        reason: str = "",
+        reconcile_cases: bool = True,
+        sync_graph: bool = True,
+    ) -> None:
+        if self.governance is not None:
+            self.governance.after_commit(
+                project_id=project_id,
+                project_ids=project_ids,
+                reason=reason,
+                reconcile_cases=reconcile_cases,
+                sync_graph=sync_graph,
+            )
 
     # ---- 可配置管理字段维护 ----
 
@@ -105,16 +145,22 @@ class ProjectCommands:
                     is_active=True,
                 ),
             )
+            self._record_in_tx(conn, reason="新增自定义管理字段")
+        self._after_tx_commit(reason="新增自定义管理字段", reconcile_cases=False, sync_graph=False)
         return created.to_dict()
 
     def update_field_definition(self, field_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
         with self.db.transaction() as conn:
             updated = FieldDefRepo.update(conn, field_id, payload)
+            self._record_in_tx(conn, reason="更新自定义管理字段")
+        self._after_tx_commit(reason="更新自定义管理字段", reconcile_cases=False, sync_graph=False)
         return updated.to_dict()
 
     def delete_field_definition(self, field_id: int) -> None:
         with self.db.transaction() as conn:
             FieldDefRepo.delete(conn, field_id)
+            self._record_in_tx(conn, reason="删除自定义管理字段")
+        self._after_tx_commit(reason="删除自定义管理字段", reconcile_cases=False, sync_graph=False)
 
     # ---- 两阶段项目建档与立项 ----
 
@@ -182,7 +228,8 @@ class ProjectCommands:
             pid = int(created.id)  # type: ignore[arg-type]
             if baseline_data:
                 self._insert_baseline(conn, pid, baseline_data, operator)
-
+            self._record_in_tx(conn, project_id=pid, reason="新建项目主档")
+        self._after_tx_commit(project_id=pid, reason="新建项目主档")
         return self.queries.get_project_detail(pid)
 
     def update_project_profile(self, project_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -199,6 +246,8 @@ class ProjectCommands:
                 amt = float(updates["contract_amount"])
                 updates["scale_level"] = determine_scale_level(amt)
             ProjectRepo.update(conn, project_id, updates, operator=operator, reason=str(payload.get("reason") or "更新项目主档与管理字段"))
+            self._record_in_tx(conn, project_id=project_id, reason="更新项目主档")
+        self._after_tx_commit(project_id=project_id, reason="更新项目主档")
         return self.queries.get_project_detail(project_id)
 
     def delete_opportunity_project(self, project_id: int, operator: str, reason: str = "删除误建商机项目") -> Dict[str, Any]:
@@ -219,6 +268,8 @@ class ProjectCommands:
             if ChangeRiskRepo.list_by_project(conn, project_id):
                 raise RuleViolationError("RULE_DELETE_HAS_CHANGES", "该项目已有变更或风险记录，禁止删除。")
             ProjectRepo.delete(conn, project_id, operator=operator or "管理员", reason=reason or "删除误建商机项目")
+            self._record_in_tx(conn, project_id=project_id, reason="删除商机项目")
+        self._after_tx_commit(project_id=project_id, reason="删除商机项目")
         return {"deleted": True, "id": project_id}
 
     def transition_status(
@@ -306,7 +357,8 @@ class ProjectCommands:
                     operator=operator or "管理员",
                     reason="完成项目关闭封口（异常关闭保留未结风险与未收台账）" if (not readiness["can_normal_close"] and readiness["can_abnormal_close"]) else "完成项目关闭封口",
                 )
-
+            self._record_in_tx(conn, project_id=project_id, reason=f"状态流转至 {target_status}")
+        self._after_tx_commit(project_id=project_id, reason=f"状态流转至 {target_status}")
         return self.queries.get_project_detail(project_id)
 
     @staticmethod
@@ -344,6 +396,8 @@ class ProjectCommands:
                 raise RuleViolationError("RULE_BASELINE_APPROVAL_REQUIRED", "调整已批准基线须履行变更审批。")
             operator = str(payload.get("operator") or project.project_manager or "项目经理")
             self._insert_baseline(conn, project_id, payload, operator)
+            self._record_in_tx(conn, project_id=project_id, reason="制定初始基线")
+        self._after_tx_commit(project_id=project_id, reason="制定初始基线")
         return self.queries.get_project_detail(project_id)
 
     def update_progress(
@@ -369,6 +423,8 @@ class ProjectCommands:
                 conn, int(baseline.id), int(actual_elapsed_days), etc_cost, milestones,  # type: ignore[arg-type]
                 operator=operator or project.project_manager, reason=reason,
             )
+            self._record_in_tx(conn, project_id=project_id, reason="更新项目进度与ETC")
+        self._after_tx_commit(project_id=project_id, reason="更新项目进度与ETC")
         return self.queries.get_project_detail(project_id)
 
     def create_timesheets_batch(self, entries: List[Dict[str, Any]], operator: str) -> List[Dict[str, Any]]:
@@ -399,6 +455,9 @@ class ProjectCommands:
                     allocated_cost=allocated,
                 )
                 created_list.append(TimesheetRepo.create(conn, ts, operator=operator or ts.employee_name).to_dict())
+            touched_pids = sorted({int(item["project_id"]) for item in created_list})
+            self._record_in_tx(conn, project_ids=touched_pids, reason="批量填报工时")
+        self._after_tx_commit(project_ids=touched_pids, reason="批量填报工时")
         return created_list
 
     def review_timesheets(
@@ -411,10 +470,14 @@ class ProjectCommands:
         if review_status not in ("已审核", "异常", "草稿"):
             raise RuleViolationError("RULE_INVALID_STATUS", f"不支持的工时审核状态：{review_status}")
         with self.db.transaction() as conn:
-            return [
+            updated = [
                 TimesheetRepo.update_review(conn, eid, review_status, reviewer or "项目经理", reason).to_dict()
                 for eid in entry_ids
             ]
+            touched_pids = sorted({int(item["project_id"]) for item in updated})
+            self._record_in_tx(conn, project_ids=touched_pids, reason="审核工时")
+        self._after_tx_commit(project_ids=touched_pids, reason="审核工时")
+        return updated
 
     def update_timesheet(self, entry_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
         """仅允许修改尚未归集入账且处于「草稿 / 异常」状态的工时记录。"""
@@ -443,6 +506,8 @@ class ProjectCommands:
             operator = str(payload.get("operator") or existing.employee_name or "一线人员")
             reason = str(payload.get("reason") or "修改工时草稿")
             updated = TimesheetRepo.update(conn, entry_id, updates, operator=operator, reason=reason)
+            self._record_in_tx(conn, project_id=existing.project_id, reason="修改工时草稿")
+        self._after_tx_commit(project_id=existing.project_id, reason="修改工时草稿")
         return updated.to_dict()
 
     def delete_timesheet(self, entry_id: int, operator: str, reason: str = "删除误录工时草稿") -> Dict[str, Any]:
@@ -456,6 +521,8 @@ class ProjectCommands:
             if existing.review_status == "已审核":
                 raise RuleViolationError("RULE_TS_APPROVED_LOCKED", "已审核工时禁止删除。")
             TimesheetRepo.delete(conn, entry_id, operator=operator or "一线人员", reason=reason or "删除误录工时草稿")
+            self._record_in_tx(conn, project_id=existing.project_id, reason="删除工时草稿")
+        self._after_tx_commit(project_id=existing.project_id, reason="删除工时草稿")
         return {"deleted": True, "id": entry_id}
 
     def settle_timesheets(self, project_id: int, operator: str, month_label: str = "") -> Dict[str, Any]:
@@ -497,8 +564,11 @@ class ProjectCommands:
                     ), operator or project.project_manager)
                 TimesheetRepo.mark_settled(conn, [int(t.id) for t in approved if t.id is not None])
                 settled_projects.append({"project_id": pid, "project_name": project.name, "count": len(approved), "amount": round(total_cost, 2)})
-        if not settled_projects:
-            raise RuleViolationError("RULE_NO_UNSETTLED_TIMESHEET", "当前没有待归集的已审核工时记录。")
+            if not settled_projects:
+                raise RuleViolationError("RULE_NO_UNSETTLED_TIMESHEET", "当前没有待归集的已审核工时记录。")
+            touched_pids = [int(item["project_id"]) for item in settled_projects]
+            self._record_in_tx(conn, project_ids=touched_pids, reason="工时归集入账")
+        self._after_tx_commit(project_ids=touched_pids, reason="工时归集入账")
         return {"settled_projects": settled_projects}
 
     def add_ledger_entry(self, project_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -565,6 +635,8 @@ class ProjectCommands:
                 ),
                 operator=operator,
             )
+            self._record_in_tx(conn, project_id=project_id, reason=f"新增{entry_type}台账")
+        self._after_tx_commit(project_id=project_id, reason=f"新增{entry_type}台账")
         return self.queries.get_project_detail(project_id)
 
     def void_ledger_entry(self, ledger_id: int, operator: str, reason: str = "") -> Dict[str, Any]:
@@ -579,6 +651,8 @@ class ProjectCommands:
                 validate_not_sealed(project, f"作废{item.entry_type}记录", SettlementRepo.get(conn, item.project_id), item.occurred_date)
             LedgerRepo.void(conn, ledger_id, operator or project.project_manager, reason or "手工纠错作废")
             pid = item.project_id
+            self._record_in_tx(conn, project_id=pid, reason="作废台账记录")
+        self._after_tx_commit(project_id=pid, reason="作废台账记录")
         return self.queries.get_project_detail(pid)
 
     def add_change_or_risk(self, project_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -653,6 +727,8 @@ class ProjectCommands:
             )
             if approval_basis:
                 self._apply_approved_change(conn, project, record, operator)
+            self._record_in_tx(conn, project_id=project_id, reason=f"新增{record_type}")
+        self._after_tx_commit(project_id=project_id, reason=f"新增{record_type}")
         return self.queries.get_project_detail(project_id)
 
     def handle_change_or_risk(self, record_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -686,6 +762,8 @@ class ProjectCommands:
                 updates.update(self._apply_approved_change(conn, project, rec, operator))
             ChangeRiskRepo.update(conn, record_id, updates, operator=operator, reason=reason)
             pid = rec.project_id
+            self._record_in_tx(conn, project_id=pid, reason="处理变更或风险")
+        self._after_tx_commit(project_id=pid, reason="处理变更或风险")
         return self.queries.get_project_detail(pid)
 
     @staticmethod
@@ -735,6 +813,8 @@ class ProjectCommands:
                 raise RuleViolationError("RULE_VOID_APPROVED_CHANGE", "已批准并生效的变更申请不允许作废。")
             ChangeRiskRepo.void(conn, record_id, operator or "项目经理", reason or "作废误录备忘")
             pid = rec.project_id
+            self._record_in_tx(conn, project_id=pid, reason="作废变更或风险")
+        self._after_tx_commit(project_id=pid, reason="作废变更或风险")
         return self.queries.get_project_detail(pid)
 
     def update_settlement(self, project_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -755,19 +835,19 @@ class ProjectCommands:
                 existing = SettlementRepo.get(conn, project_id)
                 if not existing or not existing.settlement_completed_date or "settlement_completed_date" in updates:
                     raise RuleViolationError("RULE_REQUIRED_FIELD", "决算完成须填写实际完成日。")
-            if "final_revenue" not in updates or updates["final_revenue"] is None:
-                recognized = sum(row.amount for row in effective_ledgers_for_type(scoped, "收入确认")[0])
-                updates["final_revenue"] = recognized if recognized > 0 else project.contract_amount
-            if "final_cost" not in updates or updates["final_cost"] is None:
-                updates["final_cost"] = sum(row.amount for row in effective_ledgers_for_type(scoped, "实际成本")[0])
-            receipt_rows = effective_ledgers_for_type(scoped, "回款到账")[0]
-            received_now = round(sum(row.amount for row in receipt_rows), 2)
             contracts = ContractRepo.list_by_project(conn, project_id)
             active_sum = round(
                 sum(float(c.amount or 0.0) for c in contracts if c.contract_type in ("主合同", "补充协议") and c.status != "已终止"),
                 2,
             )
             eff_contract = active_sum if active_sum > 0 else round(float(project.contract_amount or 0.0), 2)
+            if "final_revenue" not in updates or updates["final_revenue"] is None:
+                recognized = sum(row.amount for row in effective_ledgers_for_type(scoped, "收入确认")[0])
+                updates["final_revenue"] = recognized if recognized > 0 else eff_contract
+            if "final_cost" not in updates or updates["final_cost"] is None:
+                updates["final_cost"] = sum(row.amount for row in effective_ledgers_for_type(scoped, "实际成本")[0])
+            receipt_rows = effective_ledgers_for_type(scoped, "回款到账")[0]
+            received_now = round(sum(row.amount for row in receipt_rows), 2)
             uncollected_now = round(max(0.0, eff_contract - received_now), 2)
             existing_s = SettlementRepo.get(conn, project_id)
             claimed_cleared = bool(
@@ -787,6 +867,8 @@ class ProjectCommands:
                 updates["abnormal_close_uncollected"] = uncollected_now
 
             SettlementRepo.upsert(conn, project_id, updates, operator=operator, reason=str(updates.get("reason") or "更新验收、决算与归档信息"))
+            self._record_in_tx(conn, project_id=project_id, reason="更新验收与决算")
+        self._after_tx_commit(project_id=project_id, reason="更新验收与决算")
         return self.queries.get_project_detail(project_id)
 
     # ---- 合同、证据三态核验、关系边与 AI 线索复核闭环 ----
@@ -820,6 +902,25 @@ class ProjectCommands:
                 ),
                 operator=operator,
             )
+            if ctype in ("主合同", "补充协议"):
+                contracts = ContractRepo.list_by_project(conn, project_id)
+                active_income_sum = round(
+                    sum(float(c.amount or 0.0) for c in contracts if c.contract_type in ("主合同", "补充协议") and c.status != "已终止"),
+                    2,
+                )
+                if active_income_sum > 0 and abs(active_income_sum - float(project.contract_amount or 0.0)) > 0.01:
+                    ProjectRepo.update(
+                        conn,
+                        project_id,
+                        {
+                            "contract_amount": active_income_sum,
+                            "scale_level": determine_scale_level(active_income_sum),
+                        },
+                        operator=operator,
+                        reason="主合同/补充协议变更自动同步项目合同总额与规模分级",
+                    )
+            self._record_in_tx(conn, project_id=project_id, reason="维护合同/补充协议")
+        self._after_tx_commit(project_id=project_id, reason="维护合同/补充协议")
         return self.queries.get_project_lifecycle(project_id)
 
     @property
@@ -894,10 +995,12 @@ class ProjectCommands:
                     file_ref=str(payload.get("file_ref") or (prior.file_ref if prior else "")),
                     oa_ref=oa_ref, note=note, attachment_token=token, attachment_name=attachment_name,
                 ), operator=operator)
+                self._record_in_tx(conn, project_id=project_id, reason="核验节点证据")
         except Exception:
             if attachment_path:
                 attachment_path.unlink(missing_ok=True)
             raise
+        self._after_tx_commit(project_id=project_id, reason="核验节点证据")
         return self.queries.get_project_detail(project_id)
 
     def create_entity_link(self, project_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -944,6 +1047,8 @@ class ProjectCommands:
                 ),
                 operator=operator,
             )
+            self._record_in_tx(conn, project_id=project_id, reason="建立实体关联")
+        self._after_tx_commit(project_id=project_id, reason="建立实体关联")
         return self.queries.get_project_impact_graph(project_id)
 
     def create_manual_clue(self, project_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -975,6 +1080,8 @@ class ProjectCommands:
                 ),
                 operator=operator,
             )
+            self._record_in_tx(conn, project_id=project_id, reason="手工登记线索")
+        self._after_tx_commit(project_id=project_id, reason="手工登记线索", reconcile_cases=False, sync_graph=True)
         return created.to_dict()
 
     def review_clue(
@@ -1034,6 +1141,8 @@ class ProjectCommands:
                         ),
                         operator=operator or "项目经理",
                     )
+            self._record_in_tx(conn, project_id=pid, reason="复核线索")
+        self._after_tx_commit(project_id=pid, reason="复核线索")
         return {
             "clue": updated.to_dict(),
             "project_detail": self.queries.get_project_detail(pid),
@@ -1070,4 +1179,6 @@ class ProjectCommands:
                 operator=operator,
                 reason=str(payload.get("reason") or "登记或更新发票流转状态"),
             )
+            self._record_in_tx(conn, project_id=project_id, reason="维护发票流转台账")
+        self._after_tx_commit(project_id=project_id, reason="维护发票流转台账")
         return saved.to_dict()

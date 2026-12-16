@@ -95,11 +95,13 @@ class AIWorkflows:
         client: OpenAICompatibleClient | None = None,
         graph_kg: GraphKGService | None = None,
         cases: Any = None,
+        governance: Any = None,
     ) -> None:
         self.queries = queries
         self.client = client or OpenAICompatibleClient()
         self.graph_kg = graph_kg
         self.cases = cases
+        self.governance = governance
         self.tools = AIToolRegistry(queries, graph_kg=graph_kg, cases=cases)
         self.investigation_tools = InvestigationToolRegistry(queries, graph_kg=graph_kg, cases=cases)
         self._cancel_registry: Dict[str, threading.Event] = {}
@@ -181,16 +183,24 @@ class AIWorkflows:
             return None
         try:
             return self.graph_kg.build_project_semantic_evidence(project_id)
-        except Exception:
-            return None
+        except Exception as exc:
+            return {
+                "graph_blocked": True,
+                "reason": str(exc),
+                "fallback": "图谱已失步或不可用，本次分析已禁止使用图谱并仅基于 SQLite 权威事实",
+            }
 
     def _safe_portfolio_graph_evidence(self, limit: int = 8) -> Optional[Dict[str, Any]]:
         if not self.graph_kg or not self.graph_kg.client.enabled:
             return None
         try:
             return self.graph_kg.build_portfolio_semantic_evidence(limit=limit)
-        except Exception:
-            return None
+        except Exception as exc:
+            return {
+                "graph_blocked": True,
+                "reason": str(exc),
+                "fallback": "图谱已失步或不可用，本次分析已禁止使用图谱并仅基于 SQLite 权威事实",
+            }
 
     def _build_briefing_payload(self) -> Dict[str, Any]:
         dash = self.queries.get_dashboard()
@@ -307,14 +317,36 @@ class AIWorkflows:
             content = str(h.get("content") or "").strip()
             if role in {"user", "assistant"} and content:
                 msgs.append({"role": role, "content": content[:2000]})
-        msgs.append({"role": "user", "content": q_text})
+        user_msg = q_text
+        prefetched_tools: List[str] = []
+        focused_pid = self._detect_focused_project_id(q_text, access_context)
+        if focused_pid is not None:
+            try:
+                pf = self.investigation_tools.execute(
+                    "calculate_project_metrics",
+                    {"scope": "project", "project_id": focused_pid},
+                    access_context=access_context,
+                )
+                pf_json = self.client._compact_tool_payload(
+                    json.dumps(pf, ensure_ascii=False), max_chars=16000
+                )
+                user_msg = (
+                    f"{q_text}\n\n"
+                    "【系统后端零 Token 预取的单项目权威经营指标 [E1]】\n"
+                    "（若已足以直接回答问题，请直接在一轮内简洁作答，无需再调用工具。）\n"
+                    f"{pf_json}"
+                )
+                prefetched_tools.append("calculate_project_metrics")
+            except Exception:
+                pass
+        msgs.append({"role": "user", "content": user_msg})
 
         res = self.client.chat_with_tools(
             msgs,
             self.investigation_tools.tool_schemas(),
             lambda name, args: self.investigation_tools.execute(name, args, access_context=access_context),
             temperature=0.2,
-            max_rounds=5,
+            max_rounds=3 if prefetched_tools else 5,
         )
         return {
             "mode": "llm",
@@ -322,8 +354,27 @@ class AIWorkflows:
             "latency_ms": res["latency_ms"],
             "content": res["content"],
             "reasoning_content": res["reasoning_content"],
-            "tool_calls_used": list(dict.fromkeys(res["tool_calls_used"])),
+            "tool_calls_used": list(dict.fromkeys(prefetched_tools + list(res["tool_calls_used"]))),
+            "usage": res.get("usage") or {},
         }
+
+    @staticmethod
+    def _detect_focused_project_id(q_text: str, access_context: Optional[Any]) -> Optional[int]:
+        """识别单项目聚焦分析场景（前端传入单项目 scope_project_ids 或显式 project_id=<N> 锚点）。"""
+        if access_context is not None:
+            scoped = getattr(access_context, "allowed_project_ids", None)
+            if isinstance(scoped, (list, tuple, set)) and len(scoped) == 1:
+                try:
+                    return int(next(iter(scoped)))
+                except (TypeError, ValueError):
+                    pass
+        m = re.search(r"project_id\s*=\s*(\d+)", q_text or "", re.IGNORECASE)
+        if m:
+            try:
+                return int(m.group(1))
+            except ValueError:
+                return None
+        return None
 
     def stream_deep_investigation(
         self,
@@ -473,7 +524,86 @@ class AIWorkflows:
             content = str(h.get("content") or "").strip()
             if role_h in {"user", "assistant"} and content:
                 msgs.append({"role": role_h, "content": content[:2500]})
-        msgs.append({"role": "user", "content": q_text})
+
+        # 单项目 0-Token 后端预取快通道：一次拉齐精简指标、原始凭据与图谱摘要，大幅减少多轮工具往返
+        initial_evidence_index: List[Dict[str, Any]] = []
+        initial_round_logs: List[Dict[str, Any]] = []
+        prefetch_sse_events: List[Dict[str, Any]] = []
+        effective_rounds_cap = rounds_cap
+        effective_tool_calls_cap = max_tool_calls
+        user_msg_content = q_text
+
+        focused_pid = self._detect_focused_project_id(q_text, access_context)
+        if focused_pid is not None:
+            t_pf = time.monotonic()
+            try:
+                pf_packet = self.investigation_tools.build_compact_project_packet(
+                    focused_pid, access_context=access_context
+                )
+                pf_ms = int((time.monotonic() - t_pf) * 1000)
+                pname = ((pf_packet.get("project") or {}).get("name") or f"项目#{focused_pid}")
+                pf_summary = f"已零 Token 预取「{pname}」全维指标、原始凭据与图谱摘要"
+                pf_ev = self.client._extract_evidence_entry(
+                    ev_id="E1",
+                    round_no=0,
+                    tool_name="calculate_project_metrics",
+                    parsed_args={"scope": "project", "project_id": focused_pid, "prefetched": True},
+                    result=pf_packet,
+                    summary=pf_summary,
+                    data_revision=src_ver["data_revision"],
+                )
+                initial_evidence_index.append(pf_ev)
+                initial_round_logs.append(
+                    {
+                        "round": 0,
+                        "purpose": "单项目后端零 Token 预取全维数据包",
+                        "tool": "calculate_project_metrics",
+                        "sanitized_args": {"scope": "project", "project_id": focused_pid, "prefetched": True},
+                        "summary": pf_summary,
+                        "row_count": 1,
+                        "evidence_ids": ["E1"],
+                        "data_revision": src_ver["data_revision"],
+                        "elapsed_ms": pf_ms,
+                        "status": "ok",
+                    }
+                )
+                prefetch_sse_events.append(
+                    {
+                        "type": "tool_call",
+                        "round": 0,
+                        "tool": "calculate_project_metrics",
+                        "reason": f"后端零 Token 预取「{pname}」全维指标、凭据与图谱摘要",
+                        "arguments": {"scope": "project", "project_id": focused_pid},
+                    }
+                )
+                prefetch_sse_events.append(
+                    {
+                        "type": "tool_result",
+                        "round": 0,
+                        "tool": "calculate_project_metrics",
+                        "ok": True,
+                        "summary": pf_summary,
+                        "row_count": 1,
+                        "elapsed_ms": pf_ms,
+                        "evidence_id": "E1",
+                    }
+                )
+                pf_json = self.client._compact_tool_payload(
+                    json.dumps(pf_packet, ensure_ascii=False), max_chars=24000
+                )
+                user_msg_content = (
+                    f"{q_text}\n\n"
+                    "【系统后端零 Token 预取的单项目全维数据包 [E1]】\n"
+                    "（含确定性权威指标、异常发现、数据缺口、原始凭据与图谱摘要。若已足以回答上述问题，请直接在一轮内输出完整分析报告，无需再调用 get_semantic_catalog 或重复查询本项目基础数据；仅当需要跨项目关联、明细时间切片或图表渲染时再按需调用工具。）\n"
+                    f"{pf_json}"
+                )
+                effective_rounds_cap = min(rounds_cap, 4)
+                effective_tool_calls_cap = min(int(max_tool_calls or 24), 6)
+            except Exception:
+                # 预取失败（例如项目不存在或越权）时无缝退回标准多轮调查
+                pass
+
+        msgs.append({"role": "user", "content": user_msg_content})
 
         reg_ev = threading.Event()
         with self._cancel_lock:
@@ -492,11 +622,14 @@ class AIWorkflows:
             "type": "meta",
             "mode": "llm",
             "model": self.client.config.model,
-            "max_rounds": rounds_cap,
+            "max_rounds": effective_rounds_cap,
+            "prefetched_project_id": focused_pid if initial_evidence_index else None,
             "source_revision": src_ver["data_revision"],
             "source_fingerprint": src_ver["source_fingerprint"],
             "investigation_id": inv_id,
         })
+        for pf_ev_sse in prefetch_sse_events:
+            yield _sse(pf_ev_sse)
         done_meta: Dict[str, Any] = {}
         err_text = ""
         content_parts: List[str] = []
@@ -506,12 +639,14 @@ class AIWorkflows:
                 self.investigation_tools.tool_schemas(),
                 lambda name, args: self.investigation_tools.execute(name, args, access_context=access_context),
                 temperature=0.2,
-                max_rounds=rounds_cap,
-                max_tool_calls=max_tool_calls,
+                max_rounds=effective_rounds_cap,
+                max_tool_calls=effective_tool_calls_cap,
                 max_total_timeout_sec=max_total_timeout_sec,
                 step_summarizer=self.investigation_tools.summarize_step,
                 cancel_event=_combined_cancel,
                 source_version_checker=lambda: self.queries.db.get_source_version()["data_revision"],
+                initial_evidence_index=initial_evidence_index,
+                initial_round_logs=initial_round_logs,
             ):
                 if ev.get("type") == "content" and ev.get("delta"):
                     content_parts.append(str(ev["delta"]))
@@ -556,6 +691,7 @@ class AIWorkflows:
                 "source_revision": src_ver["data_revision"],
                 "source_fingerprint": src_ver["source_fingerprint"],
                 "investigation_id": inv_id,
+                "usage": {},
                 "round_logs": [],
                 "evidence_index": [],
                 "charts": [],
@@ -580,7 +716,12 @@ class AIWorkflows:
                     source_fingerprint=str(src_ver["source_fingerprint"]),
                     round_no=int(done_meta.get("rounds_used") or 0),
                     tool_name=",".join((done_meta.get("tool_calls_used") or [])[:6]) or "deep_investigation",
-                    sanitized_args={"question_len": len(q_text), "scope": scope_desc[:200]},
+                    sanitized_args={
+                        "question_len": len(q_text),
+                        "scope": scope_desc[:200],
+                        "prefetched_project_id": focused_pid if initial_evidence_index else None,
+                        "usage": done_meta.get("usage") or {},
+                    },
                     status="failed" if err_text else (done_meta.get("early_stop_reason") or "completed"),
                     denied_reason=err_text[:280],
                     elapsed_ms=float(done_meta.get("latency_ms") or int((time.monotonic() - t0) * 1000)),
@@ -656,6 +797,7 @@ class AIWorkflows:
             "data_version_changed": bool(done_ev.get("data_version_changed", False)),
             "source_revision": done_ev.get("source_revision") or meta.get("source_revision"),
             "source_fingerprint": done_ev.get("source_fingerprint") or meta.get("source_fingerprint") or "",
+            "usage": done_ev.get("usage") or {},
             "warnings": warnings,
             "tool_calls_used": done_ev.get("tool_calls_used") or [],
             "steps": steps,
@@ -1132,6 +1274,20 @@ class AIWorkflows:
                     operator=operator or "AI线索抽取",
                 )
                 saved.append(created.to_dict())
+            if saved:
+                if self.governance is not None:
+                    self.governance.record_in_tx(conn, project_id=project_id, reason="AI抽取线索")
+                else:
+                    self.queries.db.bump_data_revision(reason="AI抽取线索", project_id=project_id, conn=conn)
+
+        if saved and self.governance is not None:
+            self.governance.after_commit(
+                project_id=project_id,
+                reason="AI抽取线索",
+                operator=operator or "AI线索抽取",
+                reconcile_cases=False,
+                sync_graph=True,
+            )
 
         return {
             "mode": "llm",

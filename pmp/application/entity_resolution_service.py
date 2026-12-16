@@ -177,7 +177,10 @@ class EntityResolutionService:
             created = dict(conn.execute("SELECT * FROM canonical_entities WHERE id = ?", (new_id,)).fetchone())
             created["homonym_warning"] = len(homonyms) > 0
             created["homonym_candidate_ids"] = [int(h["id"]) for h in homonyms]
-            return created
+            self._notify_mutation(f"entity_create:{et}:{nm}", conn=conn)
+        if self._on_mutation:
+            self._on_mutation("entity_create")
+        return created
 
     def list_entities(self, entity_type: str = "", keyword: str = "", include_merged: bool = False) -> Dict[str, Any]:
         et = _norm_text(entity_type)

@@ -1,12 +1,87 @@
-/** 工作台：管理者每天打开的第一个页面（统一截止日与多维筛选 → 核心决策指标 → 重点项目/我的待办 → 近期变化与数据状态） */
+/** 经营驾驶舱：管理者首屏总览（统一截止日与筛选 → 核心决策 KPI → 经营总览图 → AI 主动发现摘要 → 重点风险项目/待办 → 近期变化） */
 
-import { ROLE_PRESETS, state } from "../state.js?v=3.9.0-pmap";
-import { alertBadge, api, esc, fmtMoney, getOperator } from "../api.js?v=3.9.0-pmap";
-import { openCaseDrawer } from "../case_drawer.js?v=3.9.0-pmap";
+import { ALERT_COLORS, ROLE_PRESETS, state } from "../state.js?v=3.9.0-pmap";
+import { alertBadge, api, esc, fmtMoney, getOperator, refreshProjectsCache } from "../api.js?v=3.9.0-pmap";
+import { openCaseDrawer } from "../case_drawer.js?v=5.2.0";
 import { openVizDrawer } from "../viz_drawer.js?v=3.9.0-pmap";
-import { syncCasesSidebarBadge } from "./cases.js?v=3.9.0-pmap";
+import { initChart } from "../charts/base.js?v=3.9.0-pmap";
+import {
+  renderDashboardForecastCharts,
+  renderMonthlyTrendChart,
+  renderOverdueAgingChart,
+  renderRiskMatrixChart,
+} from "../charts/dashboard.js?v=3.9.0-pmap";
+import { syncCasesSidebarBadge } from "./cases.js?v=5.0.1";
 
 const SEV_WEIGHT = { "红": 3, "橙": 2, "黄": 1, "未评估": 0.5, "蓝": 0 };
+
+function renderBranchAlertChart(domId, scoped, onSelectBranch) {
+  const levels = [
+    { key: "红", name: "红灯" },
+    { key: "橙", name: "橙灯" },
+    { key: "黄", name: "黄灯" },
+    { key: "蓝", name: "蓝灯" },
+    { key: "未评估", name: "未评估" },
+  ];
+  const byBranch = new Map();
+  for (const r of scoped) {
+    const b = r.branch || "未分配";
+    if (!byBranch.has(b)) byBranch.set(b, { branch: b, 红: 0, 橙: 0, 黄: 0, 蓝: 0, 未评估: 0, total: 0 });
+    const row = byBranch.get(b);
+    const lvl = levels.some((l) => l.key === r.alertLevel) ? r.alertLevel : "未评估";
+    row[lvl] += 1;
+    row.total += 1;
+  }
+  const rows = [...byBranch.values()].sort(
+    (a, b) => (b.红 * 10 + b.橙 * 3 + b.total) - (a.红 * 10 + a.橙 * 3 + a.total)
+  );
+  if (rows.length <= 1) {
+    const counts = levels
+      .map((l) => ({
+        name: l.name,
+        value: scoped.filter((r) => (r.alertLevel || "未评估") === l.key).length,
+        itemStyle: { color: ALERT_COLORS[l.key] || "#94a3b8" },
+      }))
+      .filter((x) => x.value > 0);
+    initChart(domId, {
+      tooltip: { trigger: "item", confine: true, formatter: "{b}：{c} 项 ({d}%)" },
+      legend: { bottom: 0, textStyle: { fontSize: 12 } },
+      series: [
+        {
+          type: "pie",
+          radius: ["44%", "70%"],
+          center: ["50%", "44%"],
+          label: { show: true, fontSize: 12, formatter: "{b}\n{c}项" },
+          data: counts,
+        },
+      ],
+    });
+    return;
+  }
+  const topRows = rows.slice(0, 8).reverse();
+  initChart(
+    domId,
+    {
+      tooltip: { trigger: "axis", confine: true, axisPointer: { type: "shadow" } },
+      legend: { top: 0, textStyle: { fontSize: 12 } },
+      grid: { left: 84, right: 20, top: 34, bottom: 26 },
+      xAxis: { type: "value", minInterval: 1, splitLine: { lineStyle: { type: "dashed", color: "#e2e8f0" } } },
+      yAxis: { type: "category", data: topRows.map((r) => r.branch), axisLabel: { fontSize: 12 } },
+      series: levels.map((l) => ({
+        name: l.name,
+        type: "bar",
+        stack: "alert",
+        barMaxWidth: 20,
+        itemStyle: { color: ALERT_COLORS[l.key] || "#94a3b8" },
+        data: topRows.map((r) => r[l.key]),
+      })),
+    },
+    (params) => {
+      const branch = params.name;
+      if (branch && onSelectBranch) onSelectBranch(branch);
+    }
+  );
+}
 
 function buildProjectSummaryRow(item, projectCases) {
   const p = item.project;
@@ -39,7 +114,9 @@ function buildProjectSummaryRow(item, projectCases) {
     (lc.inversions || []).length > 0 ||
     isLoss
   );
-  const isInsufficientData = dc.credibility_grade === "低可信" || m.overall_alert_level === "未评估" || !m.has_budget || !m.eac_reliable;
+  const isUnassessed = dc.credibility_grade === "低可信" || m.overall_alert_level === "未评估" || !m.has_budget || !m.eac_reliable;
+  const gapsCount = (item.data_gaps || []).length;
+  const isInsufficientData = gapsCount > 0 || isUnassessed;
 
   const isNew = changeStatuses.includes("新增");
   const isWorsened = changeStatuses.includes("恶化") || Boolean(latestChange && String(latestChange.overall_trend || "").includes("恶化"));
@@ -59,6 +136,10 @@ function buildProjectSummaryRow(item, projectCases) {
     status: p.status || "—",
     alertLevel: m.overall_alert_level || "未评估",
     stageText: lc.current_stage ? `${lc.current_stage.key} ${lc.current_stage.name}` : p.status,
+    contractAmount: Number(m.contract_amount || 0),
+    actualCost: Number(m.actual_cost || 0),
+    eacCost: m.eac_reliable ? Number(m.eac_cost || 0) : null,
+    receivedAmount: Number(m.received_amount || 0),
     overdueAmt,
     dueUnpaidAmt,
     overdueUnder1m,
@@ -70,6 +151,7 @@ function buildProjectSummaryRow(item, projectCases) {
     costOverrun,
     isMajorDeliveryRisk,
     needsExecDecision,
+    isUnassessed,
     isInsufficientData,
     credibilityGrade: dc.credibility_grade || "部分可信",
     credibilityScore: dc.credibility_score ?? 0,
@@ -80,7 +162,7 @@ function buildProjectSummaryRow(item, projectCases) {
     isWorsened,
     isImproved,
     isLongStagnant,
-    gapsCount: (item.data_gaps || []).length,
+    gapsCount,
     sortWeight:
       (SEV_WEIGHT[m.overall_alert_level] || 0) * 1000 +
       (isLoss ? 400 : 0) +
@@ -101,13 +183,9 @@ export async function renderDashboard(switchView) {
   state.availableAsOfDates = asOfResp.dates || [];
   syncCasesSidebarBadge(casesResp.counts);
   const proactiveFindings = (proactiveResp.items || proactiveResp.findings || []).filter(
-    (f) => f.status !== "dismissed" && f.status !== "retracted"
+    (f) => f.status !== "已忽略" && f.status !== "已撤回" && f.status !== "已转正式风险" && f.status !== "dismissed" && f.status !== "retracted"
   );
-  const pBadge = document.getElementById("nav-badge-proactive");
-  if (pBadge) {
-    pBadge.textContent = String(proactiveFindings.length);
-    pBadge.style.display = proactiveFindings.length > 0 ? "inline-block" : "none";
-  }
+  // AI 主动发现统一归属风险诊断，驾驶舱仅保留摘要条
 
   const k = data.kpi || {};
   const allCases = casesResp.items || [];
@@ -141,6 +219,14 @@ export async function renderDashboard(switchView) {
   });
 
   // 管理者决策 KPI 聚合（严格基于统一后端指标，点击可过滤及查看计算依据）
+  const totalContractAmt = scoped.reduce((acc, r) => acc + r.contractAmount, 0);
+  const totalActualCost = scoped.reduce((acc, r) => acc + r.actualCost, 0);
+  const totalReceivedAmt = scoped.reduce((acc, r) => acc + r.receivedAmount, 0);
+  const marginCovered = scoped.filter((r) => r.estProfit !== null && r.contractAmount > 0);
+  const weightedMarginRatePct = marginCovered.length
+    ? Math.round((marginCovered.reduce((acc, r) => acc + r.estProfit, 0) / marginCovered.reduce((acc, r) => acc + r.contractAmount, 0)) * 10000) / 100
+    : null;
+  const collectionRatePct = totalContractAmt > 0 ? Math.round((totalReceivedAmt / totalContractAmt) * 1000) / 10 : null;
   const lossProjects = scoped.filter((r) => r.isLoss);
   const totalProjectedLoss = lossProjects.reduce((acc, r) => acc + r.projectedLossAmt, 0);
   const totalDueUnpaid = scoped.reduce((acc, r) => acc + r.dueUnpaidAmt, 0);
@@ -150,6 +236,7 @@ export async function renderDashboard(switchView) {
   const deliveryRiskProjects = scoped.filter((r) => r.isMajorDeliveryRisk);
   const execDecisionProjects = scoped.filter((r) => r.needsExecDecision);
   const insufficientProjects = scoped.filter((r) => r.isInsufficientData);
+  const unassessedProjects = scoped.filter((r) => r.isUnassessed);
   const interveneProjects = scoped.filter((r) => r.alertLevel === "红" || r.alertLevel === "橙");
 
   const changeCounts = {
@@ -197,6 +284,23 @@ export async function renderDashboard(switchView) {
     })
     .slice(0, 20);
 
+  const charts = data.charts || {};
+  const chartTab = ["risk_receivable", "trend", "cost_profit"].includes(state.dashboardChartTab)
+    ? state.dashboardChartTab
+    : "risk_receivable";
+  const scopedMatrix = (charts.risk_matrix || []).filter((it) => scopedIds.has(it.id));
+  const scopedAging = (charts.overdue_aging_buckets || []).map((b) => {
+    const projs = (b.projects || []).filter((p) => scopedIds.has(p.id));
+    return {
+      ...b,
+      projects: projs,
+      project_count: projs.length,
+      amount: projs.reduce((sum, p) => sum + Number(p.unpaid_amount || 0), 0),
+    };
+  });
+  const scopedForecast = (charts.cost_profit_forecast || []).filter((it) => scopedIds.has(it.id));
+  const monthlyTrend = charts.monthly_trend || [];
+
   const el = document.getElementById("view-dashboard");
   const dateOpts = (state.availableAsOfDates || []).slice(0, 18);
 
@@ -209,7 +313,7 @@ export async function renderDashboard(switchView) {
             <button type="button" class="seg-tab ${activeTab === "focus" ? "active" : ""}" data-wb-tab="focus" aria-pressed="${activeTab === "focus"}">重点项目 (${focusRows.length})</button>
             <button type="button" class="seg-tab ${activeTab === "todo" ? "active" : ""}" data-wb-tab="todo" aria-pressed="${activeTab === "todo"}">我的待办 (${todoCases.length})</button>
           </div>
-          <span class="muted" style="font-size:12px;">当前视角：<strong>${esc(role.label)}</strong>（${esc(role.focusHint)}；仅聚焦展示，复用统一规则）</span>
+          <span class="muted" style="font-size:12px;">当前视角：<strong>${esc(role.label)}</strong>（${esc(role.focusHint)}）</span>
         </div>
         <div class="dash-focus-controls" style="flex-wrap:wrap;">
           <select id="wb-branch-select" class="compact-select" aria-label="分支机构">
@@ -242,8 +346,23 @@ export async function renderDashboard(switchView) {
         </div>
       </div>
 
-      <!-- 第一屏：管理者决策 KPI（可点击筛选或查看计算依据） -->
+      <!-- 第一屏：经营大盘总览 + 管理者风险决策 KPI（严格同源后端聚合，可点击筛选） -->
       <div class="kpi-grid kpi-grid-flush" style="grid-template-columns:repeat(auto-fit, minmax(190px, 1fr));">
+        <div class="kpi-card">
+          <span class="kpi-label">在管合同总额（${scoped.length} 项）</span>
+          <strong class="kpi-value num">${fmtMoney(totalContractAmt)}</strong>
+          <span class="kpi-sub">累计实际成本 ${fmtMoney(totalActualCost)}</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">加权预计毛利率</span>
+          <strong class="kpi-value num ${weightedMarginRatePct !== null && weightedMarginRatePct < (k.weighted_target_margin_rate_pct || 0) ? "text-orange" : ""}">${weightedMarginRatePct === null ? "待评估" : `${weightedMarginRatePct}%`}</strong>
+          <span class="kpi-sub">控制线 ${k.weighted_target_margin_rate_pct ?? "—"}% · 覆盖 ${marginCovered.length}/${scoped.length} 项</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">累计回款 / 回款率</span>
+          <strong class="kpi-value num">${fmtMoney(totalReceivedAmt)}</strong>
+          <span class="kpi-sub">总体回款率 ${collectionRatePct === null ? "—" : `${collectionRatePct}%`}</span>
+        </div>
         <button type="button" class="kpi-card kpi-interactive ${flt === "loss" ? "is-active" : ""}" data-wb-kpi="loss">
           <span class="kpi-label">预计亏损项目 / 损失额</span>
           <strong class="kpi-value num ${lossProjects.length ? "text-red" : ""}">${lossProjects.length} 项 · ${fmtMoney(totalProjectedLoss)}</strong>
@@ -257,106 +376,183 @@ export async function renderDashboard(switchView) {
         <button type="button" class="kpi-card kpi-interactive ${flt === "delivery" ? "is-active" : ""}" data-wb-kpi="delivery">
           <span class="kpi-label">重大交付风险 / 需协调</span>
           <strong class="kpi-value num ${execDecisionProjects.length ? "text-red" : ""}">${deliveryRiskProjects.length} 交付 · ${execDecisionProjects.length} 决策</strong>
-          <span class="kpi-sub">含关键里程碑红橙延期及领导协调事项</span>
+          <span class="kpi-sub">里程碑延期 / 流程倒挂</span>
         </button>
         <button type="button" class="kpi-card kpi-interactive ${flt === "insufficient" ? "is-active" : ""}" data-wb-kpi="insufficient">
-          <span class="kpi-label">数据不足 / 未办结问题</span>
-          <strong class="kpi-value num ${insufficientProjects.length > 0 ? "text-orange" : ""}">${insufficientProjects.length} 缺数 · ${counts.active || 0} 问题</strong>
-          <span class="kpi-sub">待认领 ${counts["待核实"] || 0} · 跟进中 ${(counts["处理中"] || 0) + (counts["风险仍存在"] || 0)} · 超期 ${counts.overdue || 0}</span>
+          <span class="kpi-label">数据待补 / 未办结问题</span>
+          <strong class="kpi-value num ${insufficientProjects.length > 0 ? "text-orange" : ""}">${insufficientProjects.length} 缺口 · ${counts.active || 0} 问题</strong>
+          <span class="kpi-sub">不可算核心指标 ${unassessedProjects.length} 项 · 待认领 ${counts["待核实"] || 0} · 超期 ${counts.overdue || 0}</span>
         </button>
       </div>
 
-      <!-- AI 主动经营发现卡片（一键跳转 AI 经营分析深度调查） -->
-      <section class="data-panel" aria-label="AI 主动经营发现">
-        <div class="data-panel-header">
-          <div>
-            <h2 class="data-panel-title">AI 主动经营发现（${proactiveFindings.length} 项）</h2>
-            <div class="data-panel-caption">系统自动扫描跨项目利润背离、供应商集中超支、预算掩盖与长期停滞异常</div>
+      <!-- 经营总览图表区（点击图形直达风险诊断，随顶部筛选联动） -->
+      <section class="data-panel" aria-label="经营总览图表">
+        <div class="data-panel-header" style="flex-wrap:wrap;gap:8px;">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <h2 class="data-panel-title">经营总览图</h2>
+            <div class="seg-tabs" role="tablist" aria-label="总览图表切换">
+              <button type="button" class="seg-tab ${chartTab === "risk_receivable" ? "active" : ""}" data-wb-chart-tab="risk_receivable">风险矩阵与账龄</button>
+              <button type="button" class="seg-tab ${chartTab === "trend" ? "active" : ""}" data-wb-chart-tab="trend">月度趋势与分支分布</button>
+              <button type="button" class="seg-tab ${chartTab === "cost_profit" ? "active" : ""}" data-wb-chart-tab="cost_profit">重点项目成本与毛利</button>
+            </div>
           </div>
-          <div style="display:flex;gap:8px;align-items:center;">
-            <button type="button" class="btn btn-primary btn-sm" id="btn-wb-open-ai">进入 AI 经营分析 →</button>
-            <button type="button" class="btn btn-ghost btn-sm" id="btn-wb-all-proactive">查看全部主动发现</button>
-          </div>
+          <span class="muted" style="font-size:12px;">范围：${scoped.length} 个项目 · 点击气泡或柱条进入风险诊断</span>
         </div>
         <div class="detail-panel-body">
-          ${proactiveFindings.length ? `
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px;">
-              ${proactiveFindings.slice(0, 6).map((pf) => `
-                <div style="border:1px solid #e5e7eb;border-radius:6px;padding:10px 12px;background:#fff;display:flex;flex-direction:column;justify-content:space-between;gap:8px;">
-                  <div>
-                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                      <span class="badge ${pf.severity === "high" || pf.severity === "critical" || pf.severity === "红" ? "badge-红" : "badge-橙"}">${esc(pf.severity || "关注")}</span>
-                      <strong>${esc(pf.title || pf.finding_type || "经营异常")}</strong>
-                    </div>
-                    <div class="muted" style="font-size:12px;margin-top:4px;">${esc(pf.summary || "")}</div>
-                  </div>
-                  <div style="display:flex;justify-content:flex-end;">
-                    <button type="button" class="btn btn-secondary btn-xs" data-wb-proactive-ask="${esc(pf.title || pf.summary || "")}">一键进入 AI 调查</button>
-                  </div>
+          ${chartTab === "risk_receivable" ? `
+            <div class="grid-2">
+              <div>
+                <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px;">
+                  <strong style="font-size:13px;">项目风险矩阵（进度滞后 × EAC 超支）</strong>
+                  <span class="muted" style="font-size:11.5px;">气泡大小 = 合同额</span>
                 </div>
-              `).join("")}
+                ${scopedMatrix.length
+                  ? `<div id="wb-chart-risk-matrix" class="chart-box-sm" style="height:265px;"></div>`
+                  : `<div class="empty-state">当前筛选范围内暂无可绘制的风险矩阵项目</div>`}
+              </div>
+              <div>
+                <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px;">
+                  <strong style="font-size:13px;">回款逾期账龄分布（自然月 4 档）</strong>
+                  <span class="muted" style="font-size:11.5px;">点击柱条定位首要逾期项目</span>
+                </div>
+                ${scopedAging.some((b) => b.amount > 0)
+                  ? `<div id="wb-chart-aging" class="chart-box-sm" style="height:265px;"></div>`
+                  : `<div class="empty-state">当前筛选范围内暂无满月逾期应收</div>`}
+              </div>
             </div>
-          ` : `<div class="muted" style="font-size:12.5px;">当前暂无未处理的主动发现，可进入「AI 经营分析」自由提问或手动触发全库巡检。</div>`}
+          ` : chartTab === "trend" ? `
+            <div class="grid-2">
+              <div>
+                <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px;">
+                  <strong style="font-size:13px;">月度权责收入成本与现金流趋势</strong>
+                  <span class="muted" style="font-size:11.5px;">公司全口径近 8 个月</span>
+                </div>
+                ${monthlyTrend.length
+                  ? `<div id="wb-chart-monthly-trend" class="chart-box-sm" style="height:265px;"></div>`
+                  : `<div class="empty-state">暂无月度经营趋势数据</div>`}
+                ${charts.monthly_trend_note ? `<div class="muted" style="font-size:11.5px;margin-top:4px;">${esc(charts.monthly_trend_note)}</div>` : ""}
+              </div>
+              <div>
+                <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px;">
+                  <strong style="font-size:13px;">${branches.length > 1 && !state.dashboardFocusBranch ? "各分支机构预警分布" : "当前范围预警灯号结构"}</strong>
+                  <span class="muted" style="font-size:11.5px;">${branches.length > 1 && !state.dashboardFocusBranch ? "点击分支柱条可联动筛选" : `${scoped.length} 个项目`}</span>
+                </div>
+                ${scoped.length
+                  ? `<div id="wb-chart-branch-alert" class="chart-box-sm" style="height:265px;"></div>`
+                  : `<div class="empty-state">当前筛选范围内暂无项目</div>`}
+              </div>
+            </div>
+          ` : `
+            <div class="grid-2">
+              <div>
+                <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px;">
+                  <strong style="font-size:13px;">重点项目成本预测对比（目标 vs 实际 vs EAC）</strong>
+                  <span class="muted" style="font-size:11.5px;">万元</span>
+                </div>
+                ${scopedForecast.length
+                  ? `<div id="wb-chart-cost-forecast" class="chart-box-sm" style="height:265px;"></div>`
+                  : `<div class="empty-state">当前筛选范围内暂无成本预测对比项目</div>`}
+              </div>
+              <div>
+                <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px;">
+                  <strong style="font-size:13px;">重点项目毛利预测对比（合同 / 确收 / 预计毛利）</strong>
+                  <span class="muted" style="font-size:11.5px;">虚线 = 控制线毛利</span>
+                </div>
+                ${scopedForecast.length
+                  ? `<div id="wb-chart-profit-forecast" class="chart-box-sm" style="height:265px;"></div>`
+                  : `<div class="empty-state">当前筛选范围内暂无毛利预测对比项目</div>`}
+              </div>
+            </div>
+          `}
         </div>
       </section>
 
-      <!-- 第二屏：重点经营问题 / 我的待办行动清单 -->
+      <!-- AI 主动发现摘要条（高密度列表，点击直达风险诊断→AI待核验线索） -->
+      <section class="data-panel" aria-label="AI 主动发现摘要">
+        <div class="data-panel-header"${proactiveFindings.length ? "" : ' style="border-bottom:none;"'}>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <h2 class="data-panel-title">AI 主动发现摘要</h2>
+            ${proactiveFindings.length ? `<span class="badge badge-橙">${proactiveFindings.length} 项待核验（AI 假设）</span>` : `<span class="muted" style="font-size:12px;">当前暂无待核验线索</span>`}
+          </div>
+          <div class="panel-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-wb-open-ai">AI 经营分析 →</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-wb-all-proactive">进入风险诊断核验 →</button>
+          </div>
+        </div>
+        ${proactiveFindings.length ? `
+          <div class="table-wrap">
+            <table class="erp-warn-table">
+              <tbody>
+                ${proactiveFindings.slice(0, 4).map((pf) => `
+                  <tr class="erp-warn-row" data-wb-proactive-id="${pf.id}">
+                    <td style="width:72px;"><span class="badge ${pf.severity === "高" || pf.severity === "high" || pf.severity === "critical" || pf.severity === "红" ? "badge-红" : "badge-橙"}">${esc(pf.severity || "关注")}</span></td>
+                    <td>
+                      <strong>${esc(pf.title || pf.finding_type || "经营异常线索")}</strong>
+                      <span class="muted" style="font-size:12px;margin-left:8px;">${esc((pf.summary || "").slice(0, 88))}${(pf.summary || "").length > 88 ? "…" : ""}</span>
+                    </td>
+                    <td style="width:130px;text-align:right;white-space:nowrap;">
+                      <button type="button" class="btn btn-secondary btn-xs" data-wb-proactive-id="${pf.id}">核验诊断 →</button>
+                    </td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          </div>
+        ` : ""}
+      </section>
+
+      <!-- 第二屏：重点风险项目排行 / 关注清单 -->
       ${activeTab === "focus" ? `
-        <section class="data-panel" aria-label="重点经营问题清单">
+        <section class="data-panel" aria-label="重点风险项目排行">
           <div class="data-panel-header">
-            <h2 class="data-panel-title">重点经营问题清单（${focusRows.length} 个项目）</h2>
-            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-              <button type="button" class="btn btn-ghost btn-sm" id="btn-wb-kpi-basis">查看指标口径与组成</button>
-              ${flt !== "all" ? `<button type="button" class="btn btn-ghost btn-sm" id="btn-wb-clear-flt">清除筛选条件</button>` : ""}
-              <button type="button" class="btn btn-secondary btn-sm" id="btn-wb-goto-cases">进入风险与督办 →</button>
+            <h2 class="data-panel-title">重点风险项目排行（${focusRows.length} 个项目）</h2>
+            <div class="panel-actions">
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-wb-kpi-basis">指标口径与组成</button>
+              ${flt !== "all" ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-wb-clear-flt">清除筛选</button>` : ""}
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-wb-goto-cases">进入风险诊断 →</button>
             </div>
           </div>
           ${focusRows.length ? `
             <div class="table-wrap">
-              <table class="erp-warn-table">
+              <table class="erp-ledger-table">
                 <thead>
                   <tr>
-                    <th scope="col" style="width:220px;">项目</th>
-                    <th scope="col">首要经营问题与数据可信度</th>
-                    <th scope="col" style="width:140px;text-align:right;">经营影响</th>
-                    <th scope="col" style="width:140px;">经办 / 状态</th>
-                    <th scope="col" style="width:148px;text-align:right;">下一步</th>
+                    <th scope="col" style="width:58px;">等级</th>
+                    <th scope="col" style="width:210px;">项目名称</th>
+                    <th scope="col">首要风险事项</th>
+                    <th scope="col" class="num" style="width:130px;">经营影响</th>
+                    <th scope="col" style="width:110px;">风险状态</th>
+                    <th scope="col" style="width:116px;text-align:right;">操作</th>
                   </tr>
                 </thead>
                 <tbody>
                   ${focusRows.slice(0, 15).map((r) => {
                     const pc = r.primaryCase;
+                    const projTip = [r.code, r.manager, r.branch, r.scaleLevel].filter(Boolean).join(" · ");
+                    const objStatus = pc ? (pc.objective_risk_status || pc.semantics?.risk_status || "风险持续") : "";
                     return `
                       <tr class="erp-warn-row" data-wb-proj="${r.id}">
-                        <td>
-                          <div class="erp-warn-title">
-                            ${alertBadge(r.alertLevel)}
-                            <button type="button" class="erp-drill-btn" style="margin-left:4px;text-align:left;" data-wb-open-proj="${r.id}">${esc(r.name)}</button>
-                          </div>
-                          <div class="muted" style="font-size:11.5px;margin-top:2px;">${esc(r.code)} · ${esc(r.manager)} · ${esc(r.branch)} · ${esc(r.scaleLevel)}</div>
+                        <td>${alertBadge(r.alertLevel)}</td>
+                        <td title="${esc(projTip)}">
+                          <button type="button" class="erp-drill-btn" style="text-align:left;" data-wb-open-proj="${r.id}">${esc(r.name)}</button>
                         </td>
-                        <td>
+                        <td title="${esc(pc?.confirmed_fact || "")}">
                           ${pc ? `
-                            <div class="erp-warn-title">${esc(pc.title)}</div>
-                            <div class="erp-warn-sub">${esc(pc.confirmed_fact)}</div>
-                            <div class="muted" style="font-size:11.5px;margin-top:2px;">数据可信度：${esc(r.credibilityGrade)}（${r.credibilityScore}分）${r.secondaryCases.length ? ` · 另有 ${r.secondaryCases.length} 项待处理问题` : ""}</div>
-                          ` : `<div class="muted">当前阶段：${esc(r.stageText)} · 数据可信度：${esc(r.credibilityGrade)}（${r.credibilityScore}分）</div>`}
+                            <span class="erp-cell-title">
+                              <span>${esc(pc.title)}</span>
+                              ${r.secondaryCases.length ? `<span class="badge badge-status">+${r.secondaryCases.length}项</span>` : ""}
+                            </span>
+                          ` : `<span class="muted">${esc(r.stageText)}</span>`}
                         </td>
-                        <td class="num" style="text-align:right;">
-                          ${r.isLoss ? `<div class="text-red" style="font-weight:600;">预亏 ${fmtMoney(r.projectedLossAmt)}</div>` : ""}
-                          ${r.dueUnpaidAmt > 0 ? `<div class="text-red" style="font-weight:600;">未收 ${fmtMoney(r.dueUnpaidAmt)}</div>` : ""}
-                          ${r.costOverrun > 0 ? `<div class="text-orange" style="font-weight:600;">超支 ${fmtMoney(r.costOverrun)}</div>` : ""}
-                          ${!r.isLoss && !r.dueUnpaidAmt && !r.costOverrun ? `<span class="muted">${pc ? esc(pc.impact_label) : "—"}</span>` : ""}
+                        <td class="num" style="white-space:nowrap;">
+                          ${r.isLoss ? `<span class="text-red">预亏 ${fmtMoney(r.projectedLossAmt)}</span>` : r.dueUnpaidAmt > 0 ? `<span class="text-red">未收 ${fmtMoney(r.dueUnpaidAmt)}</span>` : r.costOverrun > 0 ? `<span class="text-orange">超支 ${fmtMoney(r.costOverrun)}</span>` : `<span class="muted">${pc ? esc(pc.impact_label) : "—"}</span>`}
                         </td>
-                        <td>
-                          ${pc ? `
-                            <div><strong>${esc(pc.owner || "待认领")}</strong></div>
-                            <div style="margin-top:2px;"><span class="badge ${pc.case_status === "待复核" || pc.case_status === "风险仍存在" ? "badge-橙" : pc.case_status === "待核实" ? "badge-黄" : "badge-蓝"}">${esc(pc.case_status === "待核实" ? "待认领" : pc.case_status === "处理中" ? "跟进中" : pc.case_status === "风险仍存在" ? "持续关注" : pc.case_status === "待复核" ? "待核销" : pc.case_status)}</span></div>
-                          ` : `<span class="muted">—</span>`}
+                        <td style="white-space:nowrap;">
+                          ${pc ? `<span class="badge ${objStatus === "风险恶化" ? "badge-红" : "badge-橙"}">${esc(objStatus)}</span>` : `<span class="muted">—</span>`}
                         </td>
                         <td style="text-align:right;white-space:nowrap;">
-                          ${pc ? `<button type="button" class="btn btn-primary btn-sm btn-xs" data-wb-open-case="${pc.id}">${pc.case_status === "待核实" ? "去核实" : "查看与跟进"}</button>` : ""}
-                          <button type="button" class="btn btn-ghost btn-sm btn-xs" data-wb-open-proj="${r.id}">详情</button>
+                          ${pc ? `<button type="button" class="link-action" data-wb-diag-proj="${r.id}" data-wb-diag-risk="${pc.id}">风险诊断</button>` : ""}
+                          <button type="button" class="link-action" style="margin-left:8px;" data-wb-open-proj="${r.id}">工作区</button>
                         </td>
                       </tr>
                     `;
@@ -374,33 +570,32 @@ export async function renderDashboard(switchView) {
           </div>
           ${todoCases.length ? `
             <div class="table-wrap">
-              <table class="erp-warn-table">
+              <table class="erp-ledger-table">
                 <thead>
                   <tr>
                     <th scope="col" style="width:104px;">编号</th>
-                    <th scope="col" style="width:190px;">项目</th>
-                    <th scope="col">待办事项</th>
-                    <th scope="col" style="width:100px;text-align:right;">影响</th>
-                    <th scope="col" style="width:130px;">状态 / 期限</th>
-                    <th scope="col" style="width:96px;text-align:right;">操作</th>
+                    <th scope="col" style="width:190px;">所属项目</th>
+                    <th scope="col" style="width:58px;">等级</th>
+                    <th scope="col">待办风险事项</th>
+                    <th scope="col" class="num" style="width:100px;">经营影响</th>
+                    <th scope="col" style="width:120px;">状态 / 期限</th>
+                    <th scope="col" style="width:72px;text-align:right;">操作</th>
                   </tr>
                 </thead>
                 <tbody>
                   ${todoCases.map((c) => `
                     <tr class="erp-warn-row" data-wb-open-case="${c.id}">
-                      <td class="num muted">${esc(c.case_no)}</td>
-                      <td><strong>${esc(c.project_name)}</strong><div class="muted" style="font-size:11.5px;">${esc(c.project_code || "")}</div></td>
-                      <td>
-                        <div class="erp-warn-title">${alertBadge(c.alert_level)} ${esc(c.title)}</div>
-                        <div class="erp-warn-sub">${esc(c.missing_evidence || c.confirmed_fact)}</div>
+                      <td class="num muted" style="text-align:left;">${esc(c.case_no)}</td>
+                      <td title="${esc(c.project_code || "")}">${esc(c.project_name)}</td>
+                      <td>${alertBadge(c.alert_level)}</td>
+                      <td title="${esc(c.missing_evidence || c.confirmed_fact || "")}"><span class="erp-cell-title">${esc(c.title)}</span></td>
+                      <td class="num" style="font-weight:600;color:${c.impact_amount > 0 ? "var(--red-fg)" : "var(--muted)"};">${esc(c.impact_label || "—")}</td>
+                      <td style="white-space:nowrap;">
+                        <span class="badge ${c.case_status === "待复核" || c.case_status === "风险仍存在" ? "badge-橙" : c.case_status === "待核实" ? "badge-黄" : "badge-蓝"}">${esc(c.case_status === "待核实" ? "待认领" : c.case_status === "处理中" ? "跟进中" : c.case_status === "风险仍存在" ? "持续关注" : c.case_status === "待复核" ? "待核销" : c.case_status)}</span>
+                        ${c.due_date ? `<div class="${c.is_overdue ? "text-red" : "muted"}" style="font-size:11.5px;margin-top:2px;">${esc(c.due_date)}</div>` : ""}
                       </td>
-                      <td class="num" style="text-align:right;font-weight:600;color:${c.impact_amount > 0 ? "#cf1322" : "#595959"};">${esc(c.impact_label || "—")}</td>
-                      <td>
-                        <div><span class="badge ${c.case_status === "待复核" || c.case_status === "风险仍存在" ? "badge-橙" : c.case_status === "待核实" ? "badge-黄" : "badge-蓝"}">${esc(c.case_status === "待核实" ? "待认领" : c.case_status === "处理中" ? "跟进中" : c.case_status === "风险仍存在" ? "持续关注" : c.case_status === "待复核" ? "待核销" : c.case_status)}</span></div>
-                        <div class="${c.is_overdue ? "text-red" : "muted"}" style="font-size:11.5px;margin-top:2px;">${esc(c.due_date || "未设目标日")}</div>
-                      </td>
-                      <td style="text-align:right;">
-                        <button type="button" class="btn btn-primary btn-sm btn-xs" data-wb-open-case="${c.id}">${c.case_status === "待核实" ? "去核实" : "查看与跟进"}</button>
+                      <td style="text-align:right;white-space:nowrap;">
+                        <button type="button" class="link-action" data-wb-open-case="${c.id}">诊断</button>
                       </td>
                     </tr>
                   `).join("")}
@@ -420,26 +615,51 @@ export async function renderDashboard(switchView) {
         <div class="detail-panel-body">
           <div class="erp-change-strip">
             <button type="button" class="erp-change-tile ${flt === "new" ? "is-active" : ""}" data-wb-change="new">
-              <div class="erp-change-tile-head"><span class="muted">本期新增风险</span><span class="erp-change-tile-num text-red">${changeCounts.new}</span></div>
-              <div class="muted" style="font-size:11.5px;margin-top:4px;">相比上期新触发的红橙预警</div>
+              <div class="erp-change-tile-head"><span>本期新增风险</span><span class="erp-change-tile-num text-red">${changeCounts.new}</span></div>
             </button>
             <button type="button" class="erp-change-tile ${flt === "worsened" ? "is-active" : ""}" data-wb-change="worsened">
-              <div class="erp-change-tile-head"><span class="muted">持续恶化项目</span><span class="erp-change-tile-num text-orange">${changeCounts.worsened}</span></div>
-              <div class="muted" style="font-size:11.5px;margin-top:4px;">成本偏差或逾期金额较上期扩大</div>
+              <div class="erp-change-tile-head"><span>持续恶化项目</span><span class="erp-change-tile-num text-orange">${changeCounts.worsened}</span></div>
             </button>
             <button type="button" class="erp-change-tile ${flt === "improved" ? "is-active" : ""}" data-wb-change="improved">
-              <div class="erp-change-tile-head"><span class="muted">整改改善中</span><span class="erp-change-tile-num" style="color:#389e0d;">${changeCounts.improved}</span></div>
-              <div class="muted" style="font-size:11.5px;margin-top:4px;">已见改善但仍需复核确认</div>
+              <div class="erp-change-tile-head"><span>整改改善中</span><span class="erp-change-tile-num" style="color:var(--green-fg);">${changeCounts.improved}</span></div>
             </button>
             <button type="button" class="erp-change-tile ${flt === "stagnant" ? "is-active" : ""}" data-wb-change="stagnant">
-              <div class="erp-change-tile-head"><span class="muted">长期未解决</span><span class="erp-change-tile-num text-red">${changeCounts.stagnant}</span></div>
-              <div class="muted" style="font-size:11.5px;margin-top:4px;">连续多期停滞或整改已超期</div>
+              <div class="erp-change-tile-head"><span>长期未解决</span><span class="erp-change-tile-num text-red">${changeCounts.stagnant}</span></div>
             </button>
           </div>
         </div>
       </section>
     </div>
   `;
+
+  // 渲染经营总览 ECharts 图表，点击钻取到风险诊断上下文
+  const drillToRisk = (projectId) => {
+    if (!projectId) return;
+    switchView("cases", null, { routeContext: { project_id: Number(projectId) } });
+  };
+  if (chartTab === "risk_receivable") {
+    if (scopedMatrix.length) renderRiskMatrixChart("wb-chart-risk-matrix", scopedMatrix, drillToRisk);
+    if (scopedAging.some((b) => b.amount > 0)) renderOverdueAgingChart("wb-chart-aging", scopedAging, drillToRisk);
+  } else if (chartTab === "trend") {
+    if (monthlyTrend.length) renderMonthlyTrendChart("wb-chart-monthly-trend", monthlyTrend);
+    if (scoped.length) {
+      renderBranchAlertChart("wb-chart-branch-alert", scoped, (branchName) => {
+        state.dashboardFocusBranch = state.dashboardFocusBranch === branchName ? "" : branchName;
+        renderDashboard(switchView);
+      });
+    }
+  } else if (chartTab === "cost_profit") {
+    if (scopedForecast.length) {
+      renderDashboardForecastCharts("wb-chart-cost-forecast", "wb-chart-profit-forecast", scopedForecast, drillToRisk);
+    }
+  }
+
+  el.querySelectorAll("[data-wb-chart-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.dashboardChartTab = btn.dataset.wbChartTab;
+      renderDashboard(switchView);
+    });
+  });
 
   el.querySelectorAll("[data-wb-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -459,7 +679,11 @@ export async function renderDashboard(switchView) {
   bindFilter("#wb-btype-select", "dashboardFocusBusinessType");
   bindFilter("#wb-scale-select", "dashboardFocusScale");
   bindFilter("#wb-decision-select", "dashboardFocusDecision");
-  bindFilter("#wb-asof-select", "asOfDate");
+  el.querySelector("#wb-asof-select")?.addEventListener("change", async (e) => {
+    state.asOfDate = e.target.value;
+    await refreshProjectsCache().catch(() => {});
+    renderDashboard(switchView);
+  });
 
   el.querySelectorAll("[data-wb-kpi]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -491,7 +715,7 @@ export async function renderDashboard(switchView) {
             <li><strong>预计亏损项目 (${lossProjects.length}项 · ${fmtMoney(totalProjectedLoss)})：</strong>仅统计具备可靠 EAC（或实际成本已超合同额）且预计毛利 &lt; 0 的项目，缺 ETC 不强行算亏损。</li>
             <li><strong>到期未收 (${fmtMoney(totalDueUnpaid)})：</strong>含满 1 个自然月督办逾期 ${fmtMoney(totalOverdueGe1m)} + 未满 1 个月到期未收 ${fmtMoney(totalOverdueUnder1m)}；其中重点催收(≥3个月) ${fmtMoney(totalPriorityCollection)}。</li>
             <li><strong>需领导协调决策 (${execDecisionProjects.length}项)：</strong>含红灯项目、逾期≥9个月、存在流程倒挂或预计亏损的项目。</li>
-            <li><strong>数据不足无法判断 (${insufficientProjects.length}项)：</strong>缺少预算基线、ETC 或关键资料可信度为“低可信”的项目。</li>
+            <li><strong>数据待补 / 缺口项目 (${insufficientProjects.length}项)：</strong>存在数据缺口提示、缺少预算基线/ETC 或关键资料可信度为“低可信”的项目（其中不可算核心指标 ${unassessedProjects.length} 项）。</li>
           </ul>
         </div>
         <div class="sub-panel detail-flush">
@@ -517,11 +741,20 @@ export async function renderDashboard(switchView) {
   el.querySelector("#btn-wb-goto-cases")?.addEventListener("click", () => switchView("cases"));
   el.querySelector("#btn-wb-goto-imports")?.addEventListener("click", () => switchView("imports"));
   el.querySelector("#btn-wb-open-ai")?.addEventListener("click", () => switchView("ai_workbench", null, { aiWorkbenchTab: "investigate" }));
-  el.querySelector("#btn-wb-all-proactive")?.addEventListener("click", () => switchView("ai_workbench", null, { aiWorkbenchTab: "proactive" }));
-  el.querySelectorAll("[data-wb-proactive-ask]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.pendingWorkbenchQuestion = `请深入调查主动发现的经营异常：${btn.dataset.wbProactiveAsk}`;
-      switchView("ai_workbench", null, { aiWorkbenchTab: "investigate" });
+  el.querySelector("#btn-wb-all-proactive")?.addEventListener("click", () => switchView("cases", null, { routeContext: { tab: "proactive" } }));
+  el.querySelectorAll("[data-wb-proactive-id]").forEach((node) => {
+    node.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const fid = Number(node.dataset.wbProactiveId);
+      switchView("cases", null, { routeContext: { finding_id: fid } });
+    });
+  });
+  el.querySelectorAll("[data-wb-diag-proj]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const pid = Number(btn.dataset.wbDiagProj);
+      const rid = Number(btn.dataset.wbDiagRisk);
+      switchView("cases", null, { routeContext: { project_id: pid, risk_id: rid } });
     });
   });
 
@@ -529,7 +762,7 @@ export async function renderDashboard(switchView) {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       const pid = Number(btn.dataset.wbOpenProj);
-      switchView("detail", pid, { detailTab: "overview", fromView: "dashboard", fromLabel: "工作台" });
+      switchView("detail", pid, { detailTab: "overview", fromView: "dashboard", fromLabel: "经营驾驶舱" });
     });
   });
 
@@ -543,7 +776,7 @@ export async function renderDashboard(switchView) {
   el.querySelectorAll("[data-wb-proj]").forEach((row) => {
     row.addEventListener("click", (e) => {
       if (e.target.closest("button")) return;
-      switchView("detail", Number(row.dataset.wbProj), { detailTab: "overview", fromView: "dashboard", fromLabel: "工作台" });
+      switchView("detail", Number(row.dataset.wbProj), { detailTab: "overview", fromView: "dashboard", fromLabel: "经营驾驶舱" });
     });
   });
 }

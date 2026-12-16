@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from pmp.ai.workflows import AIWorkflows
 from pmp.application.analytics_query import AnalyticsQuery
+from pmp.application.data_governance import DataGovernanceCoordinator
 from pmp.application.entity_resolution_service import EntityResolutionService
 from pmp.application.excel_import import ExcelImportService
 from pmp.application.graph_kg_service import GraphKGService
@@ -25,6 +26,7 @@ class AppContainer:
     cases: RiskCaseService
     graph_kg: GraphKGService
     entity_resolution: EntityResolutionService
+    governance: DataGovernanceCoordinator
     ai: AIWorkflows
     proactive: ProactiveAnalysisService
 
@@ -34,14 +36,21 @@ class AppContainer:
         if seed:
             seed_demo_data(db)
         queries = AnalyticsQuery(db)
-        commands = ProjectCommands(db, queries)
-        imports = ExcelImportService(db, queries)
-        cases = RiskCaseService(db, queries)
+        governance = DataGovernanceCoordinator(db)
+        commands = ProjectCommands(db, queries, governance=governance)
+        imports = ExcelImportService(db, queries, governance=governance)
+        cases = RiskCaseService(db, queries, governance=governance)
         graph_kg = GraphKGService(queries)
+        governance.bind(cases=cases, graph_kg=graph_kg)
+        if seed:
+            with db.read_session() as conn:
+                has_cases = bool(conn.execute("SELECT 1 FROM risk_cases LIMIT 1").fetchone())
+            if not has_cases:
+                cases.sync_cases()
         entity_resolution = EntityResolutionService(
-            db, on_mutation=lambda _reason: graph_kg.schedule_sync(project_id=None)
+            db, on_mutation=lambda reason: governance.after_commit(project_id=None, reason=reason, reconcile_cases=False)
         )
-        ai = AIWorkflows(queries, graph_kg=graph_kg, cases=cases)
+        ai = AIWorkflows(queries, graph_kg=graph_kg, cases=cases, governance=governance)
         proactive = ProactiveAnalysisService(db, queries, ai, graph_kg=graph_kg)
         return cls(
             db=db,
@@ -51,6 +60,7 @@ class AppContainer:
             cases=cases,
             graph_kg=graph_kg,
             entity_resolution=entity_resolution,
+            governance=governance,
             ai=ai,
             proactive=proactive,
         )

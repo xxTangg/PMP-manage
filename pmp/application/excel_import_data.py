@@ -59,14 +59,48 @@ class ProjectImport:
 
     def collect_ledgers(self, default_date: str, default_scope: str) -> tuple[list[dict], list[str]]:
         ledgers = [row.copy() for row in self.ledgers]
-        specific_kinds = {
-            row["entry_type"] for row in ledgers if row["role"] in ("budget_cost", "revenue_ledger")
-        }
         messages = []
+        # 1) 制度台账（附件 13 成本台账 / 收入确认台账）优先级高于同簿中的重复流水
+        authoritative_institutional_kinds = set()
+        for row in ledgers:
+            if row["role"] == "budget_cost" and COST_LEDGER_EVIDENCE in str(row.get("description") or ""):
+                authoritative_institutional_kinds.add(row["entry_type"])
+            elif row["role"] == "revenue_ledger":
+                authoritative_institutional_kinds.add(row["entry_type"])
         for kind, label in (("实际成本", "成本"), ("收入确认", "确收")):
-            if kind in specific_kinds and any(row["entry_type"] == kind and row["role"] == "ledger" for row in ledgers):
+            if kind in authoritative_institutional_kinds and any(
+                row["entry_type"] == kind and row["role"] == "ledger" for row in ledgers
+            ):
                 messages.append(f"项目「{self.name or self.code}」已忽略重复的{label}流水，采用制度台账口径。")
                 ledgers = [row for row in ledgers if not (row["entry_type"] == kind and row["role"] == "ledger")]
+
+        # 2) 当工作簿同时包含截至统计日有效的权威明细流水(role='ledger')与派生汇总表(非附件13的budget_cost / payment_plan)时，
+        # 跳过派生汇总表生成的重复台账行；若明细流水仅含晚于统计日的未来记录，则不覆盖历史实收/记录。
+        effective_ledger_kinds = {
+            row["entry_type"]
+            for row in ledgers
+            if row["role"] == "ledger"
+            and row["entry_type"] not in authoritative_institutional_kinds
+            and (
+                not str(row.get("occurred_date") or "")
+                or not default_date
+                or str(row.get("occurred_date") or "") <= default_date
+            )
+        }
+        if effective_ledger_kinds:
+            dropped_summary_kinds = sorted({
+                row["entry_type"]
+                for row in ledgers
+                if row["role"] != "ledger" and row["entry_type"] in effective_ledger_kinds
+            })
+            if dropped_summary_kinds:
+                ledgers = [
+                    row for row in ledgers
+                    if row["role"] == "ledger" or row["entry_type"] not in effective_ledger_kinds
+                ]
+                messages.append(
+                    f"项目「{self.name or self.code}」已优先采用「收支明细流水」作为 {', '.join(dropped_summary_kinds)} 权威事实，跳过派生汇总表重复生成。"
+                )
         for name, kind, category in (
             ("actual_cost", "实际成本", "总表汇总成本"),
             ("recognized_revenue", "收入确认", "阶段结算"),
@@ -74,6 +108,8 @@ class ProjectImport:
             ("cash_outflow", "现金支出", "累计现金支出"),
         ):
             if name not in self.summary or any(row["entry_type"] == kind for row in ledgers):
+                continue
+            if float(self.summary[name] or 0.0) <= 0.0:
                 continue
             cutoff = self.summary.get("data_as_of") or default_date
             ledgers.append(_ledger(
@@ -85,7 +121,7 @@ class ProjectImport:
             if row["amount_scope"] == "cumulative" and row["role"] == "payment_plan"
         }
         for row in ledgers:
-            if row.pop("role") == "ledger" and row["entry_type"] in preferred:
+            if row.pop("role", None) == "ledger" and row["entry_type"] in preferred:
                 row["amount_scope"] = "transaction"
                 row["batch_as_of"] = ""
         return ledgers, messages
@@ -335,12 +371,23 @@ def _collect_detail(project: ProjectImport, role: str, fields: dict, source: str
             category, summary = normalize_cost_category(category)
             if summary:
                 return
-        entry_scope = "transaction" if kind in ("分包借款", "借款冲抵") else scope
+        raw_scope = text("amount_scope").lower()
+        explicit_scope = {
+            "cumulative": "cumulative", "累计": "cumulative", "累计发生额": "cumulative",
+            "period": "period", "本期": "period", "当期": "period",
+            "transaction": "transaction", "逐笔": "transaction", "流水": "transaction", "逐笔流水": "transaction",
+        }.get(raw_scope, "")
+        entry_scope = "transaction" if kind in ("分包借款", "借款冲抵") else (explicit_scope or scope)
         description = text("description")
         occurred_date = day("occurred_date")
-        if kind == "回款到账":
+        if kind == "回款到账" and not description:
             marker = UNDATED_RECEIPT if not occurred_date else DATED_CUMULATIVE_RECEIPT if entry_scope == "cumulative" else ""
-            description = " ".join(part for part in (marker, description) if part)
+            description = marker
+        elif kind == "回款到账" and description:
+            if not occurred_date and UNDATED_RECEIPT not in description:
+                description = f"{UNDATED_RECEIPT} {description}"
+            elif occurred_date and entry_scope == "cumulative" and DATED_CUMULATIVE_RECEIPT not in description:
+                description = f"{DATED_CUMULATIVE_RECEIPT} {description}"
         add_ledger(role, kind, category, money("amount"), occurred_date or cutoff,
                    cutoff, source, entry_scope, text("payment_milestone"), description, bool(occurred_date),
                    counterparty=text("counterparty"), voucher_no=text("voucher_no"))

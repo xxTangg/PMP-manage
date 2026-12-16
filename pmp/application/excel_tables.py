@@ -83,6 +83,9 @@ RECONCILIATION_HEADERS = ["核销状态", "到账状态", "对账核销状态"]
 LEDGER_HEADER_SYNONYMS.update({
     "accounting_status": ACCOUNTING_HEADERS, "contract_no": CONTRACT_NUMBER_HEADERS,
     "service_period": SERVICE_PERIOD_HEADERS, "reconciliation_status": RECONCILIATION_HEADERS,
+    "amount_scope": ["口径", "统计口径", "金额口径", "amount_scope"],
+    "counterparty": ["往来方", "对方单位", "供应商", "客户", "counterparty"],
+    "voucher_no": ["凭证号", "单据号", "财务凭证号", "voucher_no"],
 })
 BUDGET_HEADER_SYNONYMS.update({
     "accounting_status": ACCOUNTING_HEADERS, "contract_no": CONTRACT_NUMBER_HEADERS,

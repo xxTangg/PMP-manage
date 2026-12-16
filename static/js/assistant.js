@@ -1,7 +1,7 @@
 /** 右下角悬浮「AI 经营问数助手」（支持标准问数 + 自主多步深度调查流式进度） */
 
 import { state } from "./state.js?v=3.9.0-pmap";
-import { api, esc, toast } from "./api.js?v=3.9.0-pmap";
+import { api, esc, renderTokenUsageHtml, toast } from "./api.js?v=3.9.0-pmap";
 import { renderMarkdown } from "./markdown.js?v=3.9.0-pmap";
 import { initChart } from "./charts/base.js?v=3.9.0-pmap";
 
@@ -31,12 +31,12 @@ const TOOL_LABELS = {
   find_acceptance_at_risk_projects: "延期及缺失凭据验收风险排查",
   get_semantic_catalog: "业务语义与数据字典",
   calculate_project_metrics: "确定性口径核算引擎",
-  query_sql_readonly: "只读 SQL 台账下钻",
-  query_cypher_readonly: "只读 Cypher 图谱探索",
+  query_sql_readonly: "台账明细下钻",
+  query_cypher_readonly: "跨项目关联追溯",
   get_source_evidence: "原始单据与凭据溯源",
   search_policy: "管理制度条款检索",
   render_analysis: "结构化图表与路径渲染",
-  deterministic_rules: "离线确定性规则引擎",
+  deterministic_rules: "规则口径核算",
 };
 
 const SKELETON_TOOLS = new Set([
@@ -86,7 +86,7 @@ export function refreshAIAssistantContext() {
   let questions = currentMode === "investigate" ? INVESTIGATE_QUICK_QUESTIONS : GLOBAL_QUICK_QUESTIONS;
   let hint =
     currentMode === "investigate"
-      ? "深度调查模式 · 自主组合确定性口径 + 只读 SQL + 只读 Cypher（最高 12 轮）"
+      ? "深度调查模式 · 自动组合核算口径、台账下钻与关联追溯"
       : "全局只读查询 · 所有数字可溯源";
 
   if (state.currentView === "detail" && state.selectedProjectId) {
@@ -94,7 +94,7 @@ export function refreshAIAssistantContext() {
     if (hit) {
       const name = hit.project.name;
       if (currentMode === "investigate") {
-        hint = `深度调查聚焦「${name}」· 支持跨表 SQL 与图谱溯源`;
+        hint = `深度调查聚焦「${name}」· 支持跨表与关联溯源`;
         questions = [
           `深度调查「${name}」为何成本变化或回款滞后？逐层核查流水、工时、变更与验收凭据`,
           `核查「${name}」近三个月成本构成与回款进度是否匹配，排查未入账或待核销差异`,
@@ -141,7 +141,7 @@ export function initAIAssistant() {
   scopeHintEl = document.getElementById("ai-assistant-scope-hint");
   quickBoxEl = quickBox;
 
-  if (!fab || !panel) return;
+  if (!panel) return;
 
   const history = [];
   let activeAbort = null;
@@ -155,8 +155,8 @@ export function initAIAssistant() {
   const renderWelcome = () => {
     const desc =
       currentMode === "investigate"
-        ? "已切换至<strong>深度调查模式</strong>。AI 将像经营分析师一样自主查阅数据字典、调用确定性口径引擎、执行受控只读 SQL/Cypher 并逐步展示调查过程与证据链。"
-        : "你好！我是<strong>经营问数助手</strong>（只读查询模式）。你可以直接询问项目超支、逾期回款、分包借款红线或分支机构对比，所有数字均来自后端确定性规则引擎。";
+        ? "已切换至<strong>深度调查模式</strong>。系统将结合核验口径与跨表台账自动排查异常原因，并附带可核验的证据链。"
+        : "你好！我是<strong>经营问数助手</strong>。你可以直接询问项目超支、逾期回款、分包借款或分支机构对比，所有结论均基于已核验台账数据。";
     msgBox.innerHTML = `
       <div class="ai-msg ai-msg-bot">
         <div class="md-body"><p>${desc}</p></div>
@@ -200,7 +200,7 @@ export function initAIAssistant() {
 
   const topbarOpenBtn = document.getElementById("btn-open-ai-assistant");
   const openProjTabBtn = document.getElementById("btn-ai-open-project-tab");
-  fab.addEventListener("click", () => toggle());
+  fab?.addEventListener("click", () => toggle());
   topbarOpenBtn?.addEventListener("click", () => toggle());
   openProjTabBtn?.addEventListener("click", () => {
     if (state.selectedProjectId) {
@@ -265,7 +265,7 @@ export function initAIAssistant() {
       if (history.length > 10) history.splice(0, history.length - 10);
 
       const isRuleMode = res.mode === "deterministic_rules";
-      const modeLabel = isRuleMode ? `确定性规则引擎` : `DeepSeek · ${esc(res.model)}`;
+      const modeLabel = isRuleMode ? `规则口径核算` : `AI 经营分析`;
       const modeCls = isRuleMode ? "badge-蓝" : "badge-ok";
       const latencyHtml = res.latency_ms > 0 ? `<span class="muted">${(res.latency_ms / 1000).toFixed(1)}s</span>` : "";
       const rawTools = res.tool_calls_used || [];
@@ -293,13 +293,14 @@ export function initAIAssistant() {
         ${toolsHtml}
         ${reasoningHtml}
         <div class="md-body">${renderMarkdown(res.content)}</div>
+        ${renderTokenUsageHtml(res.usage, { mode: res.mode || "", latencyMs: res.latency_ms || 0 })}
       `;
       bindInternalLinks(loadingEl);
     } catch (err) {
       loadingEl.innerHTML = `
         <div class="banner banner-red" style="margin:0;">
           <div>
-            <strong>AI 经营问数暂时不可用</strong>，请稍后重试或前往对应工作台查看确定性数据。
+            <strong>AI 经营问数暂时不可用</strong>，请稍后重试或前往对应页面查看台账数据。
             <details style="margin-top:6px; font-size:12px;"><summary style="cursor:pointer;">查看技术诊断信息</summary><div style="margin-top:4px; word-break:break-all;">${esc(err.message)}</div></details>
           </div>
         </div>`;
@@ -332,6 +333,7 @@ export function initAIAssistant() {
       <div class="hidden" data-inv-charts style="margin-top:8px;"></div>
       <div class="hidden" data-inv-verify style="margin-top:8px;"></div>
       <div class="hidden" data-inv-actions style="margin-top:8px; display:flex; gap:6px; flex-wrap:wrap;"></div>
+      <div data-inv-token-footer></div>
     `;
     msgBox.appendChild(botEl);
     msgBox.scrollTop = msgBox.scrollHeight;
@@ -346,6 +348,7 @@ export function initAIAssistant() {
     const chartsEl = botEl.querySelector("[data-inv-charts]");
     const verifyEl = botEl.querySelector("[data-inv-verify]");
     const actionsEl = botEl.querySelector("[data-inv-actions]");
+    const tokenFooterEl = botEl.querySelector("[data-inv-token-footer]");
 
     let fullContent = "";
     let fullReasoning = "";
@@ -396,7 +399,7 @@ export function initAIAssistant() {
           currentInvestigationId = ev.investigation_id || "";
           const isRule = ev.mode === "deterministic_rules";
           badgeEl.className = `badge ${isRule ? "badge-蓝" : "badge-ok"}`;
-          badgeEl.textContent = isRule ? "确定性规则引擎（离线）" : `深度调查 · ${ev.model || "DeepSeek"}`;
+          badgeEl.textContent = isRule ? "规则口径核算" : "深度调查";
           metaEl.textContent = `上限 ${ev.max_rounds || 12} 轮`;
           if (ev.offline_notice) {
             noticeEl.className = "banner banner-orange";
@@ -462,6 +465,13 @@ export function initAIAssistant() {
           const rnd = ev.rounds_used ? `${ev.rounds_used} 轮` : "";
           const lim = ev.early_stop_reason ? ` · 收敛(${ev.early_stop_reason})` : (ev.hit_round_limit ? " · 达轮次上限收敛" : "");
           metaEl.textContent = [rnd, sec].filter(Boolean).join(" · ") + lim;
+          if (tokenFooterEl) {
+            tokenFooterEl.innerHTML = renderTokenUsageHtml(ev.usage, {
+              mode: ev.mode || "",
+              latencyMs: ev.latency_ms || 0,
+              rounds: ev.rounds_used || 0,
+            });
+          }
 
           const charts = ev.charts || [];
           if (charts.length) {

@@ -4,10 +4,20 @@ from __future__ import annotations
 
 import json
 from datetime import date
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, TYPE_CHECKING
 
 from pmp.application.analytics_query import AnalyticsQuery
+
+if TYPE_CHECKING:
+    from pmp.application.data_governance import DataGovernanceCoordinator
 from pmp.domain.config import RISK_LIFECYCLE_STATUSES
+from pmp.domain.risk_semantics import (
+    TRACKING_STATUSES,
+    build_risk_case_semantics,
+    build_typed_forecast_summary,
+    infer_tracking_status,
+    normalize_objective_risk_status,
+)
 from pmp.domain.rules import RuleViolationError, _parse_date
 from pmp.infra.database import Database, now_iso
 from pmp.infra.repos.audit_repo import AuditRepo
@@ -47,9 +57,37 @@ def _fmt_impact(amount: float, days: int, risk_type: str = "") -> str:
 class RiskCaseService:
     """将分散的规则预警与流程倒挂沉淀为可跨期跟踪、分派、复核的经营问题对象。"""
 
-    def __init__(self, db: Database, queries: AnalyticsQuery) -> None:
+    def __init__(
+        self,
+        db: Database,
+        queries: AnalyticsQuery,
+        governance: Optional["DataGovernanceCoordinator"] = None,
+    ) -> None:
         self.db = db
         self.queries = queries
+        self.governance = governance
+
+    def _record_in_tx(
+        self,
+        conn: Any,
+        *,
+        project_id: Optional[int] = None,
+        project_ids: Optional[List[int]] = None,
+        reason: str = "",
+    ) -> None:
+        if self.governance is not None:
+            self.governance.record_in_tx(conn, project_id=project_id, project_ids=project_ids, reason=reason)
+        else:
+            self.db.bump_data_revision(reason=reason, conn=conn, project_id=project_id, project_ids=project_ids)
+
+    def _after_case_mutation(self, project_id: int, reason: str) -> None:
+        if self.governance is not None:
+            self.governance.after_commit(
+                project_id=project_id,
+                reason=reason,
+                reconcile_cases=False,
+                sync_graph=True,
+            )
 
     def sync_cases(self, project_id: Optional[int] = None) -> None:
         """从确定性规则引擎幂等同步活跃经营问题（按 project_id + business_key 去重）。"""
@@ -60,6 +98,7 @@ class RiskCaseService:
         )
         today = _today_str()
         ts = now_iso()
+        changed_pids: List[int] = []
 
         with self.db.transaction() as conn:
             for item in summaries:
@@ -76,7 +115,9 @@ class RiskCaseService:
                 candidates: List[Dict[str, Any]] = []
                 for f in findings:
                     fkey = str(f.get("finding_key") or "").strip()
-                    if not fkey or fkey.startswith("evidence:"):
+                    if not fkey or fkey.startswith(("evidence:", "gap:")):
+                        continue
+                    if f.get("risk_nature") == "口径归因提示":
                         continue
                     amt = float(f.get("impact_amount") or 0)
                     days = int(f.get("impact_metric_value") or 0) if f.get("risk_type") == "进度风险" else 0
@@ -138,7 +179,7 @@ class RiskCaseService:
                         ex_dict = dict(existing)
                         is_recurrence = (
                             ex_dict.get("case_status") == "已办结"
-                            and ex_dict.get("risk_status") == "经营风险已解除"
+                            and ex_dict.get("risk_status") in ("经营风险已解除", "风险已解除")
                         )
                         if is_recurrence:
                             next_rec_count = int(ex_dict.get("recurrence_count") or 0) + 1
@@ -203,6 +244,7 @@ class RiskCaseService:
                                 {"case_status": ex_dict.get("case_status"), "risk_status": ex_dict.get("risk_status")},
                                 {"case_status": "待核实", "risk_status": "经营风险仍存在", "recurrence_count": next_rec_count},
                             )
+                            changed_pids.append(pid)
                         else:
                             conn.execute(
                                 """
@@ -288,6 +330,9 @@ class RiskCaseService:
                         new_id = int(cur.lastrowid)
                         case_no = f"RC-{as_of[:4] or '2026'}-{new_id:04d}"
                         conn.execute("UPDATE risk_cases SET case_no = ? WHERE id = ?", (case_no, new_id))
+                        changed_pids.append(pid)
+            if changed_pids:
+                self._record_in_tx(conn, project_ids=sorted(set(changed_pids)), reason="同步实时风险诊断工单")
 
     @staticmethod
     def _row_to_dict(row: Any, today: str) -> Dict[str, Any]:
@@ -295,16 +340,21 @@ class RiskCaseService:
         due = str(d.get("due_date") or "").strip()
         is_overdue = bool(due and due < today and d.get("case_status") != "已办结")
         d["is_overdue"] = is_overdue
+        rc = d.get("review_conclusion") or ""
         if not d.get("risk_status"):
             if d.get("case_status") == "已办结":
-                rc = d.get("review_conclusion") or ""
                 d["risk_status"] = (
-                    "经授权接受风险" if rc == "授权接受"
-                    else "经确认属于误判" if rc == "更正误判"
-                    else "经营风险已解除"
+                    "经授权接受" if rc == "授权接受"
+                    else "风险已解除"
                 )
             else:
-                d["risk_status"] = "经营风险仍存在"
+                d["risk_status"] = "风险持续"
+        d["objective_risk_status"] = normalize_objective_risk_status(
+            d.get("risk_status"),
+            review_conclusion=rc,
+        )
+        d["tracking_status"] = infer_tracking_status(d)
+        d["semantics"] = build_risk_case_semantics(d)
         return d
 
     @staticmethod
@@ -547,8 +597,9 @@ class RiskCaseService:
         unassigned_only: bool = False,
         overdue_only: bool = False,
         as_of: Optional[date] = None,
+        sync: bool = False,
     ) -> Dict[str, Any]:
-        if as_of is None:
+        if sync and as_of is None:
             self.sync_cases(project_id=project_id)
         today = (as_of or date.today()).isoformat()
         sql = """
@@ -663,10 +714,19 @@ class RiskCaseService:
         detail = self.queries.get_project_detail(int(case["project_id"]))
         metrics = (detail or {}).get("metrics") or {}
         verification = self._verify_case_risk_fact(case, detail)
+        case["semantics"] = build_risk_case_semantics(case, detail=detail, verification=verification)
+        case["objective_risk_status"] = case["semantics"]["risk_status"]
+        typed_forecast = build_typed_forecast_summary(
+            case,
+            detail=detail,
+            forecast=(detail or {}).get("trend_forecast"),
+        )
         return {
             "case": case,
             "reviews": reviews,
             "verification": verification,
+            "semantics": case["semantics"],
+            "typed_forecast": typed_forecast,
             "project_snapshot": {
                 "contract_amount": metrics.get("contract_amount", 0),
                 "target_cost": metrics.get("target_cost", 0),
@@ -759,6 +819,8 @@ class RiskCaseService:
                 (new_id, operator, case_status, str(payload.get("action_plan") or title), ts),
             )
             AuditRepo.write(conn, pid, "RiskCase", new_id, "CREATE_RISK_CASE", operator, title, {}, {"case_no": case_no, "case_status": case_status})
+            self._record_in_tx(conn, project_id=pid, reason="人工新建风险工单")
+        self._after_case_mutation(pid, "人工新建风险工单")
         return self.get_case(new_id)
 
     def assign_case(self, case_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -779,11 +841,12 @@ class RiskCaseService:
             if not row:
                 raise KeyError(f"经营问题 ID {case_id} 不存在")
             before_status = row["case_status"]
+            # 严禁人工分派覆盖客观 risk_status，仅更新轻量跟进状态 tracking_status
             conn.execute(
                 """
                 UPDATE risk_cases
                 SET owner = ?, co_owner = ?, due_date = ?, deliverable = ?, action_plan = ?,
-                    case_status = '处理中', task_status = '处理中', risk_status = '整改处理中', updated_at = ?
+                    case_status = '处理中', task_status = '处理中', tracking_status = '跟进中', updated_at = ?
                 WHERE id = ?
                 """,
                 (owner, co_owner, due_date, deliverable, action_plan, ts, int(case_id)),
@@ -813,6 +876,9 @@ class RiskCaseService:
                 {"case_status": before_status, "owner": row["owner"]},
                 {"case_status": "处理中", "owner": owner, "due_date": due_date},
             )
+            pid = int(row["project_id"])
+            self._record_in_tx(conn, project_id=pid, reason="分派风险工单")
+        self._after_case_mutation(pid, "分派风险工单")
         return self.get_case(case_id)
 
     def add_note(self, case_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -822,9 +888,12 @@ class RiskCaseService:
         co_owner = str(payload.get("co_owner") or "").strip()
         due_date = str(payload.get("due_date") or "").strip()
         action_plan = str(payload.get("action_plan") or "").strip()
+        req_tracking = str(payload.get("tracking_status") or "").strip()
         operator = str(payload.get("operator") or "系统用户").strip()
-        if not note and not owner and not due_date and not action_plan:
-            raise ValueError("请填写跟进备忘或更新责任人/目标日期")
+        if req_tracking and req_tracking not in TRACKING_STATUSES:
+            raise ValueError(f"跟进状态无效，须为：{' / '.join(TRACKING_STATUSES)}")
+        if not note and not owner and not due_date and not action_plan and not req_tracking:
+            raise ValueError("请填写跟进备忘或更新跟进状态/责任人/目标日期")
         ts = now_iso()
 
         with self.db.transaction() as conn:
@@ -837,20 +906,29 @@ class RiskCaseService:
             next_due = due_date if "due_date" in payload else (row["due_date"] or "")
             next_plan = action_plan if action_plan else (row["action_plan"] or "")
             next_evidence = note if note else (row["evidence_note"] or "")
-            if before_status == "待核实" and (next_owner or note):
+            if req_tracking:
+                next_tracking = req_tracking
+            elif action_plan or note:
+                next_tracking = "已记录措施"
+            elif next_owner:
+                next_tracking = "跟进中"
+            else:
+                next_tracking = infer_tracking_status(dict(row))
+            if before_status == "待核实" and (next_owner or note or req_tracking in ("跟进中", "已记录措施")):
                 after_status = "处理中"
                 next_task_status = "处理中"
             else:
                 after_status = before_status
                 next_task_status = row["task_status"] or "处理中"
+            # 严格保持客观 risk_status 不受人工跟进动作影响
             conn.execute(
                 """
                 UPDATE risk_cases
                 SET owner = ?, co_owner = ?, due_date = ?, action_plan = ?, evidence_note = ?,
-                    case_status = ?, task_status = ?, updated_at = ?
+                    case_status = ?, task_status = ?, tracking_status = ?, updated_at = ?
                 WHERE id = ?
                 """,
-                (next_owner, next_co_owner, next_due, next_plan, next_evidence, after_status, next_task_status, ts, int(case_id)),
+                (next_owner, next_co_owner, next_due, next_plan, next_evidence, after_status, next_task_status, next_tracking, ts, int(case_id)),
             )
             parts = []
             if note:
@@ -878,6 +956,9 @@ class RiskCaseService:
                 {"case_status": before_status, "owner": row["owner"], "due_date": row["due_date"]},
                 {"case_status": after_status, "owner": next_owner, "due_date": next_due},
             )
+            pid = int(row["project_id"])
+            self._record_in_tx(conn, project_id=pid, reason="更新工单跟进备忘")
+        self._after_case_mutation(pid, "更新工单跟进备忘")
         return self.get_case(case_id)
 
     def submit_review(self, case_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -895,10 +976,11 @@ class RiskCaseService:
             if row["case_status"] == "已办结":
                 raise ValueError("该问题已办结，无需重复提交复核")
             before_status = row["case_status"]
+            # 提交复核仅更新人工跟进状态，不改写客观 risk_status
             conn.execute(
                 """
                 UPDATE risk_cases
-                SET task_status = '已完成', case_status = '待复核', risk_status = '待独立复核', evidence_note = ?, updated_at = ?
+                SET task_status = '已完成', case_status = '待复核', tracking_status = '已记录措施', evidence_note = ?, updated_at = ?
                 WHERE id = ?
                 """,
                 (evidence_note, ts, int(case_id)),
@@ -921,6 +1003,9 @@ class RiskCaseService:
                 {"case_status": before_status, "task_status": row["task_status"]},
                 {"case_status": "待复核", "task_status": "已完成"},
             )
+            pid = int(row["project_id"])
+            self._record_in_tx(conn, project_id=pid, reason="提交工单复核")
+        self._after_case_mutation(pid, "提交工单复核")
         return self.get_case(case_id)
 
     def review_case(self, case_id: int, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -1055,4 +1140,209 @@ class RiskCaseService:
                     "residual_impact_amount": residual_amt,
                 },
             )
+            pid = int(case_dict["project_id"])
+            self._record_in_tx(conn, project_id=pid, reason=f"复核裁定：{result}")
+        self._after_case_mutation(pid, f"复核裁定：{result}")
         return self.get_case(case_id)
+
+    def reconcile_after_data_update(
+        self,
+        project_ids: Optional[List[int]] = None,
+        operator: str = "规则引擎",
+    ) -> Dict[str, Any]:
+        """数据更新后触发规则重算与客观风险复核，自动解除已消除风险并生成结构化复核回执。"""
+        scoped_pids = sorted({int(pid) for pid in (project_ids or []) if pid is not None})
+        ts = now_iso()
+
+        with self.db.read_session() as conn:
+            if scoped_pids:
+                ph = ",".join("?" for _ in scoped_pids)
+                before_rows = conn.execute(
+                    f"SELECT id, case_no, project_id, business_key, title, category, alert_level, case_status, risk_status, residual_impact_amount, recurrence_count FROM risk_cases WHERE project_id IN ({ph})",
+                    tuple(scoped_pids),
+                ).fetchall()
+            else:
+                before_rows = conn.execute(
+                    "SELECT id, case_no, project_id, business_key, title, category, alert_level, case_status, risk_status, residual_impact_amount, recurrence_count FROM risk_cases"
+                ).fetchall()
+        before_map = {int(r["id"]): dict(r) for r in before_rows}
+
+        if scoped_pids:
+            for pid in scoped_pids:
+                self.sync_cases(project_id=pid)
+        else:
+            self.sync_cases(project_id=None)
+
+        with self.db.read_session() as conn:
+            if scoped_pids:
+                ph = ",".join("?" for _ in scoped_pids)
+                after_rows = conn.execute(
+                    f"SELECT rc.*, p.name AS project_name FROM risk_cases rc JOIN projects p ON p.id = rc.project_id WHERE rc.project_id IN ({ph})",
+                    tuple(scoped_pids),
+                ).fetchall()
+            else:
+                after_rows = conn.execute(
+                    "SELECT rc.*, p.name AS project_name FROM risk_cases rc JOIN projects p ON p.id = rc.project_id"
+                ).fetchall()
+
+        detail_cache: Dict[int, Dict[str, Any]] = {}
+        reconcile_changed_pids: List[int] = []
+        cleared_cases: List[Dict[str, Any]] = []
+        worsened_cases: List[Dict[str, Any]] = []
+        mitigated_cases: List[Dict[str, Any]] = []
+        new_cases: List[Dict[str, Any]] = []
+        reopened_cases: List[Dict[str, Any]] = []
+
+        with self.db.transaction() as conn:
+            for row in after_rows:
+                c = dict(row)
+                cid = int(c["id"])
+                pid = int(c["project_id"])
+                prev = before_map.get(cid)
+
+                if prev is None:
+                    new_cases.append({
+                        "case_id": cid,
+                        "case_no": c.get("case_no") or "",
+                        "project_id": pid,
+                        "project_name": c.get("project_name") or "",
+                        "title": c.get("title") or "",
+                        "category": c.get("category") or "",
+                        "alert_level": c.get("alert_level") or "",
+                        "impact_label": c.get("impact_label") or "",
+                    })
+                    continue
+
+                if int(c.get("recurrence_count") or 0) > int(prev.get("recurrence_count") or 0):
+                    reopened_cases.append({
+                        "case_id": cid,
+                        "case_no": c.get("case_no") or "",
+                        "project_id": pid,
+                        "project_name": c.get("project_name") or "",
+                        "title": c.get("title") or "",
+                        "recurrence_count": int(c.get("recurrence_count") or 0),
+                    })
+                    continue
+
+                if c.get("risk_status") in ("经授权接受", "经授权接受风险", "经确认属于误判"):
+                    continue
+                if c.get("case_status") == "已办结":
+                    continue
+                if c.get("rule_family") in ("manual", "promoted_finding"):
+                    continue
+
+                if pid not in detail_cache:
+                    detail_cache[pid] = self.queries.get_project_detail(pid)
+                verification = self._verify_case_risk_fact(c, detail_cache[pid])
+                prev_amt = float(prev.get("residual_impact_amount") or 0.0)
+                curr_amt = float(verification.get("residual_amount") or 0.0)
+
+                if not verification.get("still_exists"):
+                    conn.execute(
+                        """
+                        UPDATE risk_cases
+                        SET case_status = '已办结', risk_status = '风险已解除',
+                            residual_impact_amount = 0, residual_impact_days = 0,
+                            residual_summary = ?, verification_detail_json = ?,
+                            review_conclusion = '数据更新自动解除', updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            str(verification.get("summary") or "最新业务数据核验显示原风险已消除。"),
+                            json.dumps(verification, ensure_ascii=False),
+                            ts,
+                            cid,
+                        ),
+                    )
+                    conn.execute(
+                        """
+                        INSERT INTO case_reviews (case_id, action, reviewer, before_status, after_status, metric_snapshot_json, evidence_ref, comment, created_at)
+                        VALUES (?, '数据复核解除', '规则引擎', ?, '已办结', ?, ?, ?, ?)
+                        """,
+                        (
+                            cid,
+                            c.get("case_status") or "待核实",
+                            json.dumps(verification, ensure_ascii=False),
+                            f"data_update:{operator}",
+                            str(verification.get("summary") or "最新业务数据核验显示风险已消除，系统自动解除风险。"),
+                            ts,
+                        ),
+                    )
+                    AuditRepo.write(
+                        conn,
+                        pid,
+                        "RiskCase",
+                        cid,
+                        "AUTO_CLEAR_RISK_CASE",
+                        "规则引擎",
+                        str(verification.get("summary") or "数据更新自动解除风险"),
+                        {"case_status": c.get("case_status"), "risk_status": c.get("risk_status")},
+                        {"case_status": "已办结", "risk_status": "风险已解除"},
+                    )
+                    reconcile_changed_pids.append(pid)
+                    cleared_cases.append({
+                        "case_id": cid,
+                        "case_no": c.get("case_no") or "",
+                        "project_id": pid,
+                        "project_name": c.get("project_name") or "",
+                        "title": c.get("title") or "",
+                        "summary": str(verification.get("summary") or ""),
+                    })
+                else:
+                    next_obj_status = "风险持续"
+                    if curr_amt > prev_amt + 0.01:
+                        next_obj_status = "风险恶化"
+                        worsened_cases.append({
+                            "case_id": cid,
+                            "case_no": c.get("case_no") or "",
+                            "project_id": pid,
+                            "project_name": c.get("project_name") or "",
+                            "title": c.get("title") or "",
+                            "delta_amount": round(curr_amt - prev_amt, 2),
+                        })
+                    elif prev_amt > curr_amt + 0.01:
+                        next_obj_status = "风险缓解"
+                        mitigated_cases.append({
+                            "case_id": cid,
+                            "case_no": c.get("case_no") or "",
+                            "project_id": pid,
+                            "project_name": c.get("project_name") or "",
+                            "title": c.get("title") or "",
+                            "delta_amount": round(curr_amt - prev_amt, 2),
+                        })
+                    if next_obj_status != prev.get("risk_status") or abs(curr_amt - prev_amt) > 0.01:
+                        reconcile_changed_pids.append(pid)
+                    conn.execute(
+                        """
+                        UPDATE risk_cases
+                        SET risk_status = ?, residual_impact_amount = ?, residual_impact_days = ?,
+                            residual_summary = ?, verification_detail_json = ?, updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            next_obj_status,
+                            curr_amt,
+                            int(verification.get("residual_days") or 0),
+                            str(verification.get("summary") or ""),
+                            json.dumps(verification, ensure_ascii=False),
+                            ts,
+                            cid,
+                        ),
+                    )
+            if reconcile_changed_pids:
+                self._record_in_tx(conn, project_ids=sorted(set(reconcile_changed_pids)), reason="数据更新后自动复核工单")
+
+        return {
+            "reconciled_at": ts,
+            "project_ids": scoped_pids,
+            "cleared_count": len(cleared_cases),
+            "worsened_count": len(worsened_cases),
+            "mitigated_count": len(mitigated_cases),
+            "new_count": len(new_cases),
+            "reopened_count": len(reopened_cases),
+            "cleared_cases": cleared_cases,
+            "worsened_cases": worsened_cases,
+            "mitigated_cases": mitigated_cases,
+            "new_cases": new_cases,
+            "reopened_cases": reopened_cases,
+        }

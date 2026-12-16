@@ -260,19 +260,29 @@ class CoreAnalyticsMixin:
             as_of=ref_date,
             original_planned_duration_days=orig_bl.planned_duration_days if orig_bl else None,
         )
-        cost_eval = evaluate_cost_and_margin(
-            project,
-            baseline,
-            ledgers,
-            as_of=ref_date,
-            original_baseline=orig_bl, settlement=settlement,
-        )
         contract_numbers = {c.id: c.contract_no for c in contracts if c.contract_type in ("主合同", "补充协议")}
         active_income_sum = round(
             sum(float(c.amount or 0.0) for c in contracts if c.contract_type in ("主合同", "补充协议") and c.status != "已终止"),
             2,
         )
         eff_contract_amt = active_income_sum if active_income_sum > 0 else float(project.contract_amount or 0.0)
+        contract_amount_conflict: Optional[Dict[str, Any]] = None
+        if active_income_sum > 0 and float(project.contract_amount or 0.0) > 0 and abs(float(project.contract_amount) - active_income_sum) > 0.01:
+            contract_amount_conflict = {
+                "project_table_amount": round(float(project.contract_amount), 2),
+                "active_contracts_sum": active_income_sum,
+                "effective_amount": eff_contract_amt,
+                "message": f"项目主表合同额(¥{float(project.contract_amount):,.2f})与生效主合同及补充协议之和(¥{active_income_sum:,.2f})不一致，已统一按合同台账之和计算。",
+            }
+        cost_eval = evaluate_cost_and_margin(
+            project,
+            baseline,
+            ledgers,
+            as_of=ref_date,
+            original_baseline=orig_bl, settlement=settlement,
+            contract_amount_override=eff_contract_amt,
+            contract_amount_conflict=contract_amount_conflict,
+        )
         receivable_eval = evaluate_receivable_overdue(
             baseline, ledgers, as_of=ref_date,
             milestones=schedule_eval.get("milestones"), evidences=evidences, contract_numbers=contract_numbers,
@@ -328,6 +338,13 @@ class CoreAnalyticsMixin:
         data_gaps = collect_data_gaps(
             project, baseline, cost_eval, schedule_eval, receivable_eval, as_of=ref_date
         )
+        if contract_amount_conflict:
+            data_gaps.append({
+                "gap_key": "contract_amount_conflict",
+                "title": "项目主表合同额与合同台账合计不一致",
+                "impact": contract_amount_conflict["message"],
+                "severity": "高",
+            })
         findings = build_structured_findings(
             project, baseline, orig_bl, scoped_ledgers, cost_eval, schedule_eval, receivable_eval, quality_eval,
             source_summary=source_summary, process_eval=process_eval,

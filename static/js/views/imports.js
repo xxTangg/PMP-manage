@@ -4,7 +4,6 @@ import { alertBadge, api, esc, getOperator, refreshProjectsCache, toast } from "
 import { state } from "../state.js?v=3.9.0-pmap";
 import { mountSheetEditor } from "../sheet_editor.js?v=3.9.0-pmap";
 import { renderTimesheetView } from "./timesheet.js?v=3.9.0-pmap";
-import { renderGovernanceView } from "./governance.js?v=3.9.0-pmap";
 
 const ROLE_LABELS = {
   project_summary: "项目经营总表",
@@ -176,6 +175,23 @@ async function ensureOnlineGridInitialized() {
   }
 }
 
+function fmtGapText(g) {
+  if (typeof g === "string") return g;
+  if (!g || typeof g !== "object") return String(g || "");
+  const head = g.field || g.title || g.gap_key || "";
+  const body = g.reason || g.message || g.detail || "";
+  return head && body ? `${head}：${body}` : (head || body || "数据待补");
+}
+
+function fmtGapShort(g) {
+  if (typeof g === "string") {
+    const idx = g.indexOf("：");
+    return idx > 0 && idx <= 16 ? g.slice(0, idx) : (g.length > 22 ? g.slice(0, 22) + "…" : g);
+  }
+  if (!g || typeof g !== "object") return "数据待补";
+  return g.field || g.title || g.gap_key || "数据待补";
+}
+
 function buildSingleProjectOverviewHtml(detail) {
   const p = detail.project;
   const m = detail.metrics || {};
@@ -330,8 +346,8 @@ function buildSingleProjectOverviewHtml(detail) {
       <section class="data-panel">
         <div class="data-panel-header">
           <div>
-            <div class="data-panel-title">一、经营台账与结构化主数据（主入口：数据中心）</div>
-            <div class="data-panel-caption">支持全套 9 表在线粘贴/改表与 Excel 批量导入；系统规则体检、归因树与 AI 研判均汇总读取下列台账</div>
+            <div class="data-panel-title">一、权威业务事实台账（SQLite 唯一事实源 · 10 类）</div>
+            <div class="data-panel-caption">修改权威台账将自动重算毛利率/EAC/逾期督办、刷新风险诊断并同步 Neo4j 图谱；汇总指标与风险结论均为只读派生，禁止人工覆写。</div>
           </div>
           <button type="button" class="btn btn-primary btn-sm" data-ov-grid-sheet="项目经营总表">在线编表（载入全套 9 表）</button>
         </div>
@@ -361,8 +377,8 @@ function buildSingleProjectOverviewHtml(detail) {
       <section class="data-panel">
         <div class="data-panel-header">
           <div>
-            <div class="data-panel-title">二、业务过程、审批与文本留痕（主入口：项目工作区）</div>
-            <div class="data-panel-caption">涉及流程凭据核验、审批状态流转、会议纪要线索与决算评审，数据中心仅盘点齐备度并直达对应页签</div>
+            <div class="data-panel-title">二、过程佐证、审批与文本留痕（4 类 · 过程佐证数据）</div>
+            <div class="data-panel-caption">用于流程合规校验、阶段验收依据与审计留痕，与只读派生指标严格分离。</div>
           </div>
         </div>
         <div class="panel-body">
@@ -393,7 +409,7 @@ function buildSingleProjectOverviewHtml(detail) {
           </div>
           <div class="panel-body">
             <ul class="detail-list" style="margin:0;">
-              ${gaps.map((g) => `<li>${esc(g)}</li>`).join("")}
+              ${gaps.map((g) => `<li>${esc(fmtGapText(g))}</li>`).join("")}
             </ul>
           </div>
         </section>
@@ -409,17 +425,14 @@ function buildPortfolioOverviewHtml(projects) {
   return `
     <div class="page-stack">
       <div class="kpi-grid kpi-grid-flush">
-        <div class="kpi-card"><span class="kpi-label">在管项目总数</span><strong class="kpi-value">${total}</strong><span class="kpi-sub">已纳入数据中心盘点</span></div>
-        <div class="kpi-card"><span class="kpi-label">可完整评估项目</span><strong class="kpi-value">${assessedProjs}</strong><span class="kpi-sub">核心四表齐备可算预警</span></div>
-        <div class="kpi-card"><span class="kpi-label">存在数据缺口项目</span><strong class="kpi-value ${gapProjs > 0 ? "text-orange" : ""}">${gapProjs}</strong><span class="kpi-sub">可在右侧一键看全景或在线补数</span></div>
+        <div class="kpi-card"><span class="kpi-label">在管项目总数</span><strong class="kpi-value">${total}</strong></div>
+        <div class="kpi-card"><span class="kpi-label">可完整评估项目</span><strong class="kpi-value">${assessedProjs}</strong></div>
+        <div class="kpi-card"><span class="kpi-label">存在数据缺口项目</span><strong class="kpi-value ${gapProjs > 0 ? "text-orange" : ""}">${gapProjs}</strong></div>
       </div>
 
       <section class="data-panel">
         <div class="data-panel-header">
-          <div>
-            <div class="data-panel-title">全公司项目数据齐备度台账</div>
-            <div class="data-panel-caption">选择具体项目查看 14 类数据资产全景（9 表经营台账 + 工时 + 4 类过程留痕），或直接进入在线改表</div>
-          </div>
+          <div class="data-panel-title">全公司项目数据齐备度台账</div>
         </div>
         <div class="table-wrap">
           <table class="data-table">
@@ -428,7 +441,7 @@ function buildPortfolioOverviewHtml(projects) {
                 <th>项目名称 / 编号</th>
                 <th>预警等级</th>
                 <th>数据截止日</th>
-                <th>数据完整度 / 缺口提示</th>
+                <th>数据完整度 / 缺口项</th>
                 <th class="col-actions">数据维护操作</th>
               </tr>
             </thead>
@@ -438,11 +451,13 @@ function buildPortfolioOverviewHtml(projects) {
                   const p = item.project;
                   const m = item.metrics || {};
                   const gaps = item.data_gaps || [];
+                  const fullGapTip = gaps.map(fmtGapText).join("；");
+                  const shortGapText = gaps.map(fmtGapShort).join("、");
                   return `<tr>
                     <td><strong>${esc(p.name)}</strong><div class="muted">${esc(p.project_code || "待编号")} · ${esc(p.project_manager || "—")} · ${esc(p.status)}</div></td>
                     <td>${alertBadge(m.overall_alert_level)}</td>
                     <td class="num">${esc(m.as_of_date || "—")}</td>
-                    <td>${gaps.length ? `<span class="badge badge-黄">缺 ${gaps.length} 项</span> <span class="muted" style="font-size:12px;">${esc(gaps.slice(0, 2).join("；"))}</span>` : `<span class="badge badge-ok">核心齐备</span>`}</td>
+                    <td title="${esc(fullGapTip)}">${gaps.length ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><span class="badge badge-黄">缺 ${gaps.length} 项</span><span style="color:var(--text-secondary);font-size:12.5px;">${esc(shortGapText)}</span></div>` : `<span class="badge badge-ok">核心齐备</span>`}</td>
                     <td>
                       <div class="row-actions">
                         <button type="button" class="btn btn-secondary btn-sm" data-ov-pick-proj="${p.id}">看数据全景</button>
@@ -464,18 +479,18 @@ export async function renderImportsView(switchView) {
   if (!state.projectsCache.length) {
     await refreshProjectsCache().catch(() => {});
   }
-  const activeMode = state.importsSubTab || inputMode || "overview";
+  const validModes = new Set(["overview", "grid", "upload", "timesheet"]);
+  const activeMode = validModes.has(state.importsSubTab) ? state.importsSubTab : (validModes.has(inputMode) ? inputMode : "overview");
   inputMode = activeMode;
   if (state.importTargetProject) {
     overviewProjectId = state.importTargetProject.id;
   }
 
-  const [batchesRes, overviewDetail, graphConsistency] = await Promise.all([
+  const [batchesRes, overviewDetail] = await Promise.all([
     activeMode === "timesheet" || activeMode === "overview" ? Promise.resolve({ items: [] }) : api("/api/imports/batches"),
     activeMode === "overview" && overviewProjectId
       ? api(`/api/projects/${overviewProjectId}`).catch(() => null)
       : Promise.resolve(null),
-    api("/api/graph/consistency").catch(() => null),
   ]);
   if (activeMode === "grid") {
     await ensureOnlineGridInitialized();
@@ -483,15 +498,6 @@ export async function renderImportsView(switchView) {
 
   const batches = batchesRes.items || [];
   const el = document.getElementById("view-imports");
-  const syncState = graphConsistency?.sync_state || "unknown";
-  const syncBadgeCls = syncState === "synced" ? "badge-ok" : (syncState === "sync_failed" ? "badge-红" : "badge-黄");
-  const syncLabelMap = { synced: "已一致", pending_sync: "待同步", syncing: "同步中", sync_failed: "同步失败", offline: "图谱未连通" };
-  const syncLabel = syncLabelMap[syncState] || syncState;
-  const srcRev = graphConsistency?.source_version?.data_revision ?? "—";
-  const graphRev = graphConsistency?.graph_version?.data_revision ?? "—";
-  const lastSyncAt = graphConsistency?.last_success_sync_at || "—";
-  const syncDiffs = graphConsistency?.diffs || [];
-  const syncErr = graphConsistency?.last_sync_error || "";
 
   el.innerHTML = `
     <div class="page-stack">
@@ -501,38 +507,15 @@ export async function renderImportsView(switchView) {
           <button type="button" class="seg-tab ${activeMode === "grid" ? "active" : ""}" role="tab" aria-selected="${activeMode === "grid"}" data-import-mode="grid">在线粘贴 / 改表</button>
           <button type="button" class="seg-tab ${activeMode === "upload" ? "active" : ""}" role="tab" aria-selected="${activeMode === "upload"}" data-import-mode="upload">批量上传 .xlsx / .csv</button>
           <button type="button" class="seg-tab ${activeMode === "timesheet" ? "active" : ""}" role="tab" aria-selected="${activeMode === "timesheet"}" data-import-mode="timesheet">工时补录与归集</button>
-          <button type="button" class="seg-tab ${activeMode === "knowledge" ? "active" : ""}" role="tab" aria-selected="${activeMode === "knowledge"}" data-import-mode="knowledge">业务知识与口径</button>
-          <button type="button" class="seg-tab ${activeMode === "proactive_config" ? "active" : ""}" role="tab" aria-selected="${activeMode === "proactive_config"}" data-import-mode="proactive_config">主动任务配置</button>
         </div>
-        ${!["timesheet", "knowledge", "proactive_config"].includes(activeMode) ? `<a class="btn btn-secondary btn-sm" href="/api/imports/template?scope=full" download>下载全套模板 (9表)</a>` : ""}
+        ${activeMode !== "timesheet" ? `<a class="btn btn-secondary btn-sm" href="/api/imports/template?scope=full" download>下载全套模板 (9表)</a>` : ""}
       </div>
 
-      ${graphConsistency ? `
-      <div class="meta-strip" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
-        <span>
-          <strong>知识图谱同步状态：</strong>
-          <span class="badge ${syncBadgeCls}">${esc(syncLabel)}</span>
-          <span class="muted" style="margin-left:8px;">源库版本 v${esc(srcRev)} · 图谱版本 v${esc(graphRev)} · 最近成功同步：${esc(lastSyncAt)}</span>
-          ${syncDiffs.length ? `<span class="text-orange" style="margin-left:8px;">差异：${esc(syncDiffs.slice(0, 2).join("；"))}</span>` : ""}
-          ${syncErr ? `<span class="text-orange" style="margin-left:8px;">异常：${esc(syncErr)}</span>` : ""}
-        </span>
-        <button type="button" class="btn btn-secondary btn-sm" id="btn-dc-resync-graph">重新同步图谱</button>
-      </div>
-      ` : ""}
-
-      ${activeMode === "timesheet" ? `<div id="imports-timesheet-host"></div>` : activeMode === "knowledge" ? `<div id="imports-knowledge-host"></div>` : activeMode === "proactive_config" ? `<div id="imports-proactive-cfg-host"></div>` : `
-      <div class="meta-strip">
-        <span>权责分工：<strong>数据中心</strong>负责全部经营台账的批量导入、模板下载、在线改表与完整度盘点；<strong>审批流转、凭据核验、风险整改与决算评审</strong>请进入对应项目工作区操作。</span>
-        <span>安全提示：请仅录入脱敏经营数据，严禁上传盖章扫描件。</span>
-      </div>
-
+      ${activeMode === "timesheet" ? `<div id="imports-timesheet-host"></div>` : `
       ${activeMode === "overview" ? `
         <section class="data-panel" aria-label="项目数据全景筛选">
           <div class="data-panel-header">
-            <div>
-              <div class="data-panel-title">项目数据资产全景盘点</div>
-              <div class="data-panel-caption">看清单个项目当前到底已录哪些台账、还缺哪些表，以及每类数据的主入口在哪里</div>
-            </div>
+            <div class="data-panel-title">项目数据资产全景盘点</div>
             <div class="panel-actions">
               <select id="sel-overview-proj">
                 <option value="">— 全公司项目数据完整度总览 —</option>
@@ -555,9 +538,10 @@ export async function renderImportsView(switchView) {
       <section class="data-panel" aria-label="数据接入工作台">
         <div class="data-panel-header">
           <div>
-            <div class="data-panel-title">${activeMode === "grid" ? "在线粘贴与全表编辑（支持核心 4 表 / 全套 9 表）" : "批量上传 Excel / CSV 文件"}</div>
-            <div class="data-panel-caption">${activeMode === "grid" ? "支持从 Excel / WPS / 飞书直接 Ctrl+C → Ctrl+V 粘贴一整块数据，或载入已有项目在线微调；未填写的空白扩展表提交时会自动忽略" : "上传现有经营台账，系统自动识别 11 类制度工作表与字段口径并支持原地纠错"}</div>
+            <div class="data-panel-title">${activeMode === "grid" ? "在线粘贴与全表编辑（核心 4 表 / 全套 9 表）" : "批量上传 Excel / CSV 文件"}</div>
+            <div class="data-panel-caption">影响范围提示：变更合同/预算/流水/回款/ETC 后，系统将统一经数据治理层重算经营指标、对账风险工单、生成历史快照并同步关联图谱。</div>
           </div>
+          ${activeMode === "upload" ? `<span class="muted">仅上传脱敏经营数据，严禁上传盖章扫描件</span>` : ""}
         </div>
 
         ${activeMode === "grid" ? `
@@ -629,24 +613,6 @@ export async function renderImportsView(switchView) {
     </div>
   `;
 
-  // 图谱受控重同步
-  const btnResyncGraph = el.querySelector("#btn-dc-resync-graph");
-  if (btnResyncGraph) {
-    btnResyncGraph.addEventListener("click", async () => {
-      btnResyncGraph.disabled = true;
-      btnResyncGraph.textContent = "同步中...";
-      try {
-        await api("/api/graph/sync", { method: "POST", body: JSON.stringify({}) });
-        toast("已触发知识图谱同步并刷新一致性状态");
-        await renderImportsView(switchView);
-      } catch (err) {
-        toast("图谱同步失败：" + err.message, "err");
-        btnResyncGraph.disabled = false;
-        btnResyncGraph.textContent = "重新同步图谱";
-      }
-    });
-  }
-
   // 模式切换
   el.querySelectorAll("[data-import-mode]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -661,90 +627,6 @@ export async function renderImportsView(switchView) {
   if (activeMode === "timesheet") {
     onlineEditorHandle = null;
     await renderTimesheetView(document.getElementById("imports-timesheet-host"), switchView);
-    return;
-  }
-
-  if (activeMode === "knowledge") {
-    onlineEditorHandle = null;
-    const host = document.getElementById("imports-knowledge-host");
-    const origGov = document.getElementById("view-governance");
-    if (host && origGov) {
-      await renderGovernanceView(switchView);
-      host.innerHTML = origGov.innerHTML;
-    }
-    return;
-  }
-
-  if (activeMode === "proactive_config") {
-    onlineEditorHandle = null;
-    const host = document.getElementById("imports-proactive-cfg-host");
-    if (host) {
-      host.innerHTML = `<div class="muted" style="padding:14px;">正在加载主动任务配置…</div>`;
-      try {
-        const cfg = await api("/api/ai/proactive/config");
-        host.innerHTML = `
-          <section class="data-panel">
-            <div class="data-panel-header">
-              <div>
-                <div class="data-panel-title">AI 主动经营巡检任务配置</div>
-                <div class="data-panel-caption">配置定时扫描间隔、导入后自动触发策略与手动巡检</div>
-              </div>
-              <button type="button" class="btn btn-primary btn-sm" id="btn-dc-run-proactive">立即执行一次巡检</button>
-            </div>
-            <form id="form-dc-proactive-cfg" class="panel-body">
-              <div class="form-grid">
-                <div class="form-field">
-                  <label><input type="checkbox" name="enabled" ${cfg.enabled !== false ? "checked" : ""} /> 启用主动巡检</label>
-                </div>
-                <div class="form-field">
-                  <label>定时巡检间隔（分钟）</label>
-                  <input type="number" name="interval_minutes" min="5" max="1440" value="${esc(cfg.interval_minutes ?? 60)}" />
-                </div>
-                <div class="form-field">
-                  <label><input type="checkbox" name="trigger_on_import" ${cfg.trigger_on_import !== false ? "checked" : ""} /> 数据导入完成后自动巡检</label>
-                </div>
-              </div>
-              <div style="margin-top:12px;">
-                <button type="submit" class="btn btn-primary btn-sm">保存配置</button>
-              </div>
-            </form>
-          </section>
-        `;
-        host.querySelector("#form-dc-proactive-cfg")?.addEventListener("submit", async (ev) => {
-          ev.preventDefault();
-          const fd = new FormData(ev.currentTarget);
-          try {
-            await api("/api/ai/proactive/config", {
-              method: "PUT",
-              body: JSON.stringify({
-                enabled: fd.has("enabled"),
-                interval_minutes: Number(fd.get("interval_minutes") || 60),
-                trigger_on_import: fd.has("trigger_on_import"),
-              }),
-            });
-            toast("主动任务配置已保存");
-          } catch (err) {
-            toast("保存失败：" + err.message, "err");
-          }
-        });
-        host.querySelector("#btn-dc-run-proactive")?.addEventListener("click", async (ev) => {
-          const b = ev.currentTarget;
-          b.disabled = true;
-          b.textContent = "巡检中…";
-          try {
-            await api("/api/ai/proactive/run", { method: "POST", body: JSON.stringify({}) });
-            toast("主动经营巡检已完成");
-          } catch (err) {
-            toast("巡检失败：" + err.message, "err");
-          } finally {
-            b.disabled = false;
-            b.textContent = "立即执行一次巡检";
-          }
-        });
-      } catch (err) {
-        host.innerHTML = `<div class="banner banner-red">加载主动任务配置失败：${esc(err.message)}</div>`;
-      }
-    }
     return;
   }
 
@@ -1231,8 +1113,9 @@ function renderDraftConfirmCard(draft) {
           ${(() => {
             const rolesSet = new Set(draft.sheets.map((x) => x.role));
             const derivedHints = {
-              actual_cost: rolesSet.has("budget_cost") ? "可由「成本预算与实际」推导" : "",
-              received_amount: rolesSet.has("payment_plan") ? "可由「回款计划与实收」推导" : "",
+              actual_cost: rolesSet.has("budget_cost") || rolesSet.has("ledger") ? "只读派生汇总：由分科目成本/流水自动汇总，不建议手工覆写" : "",
+              received_amount: rolesSet.has("payment_plan") || rolesSet.has("ledger") ? "只读派生汇总：由回款计划与流水自动汇总，不建议手工覆写" : "",
+              contract_amount: rolesSet.has("contracts") ? "只读派生汇总：由「合同与补充协议」主合同+补充协议自动汇总" : "",
             };
             return draft.sheets.map((s, idx) => {
               const periodFields = s.role === "cost_plan"
@@ -1324,12 +1207,29 @@ function renderDraftConfirmCard(draft) {
 }
 
 function renderImportResultCard(res) {
+  const rec = res.risk_reconciliation || null;
   return `
     <section class="data-panel data-panel-success" aria-label="导入完成结果">
       <div class="data-panel-header">
         <div class="data-panel-title">导入完成（批次 #${res.import_batch_id} · 截止 ${esc(res.data_as_of)}）</div>
         <span class="badge badge-ok">新建 ${res.created_count} / 更新 ${res.updated_count} · ${esc(res.data_source_trust)}</span>
       </div>
+      ${rec ? `
+        <div class="panel-body" style="padding-bottom:8px;">
+          <div class="banner banner-blue" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div>
+              <strong>风险自动复核回执：</strong>
+              已自动解除 <strong>${rec.cleared_count || 0}</strong> 项 ·
+              恶化 <strong>${rec.worsened_count || 0}</strong> 项 ·
+              缓解 <strong>${rec.mitigated_count || 0}</strong> 项 ·
+              新增 <strong>${rec.new_count || 0}</strong> 项 ·
+              复发重开 <strong>${rec.reopened_count || 0}</strong> 项
+              ${rec.retracted_findings_count ? `· 自动撤回 AI 线索 <strong>${rec.retracted_findings_count}</strong> 项` : ""}
+            </div>
+            <a class="btn btn-secondary btn-sm" href="#/cases">前往风险诊断复核</a>
+          </div>
+        </div>
+      ` : ""}
       ${res.warnings.length ? `<div class="panel-body"><div class="banner banner-yellow"><ul>${res.warnings.map((message) => `<li>${esc(message)}</li>`).join("")}</ul></div></div>` : ""}
       <div class="table-wrap">
         <table class="data-table">

@@ -61,3 +61,13 @@ def submit_review(request: Request, case_id: int, payload: dict = Body(...)):
 @router.post("/{case_id}/review")
 def review_case(request: Request, case_id: int, payload: dict = Body(...)):
     return request.app.state.container.cases.review_case(case_id, payload)
+
+
+@router.post("/reconcile")
+def reconcile_cases(request: Request, payload: dict = Body(default_factory=dict)):
+    project_ids = payload.get("project_ids")
+    operator = str(payload.get("operator") or "规则引擎")
+    return request.app.state.container.cases.reconcile_after_data_update(
+        project_ids=project_ids,
+        operator=operator,
+    )

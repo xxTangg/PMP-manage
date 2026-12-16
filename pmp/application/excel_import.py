@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from pmp.application.analytics_query import AnalyticsQuery
+from pmp.application.data_governance import DataGovernanceCoordinator
 from pmp.application.excel_import_data import (
     MISSING_PAYMENT_AMOUNT, ProjectImport, baseline_drift, collect_projects, consolidate_progress_tasks, proposed_baseline,
 )
@@ -75,9 +76,16 @@ def _project_from_import(data: ProjectImport, profile: dict, operator: str) -> P
 class ExcelImportService:
     """最小 Excel 数据接入与重复更新服务。"""
 
-    def __init__(self, db: Database, queries: AnalyticsQuery, upload_dir: Optional[str] = None) -> None:
+    def __init__(
+        self,
+        db: Database,
+        queries: AnalyticsQuery,
+        upload_dir: Optional[str] = None,
+        governance: Optional[DataGovernanceCoordinator] = None,
+    ) -> None:
         self.db = db
         self.queries = queries
+        self.governance = governance
         default_dir = os.path.join(os.path.dirname(os.path.abspath(db.db_path)), "uploads")
         self.upload_dir = upload_dir or default_dir
         os.makedirs(self.upload_dir, exist_ok=True)
@@ -225,7 +233,7 @@ class ExcelImportService:
         m = detail["metrics"]
         bl = detail.get("current_baseline") or {}
         code = p.get("project_code") or ""
-        today_str = date.today().isoformat()
+        today_str = p.get("data_as_of") or date.today().isoformat()
 
         summary_rows: List[List[Any]] = [
             ["项目编号", "项目名称", "甲方单位", "业务类型", "所属分支机构", "项目经理", "合同金额(元)", "目标毛利率(%)", "目标成本(元)", "计划工期(天)", "实际已耗工期(天)", "剩余完工成本(ETC)", "累计确认收入", "累计现金支出", "统计日期"],
@@ -356,8 +364,9 @@ class ExcelImportService:
                     ps.get("remark", ""),
                 ])
 
+            contract_id_to_no = {c.get("id"): c.get("contract_no", "") for c in (detail.get("contracts") or [])}
             ledger_rows: List[List[Any]] = [
-                ["项目编号", "台账类型", "成本科目", "金额(元)", "发生日期", "业务归属期", "入账状态", "核销状态", "对应回款节点", "摘要"]
+                ["项目编号", "台账类型", "成本科目", "金额(元)", "发生日期", "业务归属期", "入账状态", "核销状态", "对应回款节点", "口径", "往来方", "凭证号", "合同编号", "摘要"]
             ]
             for lg in (detail.get("ledgers") or []):
                 if lg.get("is_voided"):
@@ -372,6 +381,10 @@ class ExcelImportService:
                     lg.get("accounting_status", ""),
                     lg.get("reconciliation_status", ""),
                     lg.get("payment_milestone", ""),
+                    lg.get("amount_scope", "transaction"),
+                    lg.get("counterparty", ""),
+                    lg.get("voucher_no", ""),
+                    contract_id_to_no.get(lg.get("contract_id"), ""),
                     lg.get("description", ""),
                 ])
 
@@ -410,7 +423,11 @@ class ExcelImportService:
         if not safe_fname.lower().endswith(".xlsx"):
             safe_fname += ".xlsx"
         xlsx_bytes = write_xlsx_bytes(cleaned)
-        return self.parse_workbook(filename=safe_fname, content_bytes=xlsx_bytes, operator=operator)
+        parsed = self.parse_workbook(filename=safe_fname, content_bytes=xlsx_bytes, operator=operator)
+        token = parsed.get("draft_token")
+        if token and token in self._drafts:
+            self._drafts[token]["from_online_grid"] = True
+        return parsed
 
     def build_sample_template_bytes(self, scope: str = "full") -> bytes:
         """生成符合《销售项目管理办法》附件口径的标准经营台账样例 .xlsx。"""
@@ -907,10 +924,17 @@ class ExcelImportService:
                 err_summary = "；".join(str(c.get("message") or "") for c in blocking_errors[:3])
                 raise ValueError(f"导入预检存在 {len(blocking_errors)} 项阻止核算的错误，禁止静默确认，请先修正：{err_summary}")
 
+            from_online_grid = bool(draft.get("from_online_grid"))
+            edited_roles = {
+                table["role"] for table in tables
+                if table.get("role") != "ignore"
+                and (from_online_grid or (edited_sheets and table["sheet_name"] in edited_sheets))
+            }
             configs = {table["sheet_name"]: {key: table[key] for key in ("role", "mapping", "amount_unit")}
                        for table in tables}
             warnings, results = [], []
             created_count = 0
+            affected_pids: list[int] = []
             with self.db.transaction() as conn:
                 batch = ImportRepo.create_batch(conn, ImportBatch(
                     id=None, filename=(f"{Path(draft['filename']).stem}_edited.xlsx" if edited_sheets else draft["filename"]),
@@ -923,21 +947,54 @@ class ExcelImportService:
                     project, created, messages = self._store_project(
                         conn, data, batch, baseline_change_approved, basis, labor_dual_signed,
                         task_assignments or {}, (business_type_overrides or {}).get(_project_key(data)),
+                        edited_roles=edited_roles,
                     )
                     created_count += created
+                    affected_pids.append(int(project.id))
                     warnings.extend(messages)
-                    snap = self.queries.create_project_snapshot(
-                        project.id, snapshot_date=cutoff, import_batch_id=batch.id, amount_scope=amount_scope,
-                        note=note or f"Excel 导入：{batch.filename}", operator=operator, connection=conn,
-                    )
+                    # 幂等快照：若同日已有指标/诊断/缺口/基线/状态完全一致的快照，则复用而不重复生成
+                    detail_now = self.queries.get_project_detail(project.id, as_of=ref_date, connection=conn)
+                    latest_snaps = SnapshotRepo.list_by_project(conn, project.id, limit=1, as_of=cutoff)
+                    latest_same_day = next((s for s in latest_snaps if s.snapshot_date == cutoff), None)
+                    cur_bl_ver = int((detail_now.get("current_baseline") or {}).get("version") or 1)
+                    def _findings_sig(items: list[dict]) -> list[tuple]:
+                        return sorted(
+                            (
+                                str(f.get("finding_key") or ""),
+                                str(f.get("alert_level") or ""),
+                                str(f.get("title") or ""),
+                                str(f.get("fact") or ""),
+                                round(float(f.get("impact_amount") or 0.0), 2),
+                                round(float(f.get("impact_metric_value") or 0.0), 2),
+                            )
+                            for f in (items or [])
+                        )
+
+                    if (
+                        latest_same_day is not None
+                        and latest_same_day.metrics == detail_now["metrics"]
+                        and _findings_sig(latest_same_day.findings) == _findings_sig(detail_now["findings"])
+                        and latest_same_day.data_gaps == detail_now["data_gaps"]
+                        and int(latest_same_day.current_baseline_version or 1) == cur_bl_ver
+                        and (latest_same_day.project_status or "") == (detail_now["project"].get("status") or "")
+                    ):
+                        snap = latest_same_day.to_dict()
+                        snapshot_reused = True
+                    else:
+                        snap = self.queries.create_project_snapshot(
+                            project.id, snapshot_date=cutoff, import_batch_id=batch.id, amount_scope=amount_scope,
+                            note=note or f"Excel 导入：{batch.filename}", operator=operator, connection=conn,
+                        )
+                        snapshot_reused = False
                     earlier = next((item for item in SnapshotRepo.list_by_project(conn, project.id, limit=-1)
                                     if (item.snapshot_date, item.id) < (snap["snapshot_date"], snap["id"])), None)
                     results.append({
                         "project_id": project.id, "project_code": project.project_code, "project_name": project.name,
                         "snapshot_id": snap["id"], "snapshot_date": snap["snapshot_date"],
+                        "snapshot_reused": snapshot_reused,
                         "overall_alert_level": snap["metrics"]["overall_alert_level"],
                         "findings_count": len(snap["findings"]), "data_gaps_count": len(snap["data_gaps"]),
-                        "lifecycle": self.queries.get_project_lifecycle(project.id, connection=conn, as_of=ref_date)["lifecycle"],
+                        "lifecycle": detail_now["process_lifecycle"],
                         "comparison": compare_snapshots(earlier.to_dict(), snap) if earlier else None,
                     })
                 ImportRepo.upsert_mapping_profile(conn, draft["header_fingerprint"], None, configs, amount_unit, amount_scope)
@@ -948,15 +1005,30 @@ class ExcelImportService:
                                 "warnings": warnings}, ensure_ascii=False),
                     batch.id,
                 ))
-                self.db.bump_data_revision(reason=f"import_batch:{batch.id}", conn=conn)
+                if self.governance is not None:
+                    self.governance.record_in_tx(conn, project_ids=affected_pids, reason=f"import_batch:{batch.id}")
+                else:
+                    self.db.bump_data_revision(reason=f"import_batch:{batch.id}", project_ids=affected_pids, conn=conn)
         except Exception:
             self._drafts[draft_token] = draft
             raise
+
+        gov_res: Dict[str, Any] = {}
+        if self.governance is not None:
+            gov_res = self.governance.after_commit(
+                project_ids=affected_pids,
+                reason=f"import_batch:{batch.id}",
+                operator=operator,
+                reconcile_cases=True,
+                sync_graph=True,
+            )
 
         return {
             "import_batch_id": batch.id, "filename": batch.filename, "data_as_of": cutoff,
             "created_count": created_count, "updated_count": updated_count,
             "data_source_trust": data_source_trust, "warnings": warnings, "projects": results,
+            "risk_reconciliation": gov_res.get("risk_reconciliation"),
+            "graph_sync": gov_res.get("graph_sync"),
         }
 
     def _confirmed_tables(self, draft: dict, sheet_configs: Optional[list], edited_sheets: Optional[dict],
@@ -993,7 +1065,7 @@ class ExcelImportService:
 
     def _store_project(self, conn: sqlite3.Connection, data: ProjectImport, batch: ImportBatch,
                        approved: bool, basis: str, labor_dual_signed: bool, task_assignments: dict[str, str],
-                       business_override: str | None) -> tuple[Project, bool, list[str]]:
+                       business_override: str | None, edited_roles: Optional[set[str]] = None) -> tuple[Project, bool, list[str]]:
         existing = ProjectRepo.find_by_code_or_name(conn, data.code, data.name)
         profile = _project_profile(data, existing, business_override)
         operator, filename, cutoff = batch.operator, batch.filename, batch.data_as_of
@@ -1059,7 +1131,21 @@ class ExcelImportService:
 
         for row in data.contracts:
             ContractRepo.upsert(conn, Contract(id=None, project_id=project.id, **row), operator)
-        contracts = {record.contract_no: record.id for record in ContractRepo.list_by_project(conn, project.id)}
+        all_contracts = ContractRepo.list_by_project(conn, project.id)
+        if data.contracts and any(c.contract_type in ("主合同", "补充协议") for c in all_contracts):
+            active_income_sum = round(
+                sum(float(c.amount or 0.0) for c in all_contracts if c.contract_type in ("主合同", "补充协议") and c.status != "已终止"),
+                2,
+            )
+            if abs(float(project.contract_amount or 0.0) - active_income_sum) > 0.01:
+                project = ProjectRepo.update(
+                    conn,
+                    project.id,
+                    {"contract_amount": active_income_sum, "scale_level": determine_scale_level(active_income_sum)},
+                    operator,
+                    f"{label}（合同台账汇总同步合同额）",
+                )
+        contracts = {record.contract_no: record.id for record in all_contracts}
         # P1.4 幂等防重：人工分摊按核心业务签名去重，重复导入不产生双计
         existing_labor_sigs = {
             (
@@ -1087,6 +1173,34 @@ class ExcelImportService:
             if sig not in existing_labor_sigs:
                 existing_labor_sigs.add(sig)
                 fresh_labor_rows.append(lr)
+        if edited_roles and "labor_allocation" in edited_roles:
+            incoming_attachments = {lr.source_attachment for lr in data.labor_rows}
+            incoming_labor_sigs = {
+                (
+                    lr.allocation_month,
+                    lr.source_attachment,
+                    lr.employee_name,
+                    lr.role_name,
+                    lr.staff_type,
+                    round(float(lr.hours or 0.0), 2),
+                    round(float(lr.allocated_amount or 0.0), 2),
+                )
+                for lr in data.labor_rows
+            }
+            for la in LaborRepo.list_by_project(conn, project.id):
+                if incoming_attachments and la.source_attachment not in incoming_attachments:
+                    continue
+                sig = (
+                    la.allocation_month,
+                    la.source_attachment,
+                    la.employee_name,
+                    la.role_name,
+                    la.staff_type,
+                    round(float(la.hours or 0.0), 2),
+                    round(float(la.allocated_amount or 0.0), 2),
+                )
+                if sig not in incoming_labor_sigs and la.id is not None:
+                    conn.execute("DELETE FROM labor_allocations WHERE id = ?", (la.id,))
         if fresh_labor_rows:
             LaborRepo.append_batch(conn, project.id, batch.id, batch.data_source_trust, fresh_labor_rows, labor_dual_signed)
         ledger_rows, warnings = data.collect_ledgers(cutoff, batch.amount_scope)
@@ -1119,7 +1233,9 @@ class ExcelImportService:
             return base
 
         # P0.1 幂等防重：累计口径按统计期(batch_as_of)隔离防跨期吞并，逐笔口径保留凭证号/往来方区分
-        signatures = {signature(row): row for row in LedgerRepo.list_by_project(conn, project.id)}
+        existing_ledgers = LedgerRepo.list_by_project(conn, project.id)
+        signatures = {signature(row): row for row in existing_ledgers}
+        incoming_ledger_sigs: set[tuple] = set()
         for row in ledger_rows:
             contract_no = row.pop("contract_no", "")
             if contract_no and contract_no not in contracts:
@@ -1129,6 +1245,7 @@ class ExcelImportService:
                                       contract_id=contracts.get(contract_no),
                                       data_source_trust=batch.data_source_trust, **row)
             sig = signature(entry, cutoff)
+            incoming_ledger_sigs.add(sig)
             if previous := signatures.get(sig):
                 trust = max((entry.data_source_trust, previous.data_source_trust), key=DATA_SOURCE_TRUST_LEVELS.index)
                 if entry.amount_scope != "cumulative" and not (entry.voucher_no or "").strip():
@@ -1152,8 +1269,34 @@ class ExcelImportService:
                 continue
             created_entry = LedgerRepo.create(conn, entry, operator)
             signatures[sig] = created_entry
+        if edited_roles and "ledger" in edited_roles:
+            for prev_lg in existing_ledgers:
+                if signature(prev_lg) not in incoming_ledger_sigs and prev_lg.id is not None:
+                    LedgerRepo.void(conn, prev_lg.id, operator, f"在线改表同步作废（批次 #{batch.id}）")
+        existing_invoices = InvoiceTrackingRepo.list_by_project(conn, project.id)
+        incoming_invoice_sigs: set[tuple] = set()
         for row in data.invoices:
-            InvoiceTrackingRepo.upsert(conn, InvoiceTracking(id=None, project_id=project.id, **row), operator)
+            inv = InvoiceTracking(id=None, project_id=project.id, **row)
+            incoming_invoice_sigs.add((
+                (inv.invoice_no or "").strip(),
+                (inv.payment_milestone or "").strip(),
+                inv.invoice_date or "",
+                round(float(inv.amount or 0.0), 2),
+            ))
+            InvoiceTrackingRepo.upsert(conn, inv, operator)
+        if edited_roles and "invoice_tracking" in edited_roles:
+            for prev_inv in existing_invoices:
+                p_sig = (
+                    (prev_inv.invoice_no or "").strip(),
+                    (prev_inv.payment_milestone or "").strip(),
+                    prev_inv.invoice_date or "",
+                    round(float(prev_inv.amount or 0.0), 2),
+                )
+                if p_sig not in incoming_invoice_sigs and prev_inv.id is not None:
+                    conn.execute(
+                        "UPDATE invoice_trackings SET is_voided = 1, updated_at = datetime('now', 'localtime') WHERE id = ?",
+                        (prev_inv.id,),
+                    )
         existing_sett_sigs = {
             (
                 ps.stage_name,
@@ -1164,6 +1307,27 @@ class ExcelImportService:
             )
             for ps in ProcessSettlementRepo.list_by_project(conn, project.id)
         }
+        incoming_sett_sigs = {
+            (
+                row.get("stage_name", ""),
+                row.get("settlement_period", ""),
+                round(float(row.get("submitted_amount") or 0.0), 2),
+                round(float(row.get("approved_amount") or 0.0), 2),
+                row.get("settlement_date", ""),
+            )
+            for row in data.settlements
+        }
+        if edited_roles and "process_settlement" in edited_roles:
+            for ps in ProcessSettlementRepo.list_by_project(conn, project.id):
+                p_sig = (
+                    ps.stage_name,
+                    ps.settlement_period,
+                    round(float(ps.submitted_amount or 0.0), 2),
+                    round(float(ps.approved_amount or 0.0), 2),
+                    ps.settlement_date,
+                )
+                if p_sig not in incoming_sett_sigs and ps.id is not None:
+                    ProcessSettlementRepo.void(conn, ps.id)
         for row in data.settlements:
             s_sig = (
                 row.get("stage_name", ""),

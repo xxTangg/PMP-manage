@@ -208,6 +208,34 @@ class OpenAICompatibleClient:
     def chat(self, system_prompt: str, user_prompt: str, temperature: float = 0.2) -> str:
         return self.chat_with_meta(system_prompt, user_prompt, temperature=temperature)["content"]
 
+    @staticmethod
+    def _new_usage_acc() -> Dict[str, int]:
+        return {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "prompt_cache_hit_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "llm_calls": 0,
+        }
+
+    @staticmethod
+    def _accumulate_usage(acc: Dict[str, int], raw_usage: Any) -> None:
+        acc["llm_calls"] = int(acc.get("llm_calls") or 0) + 1
+        if not isinstance(raw_usage, dict):
+            return
+        pt = int(raw_usage.get("prompt_tokens") or 0)
+        ct = int(raw_usage.get("completion_tokens") or 0)
+        tt = int(raw_usage.get("total_tokens") or (pt + ct))
+        details = raw_usage.get("prompt_tokens_details") if isinstance(raw_usage.get("prompt_tokens_details"), dict) else {}
+        hit = int(raw_usage.get("prompt_cache_hit_tokens") or details.get("cached_tokens") or 0)
+        miss = int(raw_usage.get("prompt_cache_miss_tokens") or max(0, pt - hit))
+        acc["prompt_tokens"] += pt
+        acc["completion_tokens"] += ct
+        acc["total_tokens"] += tt
+        acc["prompt_cache_hit_tokens"] += hit
+        acc["prompt_cache_miss_tokens"] += miss
+
     def chat_with_tools(
         self,
         messages: List[Dict[str, Any]],
@@ -225,6 +253,7 @@ class OpenAICompatibleClient:
         tools_used: List[str] = []
         last_model = self.config.model
         reasoning_parts: List[str] = []
+        usage_acc = self._new_usage_acc()
 
         for _ in range(max_rounds):
             payload: Dict[str, Any] = {
@@ -247,6 +276,7 @@ class OpenAICompatibleClient:
                 reason = getattr(exc, "reason", str(exc))
                 raise AIServiceError(f"无法连接 DeepSeek 接口（网络或超时错误）：{reason}") from exc
 
+            self._accumulate_usage(usage_acc, data.get("usage"))
             last_model = str(data.get("model") or self.config.model)
             choices = data.get("choices") or []
             if not choices:
@@ -266,6 +296,7 @@ class OpenAICompatibleClient:
                     "reasoning_content": "\n\n".join(reasoning_parts),
                     "tool_calls_used": tools_used,
                     "model": last_model,
+                    "usage": usage_acc,
                     "latency_ms": int((time.monotonic() - t0) * 1000),
                 }
 
@@ -297,7 +328,7 @@ class OpenAICompatibleClient:
                     {
                         "role": "tool",
                         "tool_call_id": tc.get("id") or fn_name,
-                        "content": tool_output[:24000],
+                        "content": self._compact_tool_payload(tool_output, max_chars=12000),
                     }
                 )
 
@@ -316,6 +347,7 @@ class OpenAICompatibleClient:
             reason = getattr(exc, "reason", str(exc))
             raise AIServiceError(f"无法连接 DeepSeek 接口（网络或超时错误）：{reason}") from exc
 
+        self._accumulate_usage(usage_acc, data.get("usage"))
         msg = (data.get("choices") or [{}])[0].get("message") or {}
         content = str(msg.get("content") or "").strip()
         if not content:
@@ -325,6 +357,7 @@ class OpenAICompatibleClient:
             "reasoning_content": "\n\n".join(reasoning_parts),
             "tool_calls_used": tools_used,
             "model": str(data.get("model") or last_model),
+            "usage": usage_acc,
             "latency_ms": int((time.monotonic() - t0) * 1000),
         }
 
@@ -487,9 +520,11 @@ class OpenAICompatibleClient:
         max_tool_calls: int = 24,
         max_total_timeout_sec: float = 120.0,
         step_summarizer: Any = None,
-        max_tool_chars: int = 16000,
+        max_tool_chars: int = 12000,
         cancel_event: Any = None,
         source_version_checker: Any = None,
+        initial_evidence_index: Optional[List[Dict[str, Any]]] = None,
+        initial_round_logs: Optional[List[Dict[str, Any]]] = None,
     ) -> Iterator[Dict[str, Any]]:
         """流式多轮自主调查循环：实时产出每轮步骤、工具调用与摘要、预算控制、重复查询熔断、数据版本漂移检测与结构化证据索引。"""
         self._ensure_enabled()
@@ -508,9 +543,10 @@ class OpenAICompatibleClient:
         initial_source_rev = source_version_checker() if callable(source_version_checker) else None
         current_source_rev = initial_source_rev
         data_version_changed = False
+        usage_acc = self._new_usage_acc()
 
-        round_logs: List[Dict[str, Any]] = []
-        evidence_index: List[Dict[str, Any]] = []
+        round_logs: List[Dict[str, Any]] = list(initial_round_logs or [])
+        evidence_index: List[Dict[str, Any]] = list(initial_evidence_index or [])
         evidence_by_call_id: Dict[str, Dict[str, Any]] = {}
         charts: List[Dict[str, Any]] = []
         graph_paths: List[Dict[str, Any]] = []
@@ -535,6 +571,7 @@ class OpenAICompatibleClient:
                     "hit_round_limit": False,
                     "early_stop_reason": early_stop_reason,
                     "data_version_changed": data_version_changed,
+                    "usage": usage_acc,
                     "round_logs": round_logs,
                     "evidence_index": evidence_index,
                     "charts": charts,
@@ -558,7 +595,8 @@ class OpenAICompatibleClient:
                     }
 
             yield {"type": "step_start", "round": round_no, "max_rounds": rounds_cap}
-            self._compact_older_tool_messages(convo, evidence_by_call_id=evidence_by_call_id)
+            # 保护 DeepSeek Prefix Prompt Cache：提高运行态压缩阈值至 180000 字符，避免中途改写历史 tool 消息导致前缀缓存失效
+            self._compact_older_tool_messages(convo, budget_chars=180000, evidence_by_call_id=evidence_by_call_id)
 
             payload: Dict[str, Any] = {
                 "model": self.config.model,
@@ -580,6 +618,7 @@ class OpenAICompatibleClient:
                 reason = getattr(exc, "reason", str(exc))
                 raise AIServiceError(f"无法连接 DeepSeek 接口（网络或超时错误）：{reason}") from exc
 
+            self._accumulate_usage(usage_acc, data.get("usage"))
             last_model = str(data.get("model") or self.config.model)
             choices = data.get("choices") or []
             if not choices:
@@ -605,6 +644,7 @@ class OpenAICompatibleClient:
                     "hit_round_limit": False,
                     "early_stop_reason": "",
                     "data_version_changed": data_version_changed,
+                    "usage": usage_acc,
                     "round_logs": round_logs,
                     "evidence_index": evidence_index,
                     "charts": charts,
@@ -816,6 +856,7 @@ class OpenAICompatibleClient:
             reason = getattr(exc, "reason", str(exc))
             raise AIServiceError(f"无法连接 DeepSeek 接口（网络或超时错误）：{reason}") from exc
 
+        self._accumulate_usage(usage_acc, data.get("usage"))
         msg = (data.get("choices") or [{}])[0].get("message") or {}
         reasoning = str(msg.get("reasoning_content") or "").strip()
         if reasoning:
@@ -834,6 +875,7 @@ class OpenAICompatibleClient:
             "hit_round_limit": early_stop_reason == "hit_round_limit",
             "early_stop_reason": early_stop_reason,
             "data_version_changed": data_version_changed,
+            "usage": usage_acc,
             "round_logs": round_logs,
             "evidence_index": evidence_index,
             "charts": charts,

@@ -47,16 +47,17 @@ export const ROLE_PRESETS = {
 };
 
 export const VIEW_META = {
-  dashboard: ["经营驾驶舱", "核心经营指标、趋势变化与 AI 主动经营发现"],
-  ai_workbench: ["AI 经营分析", "开放式自由提问、自主深度调查、报告管理与主动异常巡检"],
-  projects: ["项目全景", "项目台账、合同经营账、进度交付与单项目深度调查"],
-  graph: ["知识图谱", "跨项目共享实体网络、调查路径高亮与证据链下钻"],
-  cases: ["风险台账", "跨项目经营风险事实记录"],
+  dashboard: ["经营驾驶舱", "核心经营指标、近期变化与重点风险排行"],
+  ai_workbench: ["AI 经营分析", "自然语言调查、多轮分析、图表生成与历史报告"],
+  projects: ["项目全景", "统一项目台账、横向比较与单项目工作区入口"],
+  graph: ["关系查询", "跨项目实体关联排查（辅助排查线索）"],
+  cases: ["风险诊断", "正式风险台账、AI 待核验线索、四层归因与数据驱动复核"],
   analytics: ["专题分析", "盈利与成本、回款与资金、交付与资源、趋势与对标"],
-  imports: ["数据中心", "数据导入清洗、完整度盘点、业务知识口径与主动任务配置"],
-  detail: ["项目全景", "项目概况 · 经营账 · 流程与进度 · 问题记录 · 验收与决算 · AI 深度分析"],
-  process_map: ["数据中心", "业务流程全景与领域知识图谱"],
-  governance: ["数据中心", "业务知识口径与系统配置"],
+  imports: ["数据中心", "Excel 导入、在线维护、缺数补录与数据质量核验"],
+  detail: ["项目全景", "项目概况 · 经营账 · 业务流程 · 风险问题 · 验收交付 · AI 深度分析"],
+  process_map: ["制度与口径", "业务流程全景与制度映射"],
+  governance: ["制度与口径", "制度依据、指标口径与风险判定规则"],
+  settings: ["系统设置", "操作人、管理视角、巡检策略与数据同步设置"],
 };
 
 export const state = {
@@ -66,14 +67,15 @@ export const state = {
   selectedProjectId: null,
   drawerProjectId: null,
   returnContext: null,
+  routeContext: {},
   // 工作台子页签：focus（重点项目）| todo（我的待办）
   workbenchTab: "focus",
   asOfDate: "",
   availableAsOfDates: [],
   // 单项目固定 5 页签：overview | ledger | process | issues | settlement
   detailTab: "overview",
-  // 风险与督办 4 状态页签：待核实 | 处理中 | 待复核 | 已办结
-  casesStatusTab: "待核实",
+  // 风险诊断客观状态页签：active | 风险持续 | 风险恶化 | 风险缓解 | closed
+  casesStatusTab: "active",
   casesQuickFilter: "all", // all | unassigned | overdue | mine
   casesCategoryFilter: "",
   casesCache: null,
