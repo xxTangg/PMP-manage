@@ -1,8 +1,8 @@
 /** DeepSeek 情景推演面板与单项目 AI 核查建议 */
 
-import { api, esc, getOperator, refreshProjectsCache, toast } from "../../api.js?v=3.9.0-pmap";
-import { openAnomalyDrawer } from "../../anomaly_drawer.js?v=3.9.0-pmap";
-import { renderMarkdown } from "../../markdown.js?v=3.9.0-pmap";
+import { api, esc, getOperator, refreshProjectsCache, toast } from "../../api.js?v=5.3.0";
+import { openAnomalyDrawer } from "../../anomaly_drawer.js?v=5.3.0";
+import { renderMarkdown } from "../../markdown.js?v=5.3.0";
 
 export function renderAiForecastResult(panelEl, project, aiData, reload) {
   if (!panelEl) return;

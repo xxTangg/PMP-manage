@@ -1,11 +1,11 @@
 /** 已发布本体流程、经营对象和本地凭据。 */
 
-import { selectWorkflow, state } from "../../state.js?v=3.9.0-pmap";
-import { api, esc, fmtMoney, getOperator, refreshProjectsCache, toast } from "../../api.js?v=3.9.0-pmap";
-import { processHealth } from "../../project_summary.js?v=3.9.0-pmap";
-import { mountCausalGraph, renderCausalEvidence, renderIssueChoices, sourceLinks } from "./causal_graph.js?v=3.9.0-pmap";
-import { bindSwimlane, renderSwimlane } from "./swimlane.js?v=3.9.0-pmap";
-import { bindBusinessPanorama, renderBusinessPanorama } from "./business_panorama.js?v=3.9.0-pmap";
+import { selectWorkflow, state } from "../../state.js?v=5.3.0";
+import { api, esc, fmtMoney, getOperator, refreshProjectsCache, toast } from "../../api.js?v=5.3.0";
+import { processHealth } from "../../project_summary.js?v=5.3.0";
+import { mountCausalGraph, renderCausalEvidence, renderIssueChoices, sourceLinks } from "./causal_graph.js?v=5.3.0";
+import { bindSwimlane, renderSwimlane } from "./swimlane.js?v=5.3.0";
+import { bindBusinessPanorama, renderBusinessPanorama } from "./business_panorama.js?v=5.3.0";
 
 function evidenceFields(check, projectId, milestones, contracts, scope) {
   const evidences = check.evidences || [];

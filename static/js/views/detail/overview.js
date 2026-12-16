@@ -1,9 +1,9 @@
 /** 单项目页签 1：项目概况（经营结论 → 三个最重要事项 → 相比上期变化 → 下一里程碑） */
 
-import { state } from "../../state.js?v=3.9.0-pmap";
-import { alertBadge, api, esc, fmtMoney, toast } from "../../api.js?v=3.9.0-pmap";
-import { openVizDrawer } from "../../viz_drawer.js?v=3.9.0-pmap";
-import { openCaseDrawer } from "../../case_drawer.js?v=5.2.0";
+import { state } from "../../state.js?v=5.3.0";
+import { alertBadge, api, esc, fmtMoney, toast } from "../../api.js?v=5.3.0";
+import { openVizDrawer } from "../../viz_drawer.js?v=5.3.0";
+import { openCaseDrawer } from "../../case_drawer.js?v=5.3.0";
 
 function renderTriageCard(triagePanel, project, rep, triggerTriage) {
   if (!triagePanel || !rep) return;

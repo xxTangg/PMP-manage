@@ -1,7 +1,7 @@
 /** 视角 3（数据依据）各卡片区块 HTML 渲染构建器 */
 
-import { state, todayStr } from "../../state.js?v=3.9.0-pmap";
-import { esc, fmtFullMoney, fmtMoney } from "../../api.js?v=3.9.0-pmap";
+import { state, todayStr } from "../../state.js?v=5.3.0";
+import { esc, fmtFullMoney, fmtMoney } from "../../api.js?v=5.3.0";
 
 function renderProgressTaskTable(tasks) {
   return `<div class="table-wrap"><table class="data-table">

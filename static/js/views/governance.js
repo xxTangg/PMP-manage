@@ -1,6 +1,6 @@
 /** 视图 6：制度口径、运行态规则活化工作台、管理字段配置与业务流程全景 */
 
-import { invalidateAllCaches, state } from "../state.js?v=3.9.0-pmap";
+import { invalidateAllCaches, state } from "../state.js?v=5.3.0";
 import {
   api,
   confirmAction,
@@ -9,8 +9,8 @@ import {
   ontologyRulesApi,
   refreshProjectsCache,
   toast,
-} from "../api.js?v=3.9.0-pmap";
-import { renderProcessMapView } from "./ontology_explorer.js?v=3.9.9-rf";
+} from "../api.js?v=5.3.0";
+import { renderProcessMapView } from "./ontology_explorer.js?v=5.3.0";
 
 const COMPILE_STATUS_META = {
   compiled_active: { label: "运行态已启用", cls: "badge-ok" },

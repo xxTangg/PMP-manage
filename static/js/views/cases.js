@@ -2,9 +2,9 @@
  * 严格分离领域模型、四维正交语义与人工跟进状态，支持数据驱动一键复核与线索核验转正式风险。
  */
 
-import { addDaysStr, invalidateAllCaches, state } from "../state.js?v=3.9.0-pmap";
-import { alertBadge, api, esc, getOperator, refreshProjectsCache, toast } from "../api.js?v=3.9.0-pmap";
-import { openCaseDrawer } from "../case_drawer.js?v=5.2.0";
+import { addDaysStr, invalidateAllCaches, state } from "../state.js?v=5.3.0";
+import { alertBadge, api, esc, getOperator, refreshProjectsCache, toast } from "../api.js?v=5.3.0";
+import { openCaseDrawer } from "../case_drawer.js?v=5.3.0";
 
 const OBJ_RISK_TABS = [
   { key: "active", label: "全部活跃风险" },

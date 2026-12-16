@@ -1,8 +1,8 @@
 /** 钱去哪了与全生命周期归因体检卡片（利润瀑布桥 / 按流程归因 / 四算与回款） */
 
-import { api, esc, fmtMoney } from "../../api.js?v=3.9.0-pmap";
-import { orderBridgeItems, renderCostStructureChart, renderProfitBridgeChart } from "../../charts.js?v=3.9.0-pmap";
-import { closeVizDrawer, openVizDrawer } from "../../viz_drawer.js?v=3.9.0-pmap";
+import { api, esc, fmtMoney } from "../../api.js?v=5.3.0";
+import { orderBridgeItems, renderCostStructureChart, renderProfitBridgeChart } from "../../charts.js?v=5.3.0";
+import { closeVizDrawer, openVizDrawer } from "../../viz_drawer.js?v=5.3.0";
 
 export function renderFinanceCard(container, detail, onJumpStage = null) {
   const m = detail.metrics;

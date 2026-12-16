@@ -1,6 +1,6 @@
 /** 共性风险雷达共享常量、项目直达胶囊与 AI 联动辅助 */
 
-import { esc } from "../../api.js?v=3.9.0-pmap";
+import { esc } from "../../api.js?v=5.3.0";
 
 export const DIM_ORDER = ["cost", "manager", "gaps", "customer", "labor", "inventory"];
 

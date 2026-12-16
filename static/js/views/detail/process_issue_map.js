@@ -1,9 +1,9 @@
 /** 单项目核心展示层：02 预警与问题清单 + 03 复用制度流程图画布（React Flow 实景叠加） */
 
-import { alertBadge, esc, fmtMoney } from "../../api.js?v=3.9.0-pmap";
-import { operatingFindings } from "../../project_summary.js?v=3.9.0-pmap";
-import { state } from "../../state.js?v=3.9.0-pmap";
-import { mountEmbeddedProcessMap } from "../ontology_explorer.js?v=3.9.9-rf";
+import { alertBadge, esc, fmtMoney } from "../../api.js?v=5.3.0";
+import { operatingFindings } from "../../project_summary.js?v=5.3.0";
+import { state } from "../../state.js?v=5.3.0";
+import { mountEmbeddedProcessMap } from "../ontology_explorer.js?v=5.3.0";
 
 const ALERT_RANK = { "红": 0, "橙": 1, "黄": 2, "蓝": 3, "未评估": 4 };
 const KIND_META = {

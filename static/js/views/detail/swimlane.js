@@ -1,13 +1,13 @@
 /** 子流程角色泳道图：复用统一正交流程图引擎（角色水平泳道 + 紧凑活动芯片 + 正交正向/退回连线） */
 
-import { esc } from "../../api.js?v=3.9.0-pmap";
+import { esc } from "../../api.js?v=5.3.0";
 import {
   bindFlowchartInteractions,
   polylineMidpoint,
   renderFlowchartCanvas,
   roundedPolylinePath,
   routeOrthogonalEdge,
-} from "../../components/flowchart.js?v=3.9.0-pmap";
+} from "../../components/flowchart.js?v=5.3.0";
 
 const LABEL_COL_W = 104;
 const NODE_W = 164;

@@ -1,14 +1,14 @@
 /** 视角 3：数据依据与明细（装配区块并绑定表单/作废/复核事件） */
 
-import { state, todayStr } from "../../state.js?v=3.9.0-pmap";
-import { api, confirmAction, esc, getOperator, refreshProjectsCache, toast } from "../../api.js?v=3.9.0-pmap";
+import { state, todayStr } from "../../state.js?v=5.3.0";
+import { api, confirmAction, esc, getOperator, refreshProjectsCache, toast } from "../../api.js?v=5.3.0";
 import {
   buildCluesAndBaselinesHtml,
   buildInvoicesAndLaborHtml,
   buildMilestonesAndReceivablesHtml,
   buildPeriodAndSettlementHtml,
   buildProfileChangesLedgersHtml,
-} from "./evidence_sections.js?v=3.9.0-pmap";
+} from "./evidence_sections.js?v=5.3.0";
 
 const SECTION_LABELS = {
   invoice: "发票流转卡点维护",

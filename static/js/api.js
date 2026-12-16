@@ -1,6 +1,6 @@
 /** API 请求封装、金额/文本格式化与通用 UI 辅助 */
 
-import { state } from "./state.js?v=3.9.0-pmap";
+import { state } from "./state.js?v=5.3.0";
 
 export function getOperator() {
   const el = document.getElementById("global-operator");

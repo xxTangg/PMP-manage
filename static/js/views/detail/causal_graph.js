@@ -1,13 +1,13 @@
 /** 当前卡点阻塞流程图：复用统一正交流程图引擎（上游根因 → 当前病灶 → 下游影响） */
 
-import { alertBadge, esc } from "../../api.js?v=3.9.0-pmap";
+import { alertBadge, esc } from "../../api.js?v=5.3.0";
 import {
   bindFlowchartInteractions,
   polylineMidpoint,
   renderFlowchartCanvas,
   roundedPolylinePath,
   routeOrthogonalEdge,
-} from "../../components/flowchart.js?v=3.9.0-pmap";
+} from "../../components/flowchart.js?v=5.3.0";
 
 const KINDS = {
   confirmed_blocker: { label: "已确认阻断", tone: "red" },

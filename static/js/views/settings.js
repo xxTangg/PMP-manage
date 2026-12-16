@@ -1,7 +1,7 @@
 /** 视图：系统设置（操作人与管理视角 · 关系数据同步 · AI 主动巡检与模型调用配置） */
 
-import { api, esc, getOperator, toast } from "../api.js?v=3.9.0-pmap";
-import { ROLE_PRESETS, state } from "../state.js?v=3.9.0-pmap";
+import { api, esc, getOperator, toast } from "../api.js?v=5.3.0";
+import { ROLE_PRESETS, state } from "../state.js?v=5.3.0";
 
 export async function renderSettingsView(switchView) {
   const el = document.getElementById("view-settings");

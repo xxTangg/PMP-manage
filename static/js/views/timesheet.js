@@ -1,7 +1,7 @@
 /** 零星工时补录、审核和归集。 */
 
-import { invalidateAllCaches, state, todayStr } from "../state.js?v=3.9.0-pmap";
-import { api, confirmAction, esc, fmtFullMoney, getOperator, refreshProjectsCache, toast } from "../api.js?v=3.9.0-pmap";
+import { invalidateAllCaches, state, todayStr } from "../state.js?v=5.3.0";
+import { api, confirmAction, esc, fmtFullMoney, getOperator, refreshProjectsCache, toast } from "../api.js?v=5.3.0";
 
 let tsStatusFilter = "";
 let tsProjectFilter = "";

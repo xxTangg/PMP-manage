@@ -1,4 +1,4 @@
-import { alertBadge, esc, fmtMoney } from "./api.js?v=3.9.0-pmap";
+import { alertBadge, esc, fmtMoney } from "./api.js?v=5.3.0";
 
 const FLOW_TONES = ["gray", "green", "yellow", "orange", "red"];
 const FLOW_STATUS = ["未进入或待办理", "已有步骤完成", "待核实", "阻塞或规则预警", "倒挂或红灯"];

@@ -1,9 +1,9 @@
 /** 单项目专属宽屏「AI 深度分析」工作台（默认深度调查模式：结合确定性核算口径、台账下钻与关系追溯） */
 
-import { state } from "../../state.js?v=3.9.0-pmap";
-import { api, alertBadge, esc, fmtMoney, renderTokenUsageHtml, toast } from "../../api.js?v=3.9.0-pmap";
-import { renderMarkdown } from "../../markdown.js?v=3.9.0-pmap";
-import { initChart } from "../../charts/base.js?v=3.9.0-pmap";
+import { state } from "../../state.js?v=5.3.0";
+import { api, alertBadge, esc, fmtMoney, renderTokenUsageHtml, toast } from "../../api.js?v=5.3.0";
+import { renderMarkdown } from "../../markdown.js?v=5.3.0";
+import { initChart } from "../../charts/base.js?v=5.3.0";
 
 const TOOL_LABELS = {
   get_semantic_catalog: "业务语义与数据字典",

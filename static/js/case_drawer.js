@@ -1,7 +1,7 @@
 /** 统一风险诊断抽屉（四维正交语义 + 四层归因 + 分类型影响预测 + 实时事实核验 + 非 OA 轻量跟进） */
 
-import { addDaysStr, invalidateAllCaches, state } from "./state.js?v=3.9.0-pmap";
-import { alertBadge, api, esc, fmtMoney, getOperator, refreshProjectsCache, toast } from "./api.js?v=3.9.0-pmap";
+import { addDaysStr, invalidateAllCaches, state } from "./state.js?v=5.3.0";
+import { alertBadge, api, esc, fmtMoney, getOperator, refreshProjectsCache, toast } from "./api.js?v=5.3.0";
 
 let drawerHooks = {
   navigateToDetail: () => {},

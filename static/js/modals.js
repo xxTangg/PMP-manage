@@ -1,8 +1,8 @@
 /** 两阶段建档弹窗（商机立项 / 正式立项 + 自动规模划档 + 动态管理字段 + 里程碑与回款计划） & AI 经营简报弹窗 */
 
-import { addDaysStr, invalidateAllCaches, state } from "./state.js?v=3.9.0-pmap";
-import { api, confirmAction, esc, getOperator, refreshProjectsCache, toast } from "./api.js?v=3.9.0-pmap";
-import { renderMarkdown } from "./markdown.js?v=3.9.0-pmap";
+import { addDaysStr, invalidateAllCaches, state } from "./state.js?v=5.3.0";
+import { api, confirmAction, esc, getOperator, refreshProjectsCache, toast } from "./api.js?v=5.3.0";
+import { renderMarkdown } from "./markdown.js?v=5.3.0";
 
 function calcScaleLevel(amount) {
   const v = Number(amount || 0);

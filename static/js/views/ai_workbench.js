@@ -1,9 +1,9 @@
 /** 顶级一级入口：AI 经营分析工作台（自由提问与深度调查 / 已保存调查报告 / AI 主动经营发现） */
 
-import { state } from "../state.js?v=3.9.0-pmap";
-import { api, esc, getOperator, renderTokenUsageHtml, toast } from "../api.js?v=3.9.0-pmap";
-import { renderMarkdown } from "../markdown.js?v=3.9.0-pmap";
-import { initChart } from "../charts/base.js?v=3.9.0-pmap";
+import { state } from "../state.js?v=5.3.0";
+import { api, esc, getOperator, renderTokenUsageHtml, toast } from "../api.js?v=5.3.0";
+import { renderMarkdown } from "../markdown.js?v=5.3.0";
+import { initChart } from "../charts/base.js?v=5.3.0";
 
 const QUICK_EXECUTIVE_PROMPTS = [
   "为什么今年软件技术类项目的利润率普遍下降了？",

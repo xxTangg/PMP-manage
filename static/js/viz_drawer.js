@@ -1,6 +1,6 @@
 /** 通用轻量右侧详情抽屉：用于点击地铁站节点或大白话红绿灯卡片后按需查看明细与条款 */
 
-import { esc } from "./api.js?v=3.9.0-pmap";
+import { esc } from "./api.js?v=5.3.0";
 
 let drawerEl = null;
 let keyBound = false;

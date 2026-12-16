@@ -1,9 +1,9 @@
 /** 视图：数据中心（数据资产全景盘点 / 全表在线编表 / 批量导入 / 工时补录与归集） */
 
-import { alertBadge, api, esc, getOperator, refreshProjectsCache, toast } from "../api.js?v=3.9.0-pmap";
-import { invalidateAllCaches, state } from "../state.js?v=3.9.0-pmap";
-import { mountSheetEditor } from "../sheet_editor.js?v=3.9.0-pmap";
-import { renderTimesheetView } from "./timesheet.js?v=3.9.0-pmap";
+import { alertBadge, api, esc, getOperator, refreshProjectsCache, toast } from "../api.js?v=5.3.0";
+import { invalidateAllCaches, state } from "../state.js?v=5.3.0";
+import { mountSheetEditor } from "../sheet_editor.js?v=5.3.0";
+import { renderTimesheetView } from "./timesheet.js?v=5.3.0";
 
 const ROLE_LABELS = {
   project_summary: "项目经营总表",

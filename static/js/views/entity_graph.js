@@ -1,8 +1,8 @@
 /** Phase 2 业务实体关系图谱视图：跨项目共享实体集中度台账 + 单项目 ECharts 实体关系网络 */
 
-import { state } from "../state.js?v=3.9.0-pmap";
-import { alertBadge, api, esc, fmtMoney, shortName } from "../api.js?v=3.9.0-pmap";
-import { initChart } from "../charts/base.js?v=3.9.0-pmap";
+import { state } from "../state.js?v=5.3.0";
+import { alertBadge, api, esc, fmtMoney, shortName } from "../api.js?v=5.3.0";
+import { initChart } from "../charts/base.js?v=5.3.0";
 
 const ENTITY_TYPE_META = {
   Project: { label: "当前项目", color: "#1677ff", size: 34 },

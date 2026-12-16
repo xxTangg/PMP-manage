@@ -2,11 +2,11 @@
 
 import { invalidateAllCaches, ROLE_PRESETS, selectWorkflow, state, VIEW_META } from "./state.js?v=5.3.0";
 import { buildHashWithContext, parseHashWithContext } from "./route_context.js?v=5.3.0";
-import { alertBadge, api, esc, refreshProjectsCache, toast } from "./api.js?v=3.9.0-pmap";
-import { initAnomalyDrawer, openAnomalyDrawer } from "./anomaly_drawer.js?v=3.9.0-pmap";
-import { initCaseDrawer } from "./case_drawer.js?v=5.2.0";
-import { initAIAssistant, refreshAIAssistantContext } from "./assistant.js?v=4.0.0";
-import { setupAIBriefingModal, setupNewProjectModal } from "./modals.js?v=3.9.0-pmap";
+import { alertBadge, api, esc, refreshProjectsCache, toast } from "./api.js?v=5.3.0";
+import { initAnomalyDrawer, openAnomalyDrawer } from "./anomaly_drawer.js?v=5.3.0";
+import { initCaseDrawer } from "./case_drawer.js?v=5.3.0";
+import { initAIAssistant, refreshAIAssistantContext } from "./assistant.js?v=5.3.0";
+import { setupAIBriefingModal, setupNewProjectModal } from "./modals.js?v=5.3.0";
 import { renderDashboard } from "./views/dashboard.js?v=5.3.0";
 import { renderAIWorkbench } from "./views/ai_workbench.js?v=5.3.0";
 import { renderProjectsList } from "./views/projects.js?v=5.3.0";

@@ -1,6 +1,6 @@
 /** 业务流程全景工作台桥接器：加载基于 React + @xyflow/react + dagre 的 AutoOnto 风格前端产物 */
 
-import { esc, ontologyRulesApi } from "../api.js?v=3.9.0-pmap";
+import { esc, ontologyRulesApi } from "../api.js?v=5.3.0";
 
 const BUNDLE_VER = "3.10.0-rf";
 const CSS_HREF = `/vendor/process-map/process-map.css?v=${BUNDLE_VER}`;

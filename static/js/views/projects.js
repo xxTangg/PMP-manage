@@ -1,7 +1,7 @@
 /** 视图：项目全景（高频/低频筛选分层 · 经营指标/风险/数据完整性 · 点击直达单项目工作区） */
 
-import { state } from "../state.js?v=3.9.0-pmap";
-import { alertBadge, api, esc, fmtMoney } from "../api.js?v=3.9.0-pmap";
+import { state } from "../state.js?v=5.3.0";
+import { alertBadge, api, esc, fmtMoney } from "../api.js?v=5.3.0";
 
 let moreFiltersOpen = false;
 

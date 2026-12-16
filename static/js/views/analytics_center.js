@@ -1,18 +1,18 @@
 /** 经营分析中心：盈利与成本 / 回款与资金 / 交付与资源 / 趋势与对标（统一跨项目分析与公司级趋势） */
 
-import { state } from "../state.js?v=3.9.0-pmap";
-import { alertBadge, api, esc, fmtMoney, refreshProjectsCache } from "../api.js?v=3.9.0-pmap";
-import { openAnomalyDrawer } from "../anomaly_drawer.js?v=3.9.0-pmap";
+import { state } from "../state.js?v=5.3.0";
+import { alertBadge, api, esc, fmtMoney, refreshProjectsCache } from "../api.js?v=5.3.0";
+import { openAnomalyDrawer } from "../anomaly_drawer.js?v=5.3.0";
 import {
   renderDashboardForecastCharts,
   renderMonthlyTrendChart,
   renderOverdueAgingChart,
   renderOverdueClimbingChart,
   renderRiskMatrixChart,
-} from "../charts.js?v=3.9.0-pmap";
-import { renderPortfolioSection } from "./impact/portfolio.js?v=3.9.0-pmap";
-import { sendPromptToAi } from "./impact/shared.js?v=3.9.0-pmap";
-import { renderEntityGraphSection } from "./entity_graph.js?v=4.0.0";
+} from "../charts.js?v=5.3.0";
+import { renderPortfolioSection } from "./impact/portfolio.js?v=5.3.0";
+import { sendPromptToAi } from "./impact/shared.js?v=5.3.0";
+import { renderEntityGraphSection } from "./entity_graph.js?v=5.3.0";
 
 const ANALYTICS_TABS = [
   { key: "profit", label: "盈利与成本", dims: [["cost", "费用超支科目"], ["inventory", "滞留存货敞口"]] },

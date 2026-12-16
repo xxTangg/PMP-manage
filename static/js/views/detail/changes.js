@@ -1,6 +1,6 @@
 /** 视角 2：两期经营变化复核与历史快照记录 */
 
-import { alertBadge, api, esc, fmtMoney, getOperator, toast } from "../../api.js?v=3.9.0-pmap";
+import { alertBadge, api, esc, fmtMoney, getOperator, toast } from "../../api.js?v=5.3.0";
 
 export function renderChangesPerspective(container, detail, reload) {
   const p = detail.project;

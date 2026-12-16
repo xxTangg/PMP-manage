@@ -1,8 +1,8 @@
 /** 驾驶舱核心图表：风险矩阵、逾期账龄、成本利润预测、月度趋势、逾期爬坡 */
 
-import { ALERT_COLORS } from "../state.js?v=3.9.0-pmap";
-import { esc, fmtMoney, shortName, toWan } from "../api.js?v=3.9.0-pmap";
-import { initChart } from "./base.js?v=3.9.0-pmap";
+import { ALERT_COLORS } from "../state.js?v=5.3.0";
+import { esc, fmtMoney, shortName, toWan } from "../api.js?v=5.3.0";
+import { initChart } from "./base.js?v=5.3.0";
 
 /** 图 1：项目风险矩阵气泡图 */
 export function renderRiskMatrixChart(domId, matrixItems, onSelectProject) {

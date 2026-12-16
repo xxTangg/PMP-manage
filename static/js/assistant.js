@@ -1,9 +1,9 @@
 /** 右下角悬浮「AI 经营问数助手」（支持标准问数 + 自主多步深度调查流式进度） */
 
-import { state } from "./state.js?v=3.9.0-pmap";
-import { api, esc, renderTokenUsageHtml, toast } from "./api.js?v=3.9.0-pmap";
-import { renderMarkdown } from "./markdown.js?v=3.9.0-pmap";
-import { initChart } from "./charts/base.js?v=3.9.0-pmap";
+import { state } from "./state.js?v=5.3.0";
+import { api, esc, renderTokenUsageHtml, toast } from "./api.js?v=5.3.0";
+import { renderMarkdown } from "./markdown.js?v=5.3.0";
+import { initChart } from "./charts/base.js?v=5.3.0";
 
 const TOOL_LABELS = {
   get_dashboard: "全局驾驶舱 KPI",

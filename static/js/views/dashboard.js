@@ -1,9 +1,9 @@
 /** 经营驾驶舱：管理者首屏总览（统一截止日与筛选 → 核心决策 KPI → 经营总览图 → AI 主动发现摘要 → 重点风险项目/待办 → 近期变化） */
 
-import { ALERT_COLORS, ROLE_PRESETS, state } from "../state.js?v=3.9.0-pmap";
-import { alertBadge, api, esc, fmtMoney, getOperator, refreshProjectsCache } from "../api.js?v=3.9.0-pmap";
-import { openCaseDrawer } from "../case_drawer.js?v=5.2.0";
-import { openVizDrawer } from "../viz_drawer.js?v=3.9.0-pmap";
+import { ALERT_COLORS, ROLE_PRESETS, state } from "../state.js?v=5.3.0";
+import { alertBadge, api, esc, fmtMoney, getOperator, refreshProjectsCache } from "../api.js?v=5.3.0";
+import { openCaseDrawer } from "../case_drawer.js?v=5.3.0";
+import { openVizDrawer } from "../viz_drawer.js?v=5.3.0";
 import { initChart } from "../charts/base.js?v=5.3.0";
 import {
   renderCommercialFunnelChart,

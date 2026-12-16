@@ -3,7 +3,7 @@
  * 供「整体业务全景流程图」「当前卡点阻塞流程图」「子流程角色泳道图」共同复用。
  */
 
-import { esc } from "../api.js?v=3.9.0-pmap";
+import { esc } from "../api.js?v=5.3.0";
 
 const MARKER_COLORS = {
   bg: "#94a3b8",
