@@ -58,7 +58,7 @@ def list_import_batches(request: Request, limit: int = 30):
 
 
 @router.get("/template")
-def download_sample_template(request: Request, scope: Literal["core", "full"] = "full"):
+def download_sample_template(request: Request, scope: Literal["core", "full", "pilot"] = "full"):
     data = request.app.state.container.imports.build_sample_template_bytes(scope=scope)
     return Response(
         content=data,
@@ -68,7 +68,7 @@ def download_sample_template(request: Request, scope: Literal["core", "full"] = 
 
 
 @router.get("/grid/template")
-def get_grid_template(request: Request, include_sample: bool = False, scope: Literal["core", "full"] = "full"):
+def get_grid_template(request: Request, include_sample: bool = False, scope: Literal["core", "full", "pilot"] = "full"):
     sheets = request.app.state.container.imports.get_template_grid(include_sample=include_sample, scope=scope)
     return {"sheets": sheets}
 

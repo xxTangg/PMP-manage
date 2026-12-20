@@ -10,6 +10,7 @@ from pmp.application.data_governance import DataGovernanceCoordinator
 from pmp.application.entity_resolution_service import EntityResolutionService
 from pmp.application.excel_import import ExcelImportService
 from pmp.application.graph_kg_service import GraphKGService
+from pmp.application.pilot_service import PilotReconcileService
 from pmp.application.proactive_analysis_service import ProactiveAnalysisService
 from pmp.application.project_cmd import ProjectCommands
 from pmp.application.risk_case_service import RiskCaseService
@@ -23,6 +24,7 @@ class AppContainer:
     queries: AnalyticsQuery
     commands: ProjectCommands
     imports: ExcelImportService
+    pilot: PilotReconcileService
     cases: RiskCaseService
     graph_kg: GraphKGService
     entity_resolution: EntityResolutionService
@@ -39,6 +41,7 @@ class AppContainer:
         governance = DataGovernanceCoordinator(db)
         commands = ProjectCommands(db, queries, governance=governance)
         imports = ExcelImportService(db, queries, governance=governance)
+        pilot = PilotReconcileService(db, governance=governance)
         cases = RiskCaseService(db, queries, governance=governance)
         graph_kg = GraphKGService(queries)
         governance.bind(cases=cases, graph_kg=graph_kg)
@@ -57,6 +60,7 @@ class AppContainer:
             queries=queries,
             commands=commands,
             imports=imports,
+            pilot=pilot,
             cases=cases,
             graph_kg=graph_kg,
             entity_resolution=entity_resolution,

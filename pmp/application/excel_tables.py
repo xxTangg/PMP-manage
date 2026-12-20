@@ -479,3 +479,62 @@ def extract_sheet(sheet_name: str, rows: list[list[Any]]) -> dict[str, Any]:
         "role": role, "headers": headers, "records": records, "mapping": mapping,
         "sheet_meta": meta, "amount_unit": unit, "attachment_hint": _attachment_hint(role, title, mapping),
     }
+
+
+# ---------------------------------------------------------------------------
+# 极简盘账 12 列《项目盘账表》表头定义与智能列匹配（scope="pilot"）
+# ---------------------------------------------------------------------------
+
+PILOT_SHEET_NAME = "项目盘账表"
+
+PILOT_HEADERS: List[str] = [
+    "项目名称",
+    "负责人",
+    "当前状态",
+    "合同金额(万)",
+    "目标成本/预算(万)",
+    "总人工成本(万)",
+    "外协/分包成本(万)",
+    "采购及其他费(万)",
+    "预计还要花(万)",
+    "累计已回款(万)",
+    "计划完工/验收日",
+    "卡点/备注",
+]
+
+PILOT_HEADER_SYNONYMS: Dict[str, List[str]] = {
+    "name": ["项目名称", "项目名", "名称", "项目"],
+    "owner": ["负责人", "项目经理", "项目负责人", "PM"],
+    "pilot_status": ["当前状态", "项目状态", "状态", "阶段"],
+    "contract_amount": ["合同金额(万)", "合同金额", "合同额(万)", "合同额", "合同金额(万元)", "签约金额"],
+    "target_cost": ["目标成本/预算(万)", "目标成本", "预算(万)", "预算成本", "目标预算", "目标成本(万)"],
+    "labor_cost": ["总人工成本(万)", "总人工成本", "人工成本(万)", "人工成本", "自有员工成本", "总人工"],
+    "subcontract_cost": ["外协/分包成本(万)", "外协/分包成本", "外协成本", "分包成本", "外协服务费", "外协"],
+    "procurement_cost": ["采购及其他费(万)", "采购及其他费", "采购成本", "软硬件采购/租赁费", "采购费", "采购及其他"],
+    "etc_cost": ["预计还要花(万)", "预计还要花", "剩余完工成本", "预计剩余成本", "ETC", "还要花"],
+    "received_amount": ["累计已回款(万)", "累计已回款", "已回款(万)", "已回款", "累计回款", "累计实收"],
+    "planned_end_date": ["计划完工/验收日", "计划完工日", "计划验收日", "计划完工日期", "计划完成日期", "完工日期"],
+    "note": ["卡点/备注", "备注", "卡点", "卡点说明", "说明"],
+    # 兼容：仅提供总投入未拆三项
+    "total_cost_fallback": ["累计已投入(万)", "累计已投入", "累计实际成本", "实际成本", "总投入(万)", "总投入"],
+}
+
+
+def match_pilot_headers(headers: List[str]) -> Dict[str, int]:
+    """将输入表头（含同义词）映射为列索引，严格区分 12 列与总投入兼容列。"""
+    norm_to_idx: Dict[str, int] = {}
+    for idx, h in enumerate(headers):
+        key = _norm_header(h)
+        if key and key not in norm_to_idx:
+            norm_to_idx[key] = idx
+    mapping: Dict[str, int] = {}
+    used: set[int] = set()
+    for field_key, aliases in PILOT_HEADER_SYNONYMS.items():
+        for alias in (field_key, *aliases):
+            idx = norm_to_idx.get(_norm_header(alias))
+            if idx is not None and idx not in used:
+                mapping[field_key] = idx
+                used.add(idx)
+                break
+    return mapping
+

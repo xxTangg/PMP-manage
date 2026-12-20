@@ -134,7 +134,10 @@ class ExcelImportService:
         return cleaned
 
     def get_template_grid(self, include_sample: bool = False, scope: str = "full") -> Dict[str, List[List[Any]]]:
-        """返回内置在线表格编辑器使用的标准模板（core=核心4表 / full=全套9表，支持空白或样例数据）。"""
+        """返回内置在线表格编辑器使用的标准模板（pilot=极简12列1表 / core=核心4表 / full=全套9表，支持空白或样例数据）。"""
+        if scope == "pilot":
+            from pmp.application.pilot_service import PilotReconcileService
+            return PilotReconcileService.get_template_grid(include_sample=include_sample)
         today_str = date.today().isoformat()
         month_str = today_str[:7]
         if include_sample:
