@@ -1,4 +1,4 @@
-/* 极简盘账 2 页界面专用样式（传统企业 ERP 清爽风格，零花哨装饰） */
+/* 极简盘账 2 页界面专用样式（一页纸经营诊断总览 + 13 列跨年在编表，传统企业 ERP 清爽风格） */
 
 .pilot-shell .sidebar {
   width: 210px;
@@ -8,29 +8,101 @@
   padding: 12px 24px;
 }
 
-/* 顶部 1 行硬账汇总条 */
-.pilot-kpi-strip {
+/* 顶部年度切换 + 导出操作行 */
+.pilot-top-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.pilot-year-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  background: #f1f5f9;
+  padding: 4px;
+  border-radius: 9px;
+}
+
+.pilot-year-pill {
+  border: none;
+  background: transparent;
+  color: #475569;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 5px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.pilot-year-pill:hover {
+  color: #1d4ed8;
+}
+
+.pilot-year-pill.active {
+  background: #fff;
+  color: #1d4ed8;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.pilot-top-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* 单年视角未分年历史提示条 */
+.pilot-unassigned-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  border-radius: 8px;
+  padding: 9px 14px;
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+
+.pilot-link-btn {
+  border: none;
+  background: none;
+  color: #1d4ed8;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0;
+}
+
+.pilot-link-btn:hover {
+  text-decoration: underline;
+}
+
+/* 第 1 层：5 张核心经营指标卡 */
+.pilot-kpi-grid-5 {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 10px;
+  margin-bottom: 12px;
+}
+
+.pilot-kpi-card {
   background: var(--bg-card, #fff);
   border: 1px solid var(--border, #e2e8f0);
   border-radius: 10px;
-  padding: 14px 16px;
-  margin-bottom: 14px;
-}
-
-.pilot-kpi-item {
+  padding: 13px 14px;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding-right: 10px;
-  border-right: 1px solid #eef2f6;
-}
-
-.pilot-kpi-item:last-child {
-  border-right: none;
-  padding-right: 0;
 }
 
 .pilot-kpi-label {
@@ -39,20 +111,33 @@
   white-space: nowrap;
 }
 
-.pilot-kpi-value {
-  font-size: 20px;
+.pilot-kpi-main {
+  font-size: 21px;
   font-weight: 700;
   color: var(--text-primary, #0f172a);
   font-variant-numeric: tabular-nums;
-  line-height: 1.2;
+  line-height: 1.25;
 }
 
-.pilot-kpi-value.is-danger {
+.pilot-kpi-sep {
+  margin: 0 3px;
+  color: #94a3b8;
+  font-weight: 400;
+}
+
+.pilot-kpi-main.is-danger,
+.is-danger {
   color: #cf1322;
 }
 
-.pilot-kpi-value.is-warn {
+.pilot-kpi-main.is-warn,
+.is-warn {
   color: #d46b08;
+}
+
+.pilot-kpi-main.is-ok,
+.is-ok {
+  color: #15803d;
 }
 
 .pilot-kpi-unit {
@@ -62,14 +147,238 @@
   margin-left: 2px;
 }
 
-/* 筛选胶囊与负责人过滤行 */
+.pilot-kpi-sub {
+  font-size: 12.5px;
+  color: #334155;
+  font-weight: 500;
+}
+
+.pilot-kpi-sub-muted {
+  font-size: 11.5px;
+  color: #64748b;
+}
+
+/* 第 2 层：左右两栏（经营总诊断 + 纯 CSS 结构条） */
+.pilot-mid-grid {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.pilot-panel {
+  background: var(--bg-card, #fff);
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+
+.pilot-panel-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #0f172a;
+  margin-bottom: 10px;
+}
+
+.pilot-exec-headline {
+  background: #f8fafc;
+  border-left: 3px solid #2563eb;
+  padding: 9px 12px;
+  border-radius: 4px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #0f172a;
+  line-height: 1.5;
+  margin-bottom: 10px;
+}
+
+.pilot-top-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pilot-action-card {
+  width: 100%;
+  text-align: left;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 9px 11px;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.pilot-action-card:hover {
+  border-color: #2563eb;
+  background: #f8fbff;
+}
+
+.pilot-action-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.pilot-priority-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.pilot-priority-badge.is-collect {
+  background: #fff7e6;
+  color: #d46b08;
+}
+
+.pilot-priority-badge.is-bleed {
+  background: #fff1f0;
+  color: #cf1322;
+}
+
+.pilot-priority-badge.is-missing {
+  background: #f5f3ff;
+  color: #6d28d9;
+}
+
+.pilot-action-amount {
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+  font-variant-numeric: tabular-nums;
+}
+
+.pilot-action-card-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #0f172a;
+  margin-bottom: 2px;
+}
+
+.pilot-action-card-desc {
+  font-size: 12px;
+  color: #475569;
+}
+
+/* 纯 CSS 结构条 */
+.pilot-struct-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #334155;
+  margin-bottom: 7px;
+}
+
+.pilot-stacked-bar {
+  display: flex;
+  height: 12px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: #e2e8f0;
+  margin-bottom: 8px;
+}
+
+.pilot-seg {
+  height: 100%;
+  min-width: 3px;
+}
+
+.pilot-struct-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  font-size: 12px;
+  color: #475569;
+  font-variant-numeric: tabular-nums;
+}
+
+.pilot-struct-legend i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  margin-right: 5px;
+  vertical-align: middle;
+}
+
+.pilot-stage-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pilot-stage-row {
+  display: grid;
+  grid-template-columns: 112px 1fr 72px;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+}
+
+.pilot-stage-name {
+  color: #334155;
+  white-space: nowrap;
+}
+
+.pilot-stage-name em {
+  font-style: normal;
+  color: #64748b;
+  margin-left: 3px;
+  font-size: 11.5px;
+}
+
+.pilot-stage-val {
+  text-align: right;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #0f172a;
+}
+
+/* 第 3 层：双视角切换 + 筛选胶囊 */
 .pilot-filter-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
+}
+
+.pilot-filter-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pilot-seg-tabs {
+  display: inline-flex;
+  background: #e2e8f0;
+  padding: 3px;
+  border-radius: 8px;
+}
+
+.pilot-seg-tab {
+  border: none;
+  background: transparent;
+  color: #475569;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 5px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.pilot-seg-tab.active {
+  background: #fff;
+  color: #0f172a;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 }
 
 .pilot-capsules {
@@ -83,12 +392,12 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 14px;
+  padding: 5px 12px;
   border-radius: 999px;
   border: 1px solid var(--border, #d8e1ec);
   background: #fff;
   color: var(--text-primary, #1e293b);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s, color 0.15s;
@@ -106,7 +415,7 @@
 }
 
 .pilot-capsule-cnt {
-  font-size: 12px;
+  font-size: 11.5px;
   padding: 0 6px;
   border-radius: 999px;
   background: rgba(15, 23, 42, 0.08);
@@ -133,7 +442,7 @@
   color: var(--text-primary, #0f172a);
 }
 
-/* 7 列盘账总览大表 */
+/* 盘账总览大表 */
 .pilot-table-card {
   background: var(--bg-card, #fff);
   border: 1px solid var(--border, #e2e8f0);
@@ -157,16 +466,22 @@
   font-weight: 600;
   font-size: 12.5px;
   text-align: left;
-  padding: 11px 12px;
+  padding: 10px 12px;
   border-bottom: 1px solid #e2e8f0;
   white-space: nowrap;
 }
 
 .pilot-table td {
-  padding: 12px;
+  padding: 11px 12px;
   border-bottom: 1px solid #f1f5f9;
   vertical-align: top;
   line-height: 1.5;
+}
+
+.pilot-table td.num {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .pilot-table tbody tr {
@@ -176,6 +491,10 @@
 
 .pilot-table tbody tr:hover {
   background: #f8fbff;
+}
+
+.pilot-table tbody tr.is-highlighted {
+  background: #eff6ff;
 }
 
 .pilot-proj-name {
@@ -292,6 +611,35 @@
   color: #0f172a;
 }
 
+.pilot-mini-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  background: #fff;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.pilot-mini-table th,
+.pilot-mini-table td {
+  padding: 7px 8px;
+  border-bottom: 1px solid #eef2f6;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pilot-mini-table th:first-child,
+.pilot-mini-table td:first-child {
+  text-align: left;
+}
+
+.pilot-mini-table th {
+  background: #f1f5f9;
+  color: #475569;
+  font-weight: 600;
+}
+
 .pilot-cost-bars {
   display: flex;
   flex-direction: column;
@@ -300,7 +648,7 @@
 
 .pilot-cost-row {
   display: grid;
-  grid-template-columns: 96px 1fr 84px;
+  grid-template-columns: 96px 1fr 94px;
   align-items: center;
   gap: 10px;
   font-size: 13px;
@@ -344,29 +692,6 @@
   margin-top: 2px;
 }
 
-.pilot-mini-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.pilot-mini-row {
-  display: grid;
-  grid-template-columns: 1.5fr 1fr 1fr auto;
-  gap: 6px;
-  align-items: center;
-}
-
-.pilot-mini-row input,
-.pilot-mini-row select {
-  height: 32px;
-  padding: 0 8px;
-  border: 1px solid #cbd5e1;
-  border-radius: 5px;
-  font-size: 12.5px;
-  background: #fff;
-}
-
 /* 页面 2：在线盘账 / 导表 */
 .pilot-sheet-toolbar {
   display: flex;
@@ -388,6 +713,61 @@
   flex-wrap: wrap;
 }
 
+.pilot-more-menu {
+  position: relative;
+}
+
+.pilot-more-menu summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.pilot-more-menu summary::-webkit-details-marker {
+  display: none;
+}
+
+.pilot-more-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 210px;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+  padding: 6px;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pilot-more-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: transparent;
+  color: #1e293b;
+  text-decoration: none;
+  font-size: 13px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.pilot-more-item:hover {
+  background: #f1f5f9;
+}
+
+.pilot-more-item.is-danger {
+  color: #cf1322;
+}
+
+.pilot-more-item.is-danger:hover {
+  background: #fff1f0;
+}
+
 .pilot-sheet-hint {
   font-size: 12.5px;
   color: #64748b;
@@ -401,14 +781,17 @@
   padding: 12px;
 }
 
-@media (max-width: 1180px) {
-  .pilot-kpi-strip {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+@media (max-width: 1200px) {
+  .pilot-kpi-grid-5 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .pilot-mid-grid {
+    grid-template-columns: 1fr;
   }
 }
 
 @media (max-width: 720px) {
-  .pilot-kpi-strip {
+  .pilot-kpi-grid-5 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

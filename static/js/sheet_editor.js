@@ -2,6 +2,7 @@
  * 零依赖轻量多 Sheet 可编辑电子表格组件
  * - 兼容 Excel / WPS / 飞书 / Numbers 的 Ctrl+V 多行多列粘贴（支持 RFC 4180 引号转义与单元格内换行）
  * - 支持中文输入法（IME）、Tab / Enter / 方向键导航、20 步 Ctrl+Z 撤销、增删行/列与空行保护
+ * - 支持可选 rowMeta 行级元数据跟踪（增删行/撤销同步对齐，供在线盘账改名与删行同步使用）
  */
 
 import { esc } from "./api.js?v=5.3.0";
@@ -66,6 +67,14 @@ function deepCloneSheets(sheets) {
   return out;
 }
 
+function deepCloneMeta(metaMap) {
+  const out = {};
+  Object.keys(metaMap || {}).forEach((k) => {
+    out[k] = (metaMap[k] || []).map((item) => (item ? { ...item } : null));
+  });
+  return out;
+}
+
 function normalizeMatrix(rows, minRows = 2, minCols = 4) {
   const mat = (rows || []).map((r) => (Array.isArray(r) ? r.map((c) => (c == null ? "" : String(c))) : []));
   const colCount = Math.max(minCols, ...mat.map((r) => r.length));
@@ -87,6 +96,7 @@ function normalizeMatrix(rows, minRows = 2, minCols = 4) {
  * @param {HTMLElement} container 容器元素
  * @param {Object} options
  *   - sheets: { [sheetName]: any[][] }
+ *   - rowMeta: { [sheetName]: (Object|null)[] } (可选，与数据行 1:1 对齐)
  *   - singleSheet: boolean (默认 false，仅渲染单表时隐藏 Sheet 页签栏)
  *   - readOnly: boolean (默认 false，大表截断保护时设为 true)
  *   - maxHeight: number (默认 360)
@@ -99,9 +109,14 @@ export function mountSheetEditor(container, options = {}) {
   const onChange = typeof options.onChange === "function" ? options.onChange : () => {};
 
   let sheets = {};
+  let rowMeta = {};
   const initRaw = options.sheets || { "项目经营总表": [["项目编号", "项目名称", "合同金额(元)", "累计实际成本"]] };
+  const initMeta = options.rowMeta || {};
   Object.keys(initRaw).forEach((k) => {
     sheets[k] = normalizeMatrix(initRaw[k], 2, 2);
+    const dataLen = Math.max(0, sheets[k].length - 1);
+    const srcMeta = Array.isArray(initMeta[k]) ? initMeta[k] : [];
+    rowMeta[k] = Array.from({ length: dataLen }, (_, i) => (srcMeta[i] ? { ...srcMeta[i] } : null));
   });
 
   let sheetNames = Object.keys(sheets);
@@ -116,6 +131,7 @@ export function mountSheetEditor(container, options = {}) {
     undoStack.push({
       activeSheet,
       sheets: deepCloneSheets(sheets),
+      rowMeta: deepCloneMeta(rowMeta),
     });
     if (undoStack.length > MAX_UNDO) undoStack.shift();
   };
@@ -136,6 +152,17 @@ export function mountSheetEditor(container, options = {}) {
       });
       while (rows.length > 1 && rows[rows.length - 1].length === 0) rows.pop();
       out[name] = rows;
+    });
+    return out;
+  };
+
+  const getCleanRowMeta = () => {
+    const cleanSheets = getCleanSheets();
+    const out = {};
+    sheetNames.forEach((name) => {
+      const dataLen = Math.max(0, (cleanSheets[name] || []).length - 1);
+      const src = rowMeta[name] || [];
+      out[name] = Array.from({ length: dataLen }, (_, i) => (src[i] ? { ...src[i] } : null));
     });
     return out;
   };
@@ -163,6 +190,7 @@ export function mountSheetEditor(container, options = {}) {
     if (readOnly || !pastedRows.length) return;
     pushUndo();
     const mat = sheets[activeSheet];
+    const metaArr = rowMeta[activeSheet] || (rowMeta[activeSheet] = []);
     const needRows = startR + pastedRows.length;
     const needCols = Math.max(
       mat[0] ? mat[0].length : 1,
@@ -176,6 +204,7 @@ export function mountSheetEditor(container, options = {}) {
     // 扩展行
     while (mat.length < needRows) {
       mat.push(new Array(needCols).fill(""));
+      metaArr.push(null);
     }
 
     for (let dr = 0; dr < pastedRows.length; dr += 1) {
@@ -284,10 +313,12 @@ export function mountSheetEditor(container, options = {}) {
       btn.addEventListener("click", () => {
         const act = btn.dataset.seAction;
         const curMat = sheets[activeSheet];
+        const metaArr = rowMeta[activeSheet] || (rowMeta[activeSheet] = []);
         const cols = curMat[0] ? curMat[0].length : 4;
         if (act === "add-row") {
           pushUndo();
           curMat.push(new Array(cols).fill(""));
+          metaArr.push(null);
           notifyChange();
           render();
           focusCell(curMat.length - 1, 0);
@@ -295,6 +326,7 @@ export function mountSheetEditor(container, options = {}) {
           if (selRow <= 0 || curMat.length <= 2) return;
           pushUndo();
           curMat.splice(selRow, 1);
+          if (selRow - 1 < metaArr.length) metaArr.splice(selRow - 1, 1);
           selRow = Math.min(selRow, curMat.length - 1);
           notifyChange();
           render();
@@ -303,6 +335,7 @@ export function mountSheetEditor(container, options = {}) {
           if (!undoStack.length) return;
           const snap = undoStack.pop();
           sheets = snap.sheets;
+          rowMeta = snap.rowMeta || {};
           sheetNames = Object.keys(sheets);
           activeSheet = snap.activeSheet;
           notifyChange();
@@ -310,6 +343,7 @@ export function mountSheetEditor(container, options = {}) {
         } else if (act === "clear-data") {
           pushUndo();
           sheets[activeSheet] = [curMat[0].slice(), new Array(cols).fill("")];
+          rowMeta[activeSheet] = [null];
           selRow = 1;
           selCol = 0;
           notifyChange();
@@ -383,6 +417,7 @@ export function mountSheetEditor(container, options = {}) {
           e.preventDefault();
           const snap = undoStack.pop();
           sheets = snap.sheets;
+          rowMeta = snap.rowMeta || {};
           sheetNames = Object.keys(sheets);
           activeSheet = snap.activeSheet;
           notifyChange();
@@ -397,6 +432,7 @@ export function mountSheetEditor(container, options = {}) {
         if (nextR > maxR && !readOnly) {
           pushUndo();
           curMat.push(new Array(maxC + 1).fill(""));
+          (rowMeta[activeSheet] || (rowMeta[activeSheet] = [])).push(null);
           notifyChange();
           render();
         }
@@ -415,12 +451,17 @@ export function mountSheetEditor(container, options = {}) {
 
   return {
     getSheets: getCleanSheets,
+    getRowMeta: getCleanRowMeta,
     isDirty: () => dirty,
-    setSheets(newSheets) {
+    setSheets(newSheets, newMeta) {
       pushUndo();
       sheets = {};
+      rowMeta = {};
       Object.keys(newSheets || {}).forEach((k) => {
         sheets[k] = normalizeMatrix(newSheets[k], 2, 2);
+        const dataLen = Math.max(0, sheets[k].length - 1);
+        const src = newMeta && Array.isArray(newMeta[k]) ? newMeta[k] : [];
+        rowMeta[k] = Array.from({ length: dataLen }, (_, i) => (src[i] ? { ...src[i] } : null));
       });
       sheetNames = Object.keys(sheets);
       activeSheet = sheetNames[0] || "Sheet1";

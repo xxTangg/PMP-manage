@@ -1,8 +1,8 @@
 /**
  * 页面 2【在线盘账 / 导表】
- * - 顶部仅留 4 个直白按钮：保存并算账 / 上传 Excel (.xlsx) / 下载 12 列模板 / 重置演示样板
- * - 下方直接铺开 12 列类 Excel 在线表格（复用 sheet_editor.js，支持 Ctrl+V 整块粘贴）
- * - 一步保存覆写，直接跳回盘账总览查看最新结论
+ * - 13 列跨年类 Excel 在线表格（复用 sheet_editor.js，支持 row_meta 跟踪改名与删行、Ctrl+V 整块粘贴）
+ * - 主工具栏聚焦高频操作：保存并算账 / 上传 Excel (.xlsx) / 下载 13 列模板
+ * - 破坏性的「重置演示样板」收进次级「更多操作」菜单并配二次确认
  */
 
 import { api, confirmAction, toast } from "../api.js?v=5.3.0";
@@ -25,11 +25,12 @@ export async function renderPilotSheet(switchView) {
   const container = document.getElementById("view-pilot_sheet");
   if (!container) return;
 
-  container.innerHTML = `<div class="empty-state" style="padding:36px;">正在载入 12 列项目盘账表...</div>`;
+  container.innerHTML = `<div class="empty-state" style="padding:36px;">正在载入 13 列跨年项目盘账表...</div>`;
 
   const gridData = await api("/api/pilot/grid");
   const sheetName = gridData.sheet_name || "项目盘账表";
   const initialSheets = gridData.sheets || { [sheetName]: gridData.rows || [] };
+  const initialRowMeta = Array.isArray(gridData.row_meta) ? gridData.row_meta : [];
 
   container.innerHTML = `
     <div class="pilot-sheet-toolbar">
@@ -37,14 +38,20 @@ export async function renderPilotSheet(switchView) {
         <button type="button" class="btn btn-primary" id="btn-pilot-save-grid">保存并算账</button>
         <button type="button" class="btn btn-secondary" id="btn-pilot-upload-trigger">上传 Excel (.xlsx)</button>
         <input type="file" id="pilot-file-input" accept=".xlsx,.csv" style="display:none;" />
-        <a class="btn btn-secondary" href="/api/pilot/template?include_sample=false" download="项目盘账表_12列空白模板.xlsx">下载 12 列模板</a>
-        <button type="button" class="btn btn-ghost" id="btn-pilot-reset-demo">重置演示样板</button>
+        <a class="btn btn-secondary" href="/api/pilot/template?include_sample=false" download="项目盘账表_13列空白模板.xlsx">下载 13 列模板</a>
+        <details class="pilot-more-menu" id="pilot-more-menu">
+          <summary class="btn btn-ghost">更多操作 ▾</summary>
+          <div class="pilot-more-dropdown">
+            <a class="pilot-more-item" href="/api/pilot/template?include_sample=true" download="项目盘账表_13列样板.xlsx">下载含样板模板 (.xlsx)</a>
+            <button type="button" class="pilot-more-item is-danger" id="btn-pilot-reset-demo">重置演示样板（清空重来）</button>
+          </div>
+        </details>
       </div>
-      <div class="muted" style="font-size:12.5px;">当前共 ${gridData.project_count || 0} 个项目 · 金额单位：万元</div>
+      <div class="muted" style="font-size:12.5px;">共 ${gridData.project_count || 0} 个项目 / ${gridData.row_count || 0} 行年度台账 · 金额单位：万元</div>
     </div>
 
     <div class="pilot-sheet-hint">
-      提示：可直接单击修改单元格，或从本地 Excel / WPS 整块复制后按 Ctrl+V / ⌘V 粘贴；「当前状态」可选：执行中 / 待验收 / 已验收未结清 / 已结项 / 无合同先实施；未填留空与填 0 严格区分。
+      提示：同一跨年项目可按「一行一年」填写多行（如 2024 / 2025 / 2026），合同额自动按最新年度去重不翻倍；「统计年度」留空表示未分年历史累计；支持直接修改项目名或删行同步清理，也可从本地 Excel 整块 Ctrl+V 粘贴（兼容旧 12 列）。
     </div>
 
     <div class="pilot-sheet-card">
@@ -55,22 +62,26 @@ export async function renderPilotSheet(switchView) {
   const host = container.querySelector("#pilot-sheet-editor-host");
   const editor = mountSheetEditor(host, {
     sheets: initialSheets,
+    rowMeta: { [sheetName]: initialRowMeta },
     singleSheet: true,
     maxHeight: 540,
   });
 
-  // 1) 保存并算账（主按钮）
+  // 1) 保存并算账（主按钮，携带 row_meta 支持原地改名与删行同步）
   const saveBtn = container.querySelector("#btn-pilot-save-grid");
   saveBtn?.addEventListener("click", async () => {
     saveBtn.disabled = true;
     saveBtn.textContent = "正在算账...";
     try {
       const sheets = editor.getSheets();
+      const metaMap = typeof editor.getRowMeta === "function" ? editor.getRowMeta() : {};
+      const row_meta = metaMap[sheetName] || [];
       const res = await api("/api/pilot/save-grid", {
         method: "POST",
-        body: JSON.stringify({ sheets }),
+        body: JSON.stringify({ sheets, row_meta }),
       });
-      toast(`已保存 ${res.total_saved || 0} 个项目（新增 ${res.created_count || 0} / 更新 ${res.updated_count || 0}），账已算清`, "ok");
+      const delTxt = res.deleted_count > 0 ? ` / 清理 ${res.deleted_count}` : "";
+      toast(`已保存 ${res.total_saved || 0} 个项目（新增 ${res.created_count || 0} / 更新 ${res.updated_count || 0}${delTxt}），账已算清`, "ok");
       switchView("pilot_overview");
     } catch (err) {
       toast(err.message, "err");
@@ -79,7 +90,7 @@ export async function renderPilotSheet(switchView) {
     }
   });
 
-  // 2) 上传 Excel (.xlsx / .csv) 一步入库
+  // 2) 上传 Excel (.xlsx / .csv) 增量导入
   const fileInput = container.querySelector("#pilot-file-input");
   const uploadBtn = container.querySelector("#btn-pilot-upload-trigger");
   uploadBtn?.addEventListener("click", () => {
@@ -102,7 +113,7 @@ export async function renderPilotSheet(switchView) {
           content_base64,
         }),
       });
-      toast(`已上传「${file.name}」，一步入库 ${res.total_saved || 0} 个项目`, "ok");
+      toast(`已上传「${file.name}」，增量入库 ${res.total_saved || 0} 个项目`, "ok");
       switchView("pilot_overview");
     } catch (err) {
       toast(err.message, "err");
@@ -111,24 +122,24 @@ export async function renderPilotSheet(switchView) {
     }
   });
 
-  // 3) 重置演示样板
+  // 3) 次级菜单：重置演示样板（二次确认）
   const resetBtn = container.querySelector("#btn-pilot-reset-demo");
   resetBtn?.addEventListener("click", async () => {
+    const menu = container.querySelector("#pilot-more-menu");
+    if (menu) menu.open = false;
     const ok = await confirmAction({
-      title: "重置为 6 个云安全演示样板？",
-      message: "将清空当前盘账数据，并恢复 6 个典型云安全“烂账”样板项目，便于快速体验或演示。",
-      confirmText: "确认重置",
+      title: "确认重置为 6 个云安全跨年演示样板？",
+      message: "此操作将清空当前所有已录入的盘账数据（不可恢复），并恢复为 2024–2026 跨年 6 个典型云安全“烂账”样板。",
+      confirmText: "确认清空并重置",
       danger: true,
     });
     if (!ok) return;
-    resetBtn.disabled = true;
     try {
       await api("/api/pilot/reset-demo", { method: "POST", body: JSON.stringify({}) });
-      toast("已重置为 6 个云安全典型烂账演示样板", "ok");
+      toast("已重置为 6 个云安全跨年演示样板", "ok");
       switchView("pilot_overview");
     } catch (err) {
       toast(err.message, "err");
-      resetBtn.disabled = false;
     }
   });
 }
