@@ -1,0 +1,414 @@
+/* 极简盘账 2 页界面专用样式（传统企业 ERP 清爽风格，零花哨装饰） */
+
+.pilot-shell .sidebar {
+  width: 210px;
+}
+
+.pilot-shell .topbar {
+  padding: 12px 24px;
+}
+
+/* 顶部 1 行硬账汇总条 */
+.pilot-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 10px;
+  background: var(--bg-card, #fff);
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 10px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+}
+
+.pilot-kpi-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 10px;
+  border-right: 1px solid #eef2f6;
+}
+
+.pilot-kpi-item:last-child {
+  border-right: none;
+  padding-right: 0;
+}
+
+.pilot-kpi-label {
+  font-size: 12px;
+  color: var(--text-secondary, #64748b);
+  white-space: nowrap;
+}
+
+.pilot-kpi-value {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text-primary, #0f172a);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.pilot-kpi-value.is-danger {
+  color: #cf1322;
+}
+
+.pilot-kpi-value.is-warn {
+  color: #d46b08;
+}
+
+.pilot-kpi-unit {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary, #64748b);
+  margin-left: 2px;
+}
+
+/* 筛选胶囊与负责人过滤行 */
+.pilot-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.pilot-capsules {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pilot-capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border, #d8e1ec);
+  background: #fff;
+  color: var(--text-primary, #1e293b);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.pilot-capsule:hover {
+  border-color: #2563eb;
+  color: #2563eb;
+}
+
+.pilot-capsule.active {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+  color: #fff;
+}
+
+.pilot-capsule-cnt {
+  font-size: 12px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.08);
+}
+
+.pilot-capsule.active .pilot-capsule-cnt {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+}
+
+.pilot-filter-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pilot-owner-select {
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border, #d8e1ec);
+  border-radius: 6px;
+  background: #fff;
+  font-size: 13px;
+  color: var(--text-primary, #0f172a);
+}
+
+/* 7 列盘账总览大表 */
+.pilot-table-card {
+  background: var(--bg-card, #fff);
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.pilot-table-wrap {
+  overflow-x: auto;
+}
+
+.pilot-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+
+.pilot-table th {
+  background: #f8fafc;
+  color: #475569;
+  font-weight: 600;
+  font-size: 12.5px;
+  text-align: left;
+  padding: 11px 12px;
+  border-bottom: 1px solid #e2e8f0;
+  white-space: nowrap;
+}
+
+.pilot-table td {
+  padding: 12px;
+  border-bottom: 1px solid #f1f5f9;
+  vertical-align: top;
+  line-height: 1.5;
+}
+
+.pilot-table tbody tr {
+  cursor: pointer;
+  transition: background 0.12s;
+}
+
+.pilot-table tbody tr:hover {
+  background: #f8fbff;
+}
+
+.pilot-proj-name {
+  font-weight: 600;
+  color: #0f172a;
+  margin-bottom: 3px;
+}
+
+.pilot-proj-meta {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.pilot-money-stack {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.pilot-money-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pilot-money-k {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.pilot-money-v {
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.pilot-pill {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.pilot-pill-danger {
+  background: #fff1f0;
+  color: #cf1322;
+  border: 1px solid #ffa39e;
+}
+
+.pilot-pill-warning {
+  background: #fff7e6;
+  color: #d46b08;
+  border: 1px solid #ffd591;
+}
+
+.pilot-pill-missing {
+  background: #f5f3ff;
+  color: #6d28d9;
+  border: 1px solid #ddd6fe;
+}
+
+.pilot-pill-ok {
+  background: #f0fdf4;
+  color: #15803d;
+  border: 1px solid #bbf7d0;
+}
+
+.pilot-where-lost {
+  color: #334155;
+  max-width: 240px;
+}
+
+.pilot-action-text {
+  color: #0f172a;
+  font-weight: 500;
+  max-width: 280px;
+}
+
+.pilot-status-tag {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  background: #f1f5f9;
+  color: #334155;
+  white-space: nowrap;
+}
+
+.pilot-overdue-tag {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: #fff1f0;
+  color: #cf1322;
+  white-space: nowrap;
+}
+
+/* 简洁明细抽屉 */
+.pilot-drawer-section {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 14px;
+  margin-bottom: 14px;
+}
+
+.pilot-drawer-section h3 {
+  margin: 0 0 10px;
+  font-size: 13.5px;
+  color: #0f172a;
+}
+
+.pilot-cost-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pilot-cost-row {
+  display: grid;
+  grid-template-columns: 96px 1fr 84px;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.pilot-cost-track {
+  height: 10px;
+  background: #e2e8f0;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.pilot-cost-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+
+.pilot-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  font-size: 13px;
+}
+
+.pilot-detail-kv {
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+.pilot-detail-kv .k {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.pilot-detail-kv .v {
+  font-size: 15px;
+  font-weight: 700;
+  color: #0f172a;
+  margin-top: 2px;
+}
+
+.pilot-mini-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pilot-mini-row {
+  display: grid;
+  grid-template-columns: 1.5fr 1fr 1fr auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.pilot-mini-row input,
+.pilot-mini-row select {
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  font-size: 12.5px;
+  background: #fff;
+}
+
+/* 页面 2：在线盘账 / 导表 */
+.pilot-sheet-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  background: #fff;
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 10px;
+  padding: 12px 16px;
+  margin-bottom: 12px;
+}
+
+.pilot-sheet-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pilot-sheet-hint {
+  font-size: 12.5px;
+  color: #64748b;
+  margin-bottom: 10px;
+}
+
+.pilot-sheet-card {
+  background: #fff;
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 10px;
+  padding: 12px;
+}
+
+@media (max-width: 1180px) {
+  .pilot-kpi-strip {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .pilot-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
