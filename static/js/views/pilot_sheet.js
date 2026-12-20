@@ -25,7 +25,7 @@ export async function renderPilotSheet(switchView) {
   const container = document.getElementById("view-pilot_sheet");
   if (!container) return;
 
-  container.innerHTML = `<div class="empty-state" style="padding:36px;">正在载入 13 列跨年项目盘账表...</div>`;
+  container.innerHTML = `<div class="empty-state" style="padding:36px;">正在载入 14 列 3 分区项目盘账表...</div>`;
 
   const gridData = await api("/api/pilot/grid");
   const sheetName = gridData.sheet_name || "项目盘账表";
@@ -38,11 +38,11 @@ export async function renderPilotSheet(switchView) {
         <button type="button" class="btn btn-primary" id="btn-pilot-save-grid">保存并算账</button>
         <button type="button" class="btn btn-secondary" id="btn-pilot-upload-trigger">上传 Excel (.xlsx)</button>
         <input type="file" id="pilot-file-input" accept=".xlsx,.csv" style="display:none;" />
-        <a class="btn btn-secondary" href="/api/pilot/template?include_sample=false" download="项目盘账表_13列空白模板.xlsx">下载 13 列模板</a>
+        <a class="btn btn-secondary" href="/api/pilot/template?include_sample=false" download="项目盘账表_14列空白模板.xlsx">下载 14 列模板</a>
         <details class="pilot-more-menu" id="pilot-more-menu">
           <summary class="btn btn-ghost">更多操作 ▾</summary>
           <div class="pilot-more-dropdown">
-            <a class="pilot-more-item" href="/api/pilot/template?include_sample=true" download="项目盘账表_13列样板.xlsx">下载含样板模板 (.xlsx)</a>
+            <a class="pilot-more-item" href="/api/pilot/template?include_sample=true" download="项目盘账表_14列样板.xlsx">下载含样板模板 (.xlsx)</a>
             <button type="button" class="pilot-more-item is-danger" id="btn-pilot-reset-demo">重置演示样板（清空重来）</button>
           </div>
         </details>
@@ -51,7 +51,7 @@ export async function renderPilotSheet(switchView) {
     </div>
 
     <div class="pilot-sheet-hint">
-      提示：同一跨年项目可按「一行一年」填写多行（如 2024 / 2025 / 2026），合同额自动按最新年度去重不翻倍；「统计年度」留空表示未分年历史累计；支持直接修改项目名或删行同步清理，也可从本地 Excel 整块 Ctrl+V 粘贴（兼容旧 12 列）。
+      提示：表格按 3 分区排列——左侧 5 列为<strong>项目底盘</strong>（跨年同名行合同额自动去重），中间浅蓝 5 列为<strong>本年发生额</strong>（一行一年，留空表示未分年累计），右侧 4 列为<strong>当前收口</strong>；支持直接改名、删行同步清理，以及从 Excel 整块 Ctrl+V 粘贴（兼容旧 12/13 列）。
     </div>
 
     <div class="pilot-sheet-card">
@@ -63,6 +63,7 @@ export async function renderPilotSheet(switchView) {
   const editor = mountSheetEditor(host, {
     sheets: initialSheets,
     rowMeta: { [sheetName]: initialRowMeta },
+    highlightCols: [5, 6, 7, 8, 9],
     singleSheet: true,
     maxHeight: 540,
   });

@@ -280,7 +280,7 @@ function renderProjectsTable(items, isYear, selectedYear) {
             <tr data-pilot-pid="${it.project_id}" class="${viewState.highlightPid === it.project_id ? "is-highlighted" : ""}">
               <td>
                 <div class="pilot-proj-name">${esc(it.name)}</div>
-                <div class="pilot-proj-meta">${esc(it.owner || "未指定")} · ${esc(it.project_code || "")}${isYear ? ` · 合同 ${fmtWan(it.contract_wan, "无")}万` : ""}</div>
+                <div class="pilot-proj-meta">${it.customer_name ? `${esc(it.customer_name)} · ` : ""}${esc(it.owner || "未指定")} · ${esc(it.project_code || "")}${isYear ? ` · 合同 ${fmtWan(it.contract_wan, "无")}万` : ""}</div>
               </td>
               ${isYear ? `
                 <td class="pilot-money-stack">
@@ -583,7 +583,7 @@ async function openPilotDetailDrawer(projectId, onSaved) {
     const yearly = res.yearly_breakdown || [];
 
     titleEl.textContent = d.name;
-    subEl.textContent = `负责人：${d.owner || "未指定"} · ${d.pilot_status} · ${d.project_code || ""}`;
+    subEl.textContent = `${d.customer_name ? `甲方：${d.customer_name} · ` : ""}负责人：${d.owner || "未指定"} · ${d.pilot_status} · ${d.project_code || ""}`;
 
     const totalCost = Math.max(Number(d.total_cost_wan || 0), 0.01);
     const laborWan = Number(d.labor_wan || 0);

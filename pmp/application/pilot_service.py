@@ -189,7 +189,7 @@ class PilotReconcileService:
         os.makedirs(self.upload_dir, exist_ok=True)
 
     # ------------------------------------------------------------------
-    # 模板与在线表格导出（13 列 + row_meta）
+    # 模板与在线表格导出（14 列 3 分区 + row_meta）
     # ------------------------------------------------------------------
     @staticmethod
     def get_template_grid(include_sample: bool = False) -> Dict[str, List[List[Any]]]:
@@ -198,7 +198,7 @@ class PilotReconcileService:
         return {
             PILOT_SHEET_NAME: [
                 list(PILOT_HEADERS),
-                ["", str(date.today().year), "", "执行中", "", "", "", "", "", "", "", "", ""],
+                ["", "", "", "", "", str(date.today().year), "", "", "", "", "执行中", "", "", ""],
             ]
         }
 
@@ -367,6 +367,7 @@ class PilotReconcileService:
             "project_id": int(proj.id or 0),
             "project_code": proj.project_code,
             "name": proj.name,
+            "customer_name": _clean_text(proj.customer_name),
             "owner": proj.project_manager,
             "pilot_status": pilot_status,
             "contract_amount": contract_amount,
@@ -384,7 +385,7 @@ class PilotReconcileService:
         return fields, yearly_breakdown
 
     def export_grid(self) -> Dict[str, Any]:
-        """一次导出当前所有项目为 13 列二维数组（万元，一行一年）及行级 row_meta。"""
+        """一次导出当前所有项目为 14 列 3 分区二维数组（万元，一行一年）及行级 row_meta。"""
         with self.db.read_session() as conn:
             projects = list(reversed(ProjectRepo.list_all(conn)))
             baselines = BaselineRepo.map_all_current(conn)
@@ -401,24 +402,28 @@ class PilotReconcileService:
                 fy_display = "" if fy == FISCAL_YEAR_ALL else fy
                 is_latest = fy == latest_fy
                 rows.append([
+                    # 项目底盘区 (0-4)
                     f["name"],
-                    fy_display,
+                    f["customer_name"],
                     f["owner"],
-                    f["pilot_status"],
                     _format_yuan_to_grid_wan(f["contract_amount"]),
                     _format_yuan_to_grid_wan(f["target_cost"]),
+                    # 本年发生区 (5-9)
+                    fy_display,
                     _format_yuan_to_grid_wan(b["labor_cost"]),
                     _format_yuan_to_grid_wan(b["subcontract_cost"]),
                     _format_yuan_to_grid_wan(b["procurement_cost"]),
-                    _format_yuan_to_grid_wan(f["etc_cost"]) if is_latest else "",
                     _format_yuan_to_grid_wan(b["received_amount"]),
+                    # 当前收口区 (10-13)
+                    f["pilot_status"],
+                    _format_yuan_to_grid_wan(f["etc_cost"]) if is_latest else "",
                     f["planned_end_date"],
                     f["note"] if is_latest else "",
                 ])
                 row_meta.append({"project_id": pid, "fiscal_year": fy})
 
         if len(rows) == 1:
-            rows.append(["", str(date.today().year), "", "执行中", "", "", "", "", "", "", "", "", ""])
+            rows.append(["", "", "", "", "", str(date.today().year), "", "", "", "", "执行中", "", "", ""])
             row_meta.append(None)
 
         return {
@@ -466,7 +471,15 @@ class PilotReconcileService:
                 (r for r in raw_rows if isinstance(r, list) and any(_clean_text(c) != "" for c in r)),
                 [],
             )
-            if len(first_non_empty) >= 13:
+            if len(first_non_empty) >= 14:
+                # 14 列 3 分区顺序（项目底盘 0-4 / 本年发生 5-9 / 当前收口 10-13）
+                col_map = {
+                    "name": 0, "customer_name": 1, "owner": 2, "contract_amount": 3, "target_cost": 4,
+                    "fiscal_year": 5, "labor_cost": 6, "subcontract_cost": 7, "procurement_cost": 8, "received_amount": 9,
+                    "pilot_status": 10, "etc_cost": 11, "planned_end_date": 12, "note": 13,
+                }
+            elif len(first_non_empty) == 13:
+                # 兼容无表头的旧 13 列数组
                 col_map = {
                     "name": 0, "fiscal_year": 1, "owner": 2, "pilot_status": 3, "contract_amount": 4,
                     "target_cost": 5, "labor_cost": 6, "subcontract_cost": 7,
@@ -495,6 +508,7 @@ class PilotReconcileService:
             if not isinstance(row, list) or not any(_clean_text(c) != "" for c in row):
                 continue
             name = _clean_text(cell(row, "name"))
+            customer_name = _clean_text(cell(row, "customer_name"))
             owner = _clean_text(cell(row, "owner"))
             if not name:
                 raise ValueError(f"第 {row_num} 行缺少必填项「项目名称」。")
@@ -537,6 +551,7 @@ class PilotReconcileService:
 
             records.append({
                 "name": name,
+                "customer_name": customer_name,
                 "fiscal_year": fiscal_year,
                 "bound_project_id": bound_pid,
                 "owner": owner,
@@ -706,7 +721,7 @@ class PilotReconcileService:
                     amount_scope="annual",
                     data_source_trust="填报数据",
                     sheet_names=[PILOT_SHEET_NAME],
-                    mapping_used={"scope": "pilot", "columns": 13},
+                    mapping_used={"scope": "pilot", "columns": 14},
                     operator=operator,
                 ),
             )
@@ -750,6 +765,7 @@ class PilotReconcileService:
                     return None
 
                 proj_name = _first_text("name")
+                customer_name = _first_text("customer_name", "")
                 owner = _first_text("owner", "待指定")
                 contract_amt = _first_not_none("contract_amount")
                 target_cost = _first_not_none("target_cost")
@@ -810,6 +826,7 @@ class PilotReconcileService:
                             id=None,
                             project_code=code,
                             name=proj_name,
+                            customer_name=customer_name,
                             source="集团外项目",
                             decision_type="非战略性项目",
                             scale_level=determine_scale_level(contract_val),
@@ -834,6 +851,7 @@ class PilotReconcileService:
                         int(existing.id),  # type: ignore[arg-type]
                         {
                             "name": proj_name,
+                            "customer_name": customer_name,
                             "project_manager": owner,
                             "contract_amount": contract_val,
                             "scale_level": determine_scale_level(contract_val),
@@ -1019,16 +1037,17 @@ class PilotReconcileService:
         export_rows = [list(PILOT_HEADERS)] + [
             [
                 r["name"],
-                "" if r["fiscal_year"] == FISCAL_YEAR_ALL else r["fiscal_year"],
+                r["customer_name"],
                 r["owner"],
-                r["pilot_status"] or "执行中",
                 _format_yuan_to_grid_wan(r["contract_amount"]),
                 _format_yuan_to_grid_wan(r["target_cost"]),
+                "" if r["fiscal_year"] == FISCAL_YEAR_ALL else r["fiscal_year"],
                 _format_yuan_to_grid_wan(r["labor_cost"]),
                 _format_yuan_to_grid_wan(r["subcontract_cost"]),
                 _format_yuan_to_grid_wan(r["procurement_cost"]),
-                _format_yuan_to_grid_wan(r["etc_cost"]),
                 _format_yuan_to_grid_wan(r["received_amount"]),
+                r["pilot_status"] or "执行中",
+                _format_yuan_to_grid_wan(r["etc_cost"]),
                 r["planned_end_date"],
                 r["note"],
             ]
@@ -1167,8 +1186,6 @@ class PilotReconcileService:
                     continue
                 y_tc = float(yb["total_cost"] or 0.0)
                 y_rc = float(yb["received_amount"] or 0.0)
-                if y_tc <= 0 and y_rc <= 0:
-                    continue
                 y_cf = round(y_rc - y_tc, 2)
                 diag.update({
                     "year_labor": yb["labor_cost"],
@@ -1280,14 +1297,14 @@ class PilotReconcileService:
         # Sheet 2: 项目诊断明细
         if is_year:
             detail_headers = [
-                "项目编号", "项目名称", "负责人", "当前状态", "合同额(万)",
+                "项目编号", "项目名称", "客户/甲方", "负责人", "当前状态", "合同额(万)",
                 f"{selected_year}投入(万)", f"{selected_year}回款(万)", f"{selected_year}净现金流(万)",
                 "全周期已投入(万)", "全周期已回款(万)", "全周期净垫资(万)",
                 "全周期盈亏判断", "亏在哪", "超期天数", "建议管理动作", "卡点/备注",
             ]
         else:
             detail_headers = [
-                "项目编号", "项目名称", "负责人", "当前状态", "合同额(万)", "目标成本(万)",
+                "项目编号", "项目名称", "客户/甲方", "负责人", "当前状态", "合同额(万)", "目标成本(万)",
                 "人工(万)", "外协(万)", "采购及其他(万)", "累计已投入(万)", "预计还要花(万)",
                 "累计已回款(万)", "净垫资(万)", "已验收未回款(万)",
                 "盈亏判断", "亏在哪", "超期天数", "建议管理动作", "卡点/备注",
@@ -1296,7 +1313,7 @@ class PilotReconcileService:
         for it in ov["items"]:
             if is_year:
                 detail_rows.append([
-                    it["project_code"], it["name"], it["owner"], it["pilot_status"],
+                    it["project_code"], it["name"], it.get("customer_name") or "", it["owner"], it["pilot_status"],
                     it["contract_wan"],
                     it.get("year_total_cost_wan"), it.get("year_received_wan"), it.get("year_net_cashflow_wan"),
                     it["total_cost_wan"], it["received_wan"], it["net_advance_wan"],
@@ -1305,7 +1322,7 @@ class PilotReconcileService:
                 ])
             else:
                 detail_rows.append([
-                    it["project_code"], it["name"], it["owner"], it["pilot_status"],
+                    it["project_code"], it["name"], it.get("customer_name") or "", it["owner"], it["pilot_status"],
                     it["contract_wan"], it["target_cost_wan"],
                     it["labor_wan"], it["subcontract_wan"], it["procurement_wan"],
                     it["total_cost_wan"], it["etc_wan"],

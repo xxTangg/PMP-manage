@@ -781,6 +781,24 @@
   padding: 12px;
 }
 
+/* 14 列 3 分区：中间「本年发生区」5 列浅蓝底色视觉区分 */
+.sheet-grid-table th.sheet-col-highlight {
+  background: #e0f2fe;
+}
+
+.sheet-grid-table th.sheet-col-highlight .sheet-header-input {
+  background: transparent;
+  color: #0369a1;
+}
+
+.sheet-grid-table td.sheet-col-highlight {
+  background: #f4f9ff;
+}
+
+.sheet-grid-table td.sheet-col-highlight .sheet-cell-input {
+  background: transparent;
+}
+
 @media (max-width: 1200px) {
   .pilot-kpi-grid-5 {
     grid-template-columns: repeat(3, minmax(0, 1fr));

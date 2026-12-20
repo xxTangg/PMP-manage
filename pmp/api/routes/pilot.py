@@ -82,7 +82,7 @@ def get_pilot_grid(request: Request):
 @router.get("/template")
 def download_pilot_template(request: Request, include_sample: bool = False):
     data = request.app.state.container.pilot.build_template_bytes(include_sample=include_sample)
-    fname = "项目盘账表_13列样板.xlsx" if include_sample else "项目盘账表_13列空白模板.xlsx"
+    fname = "项目盘账表_14列样板.xlsx" if include_sample else "项目盘账表_14列空白模板.xlsx"
     encoded = quote(fname)
     return Response(
         content=data,

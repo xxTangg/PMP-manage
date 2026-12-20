@@ -59,6 +59,7 @@ def diagnose_pilot_project(
     project_id: int,
     project_code: str,
     name: str,
+    customer_name: str = "",
     owner: str,
     pilot_status: str,
     contract_amount: Optional[float],
@@ -352,6 +353,7 @@ def diagnose_pilot_project(
         "project_id": project_id,
         "project_code": project_code,
         "name": name,
+        "customer_name": (customer_name or "").strip(),
         "owner": owner,
         "pilot_status": status,
         "planned_end_date": planned_end_date or "",
@@ -472,16 +474,19 @@ def _build_executive_diagnosis(
     if collect_items:
         top = collect_items[0]
         amt_wan = top["accepted_uncollected_wan"]
+        cust = (top.get("customer_name") or "").strip()
+        who_desc = f"甲方：{cust}，{top['owner']}" if cust else top["owner"]
         candidates.append({
             "category": "催收已验收未回款",
             "category_code": "collect",
             "score": float(top["accepted_uncollected"]) * 1.2,
             "project_id": top["project_id"],
             "project_name": top["name"],
+            "customer_name": cust,
             "owner": top["owner"],
             "amount_wan": amt_wan,
             "amount_label": f"已验收未回款 {amt_wan} 万",
-            "title": f"优先催收「{top['name']}」（{top['owner']}）已验收未回款 {amt_wan} 万",
+            "title": f"优先催收「{top['name']}」（{who_desc}）已验收未回款 {amt_wan} 万",
             "action": top["management_action"],
         })
 
@@ -495,16 +500,19 @@ def _build_executive_diagnosis(
         lbl = f"已贴入 {b['total_cost_wan']} 万" if b["profit_code"] == "no_contract_bleed" else (
             f"风险敞口 {exp_wan} 万" if float(b.get("risk_exposure") or 0.0) > 0 else b["profit_label"]
         )
+        cust = (b.get("customer_name") or "").strip()
+        who_desc = f"甲方：{cust}，{b['owner']}" if cust else b["owner"]
         candidates.append({
             "category": "亏损止血",
             "category_code": "bleed",
             "score": max(float(b.get("risk_exposure") or 0.0), float(b.get("total_cost") or 0.0) * 0.5) * (1.5 if b["profit_code"] == "no_contract_bleed" else 1.1),
             "project_id": b["project_id"],
             "project_name": b["name"],
+            "customer_name": cust,
             "owner": b["owner"],
             "amount_wan": exp_wan,
             "amount_label": lbl,
-            "title": f"止血管控「{b['name']}」（{b['owner']}）：{b['profit_label']}",
+            "title": f"止血管控「{b['name']}」（{who_desc}）：{b['profit_label']}",
             "action": b["management_action"],
         })
 
@@ -516,12 +524,14 @@ def _build_executive_diagnosis(
     if miss_items:
         m = miss_items[0]
         c_wan = m["contract_wan"] or 0.0
+        cust = (m.get("customer_name") or "").strip()
         candidates.append({
             "category": "补齐缺数",
             "category_code": "missing",
             "score": float(m.get("contract_amount") or 0.0) * 0.6 + 100_000.0,
             "project_id": m["project_id"],
             "project_name": m["name"],
+            "customer_name": cust,
             "owner": m["owner"],
             "amount_wan": c_wan,
             "amount_label": f"涉及合同 {c_wan} 万",

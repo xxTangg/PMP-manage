@@ -140,22 +140,22 @@ def test_diagnosis_three_bug_fixes():
     assert settled_ok["accepted_uncollected_wan"] == 24.0
 
 
-def test_cross_year_13col_idempotency_and_12col_compat():
-    """验证 13 列跨年多行防合同额翻倍、单年覆写不冲刷其他年度，以及兼容旧 12 列与 ALL 未分年。"""
+def test_cross_year_14col_idempotency_and_legacy_compat():
+    """验证 14 列 3 分区跨年多行防合同额翻倍、客户甲方去重、单年覆写不冲刷其他年度，以及兼容旧 12/13 列与 ALL 未分年。"""
     with tempfile.TemporaryDirectory() as tmp:
         client, db_path = _make_client(tmp)
 
-        rows_13 = [
+        rows_14 = [
             list(PILOT_HEADERS),
-            ["跨年云安全项目", "2024", "林致远", "执行中", 300, 220, 40, 10, 10, "", 90, "2026-12-31", "2024 首年"],
-            ["跨年云安全项目", "2025", "林致远", "执行中", 300, 220, 60, 20, 15, "", 120, "2026-12-31", "2025 续建"],
-            ["跨年云安全项目", "2026", "林致远", "待验收", 300, 220, 30, 5, 5, 10, 0, "2026-12-31", "2026 收尾"],
+            ["跨年云安全项目", "华东某市大数据局", "林致远", 300, 220, "2024", 40, 10, 10, 90, "执行中", "", "2026-12-31", "2024 首年"],
+            ["跨年云安全项目", "华东某市大数据局", "林致远", 300, 220, "2025", 60, 20, 15, 120, "执行中", "", "2026-12-31", "2025 续建"],
+            ["跨年云安全项目", "华东某市大数据局（新）", "林致远", 300, 220, "2026", 30, 5, 5, 0, "待验收", 10, "2026-12-31", "2026 收尾"],
         ]
 
-        # 保存 2 次验证完全幂等且合同额绝不翻倍
-        r1 = client.post("/api/pilot/save-grid", json={"rows": rows_13, "as_of": FIXED_TODAY})
+        # 保存 2 次验证完全幂等且合同额绝不翻倍、客户/甲方按最新年度去重
+        r1 = client.post("/api/pilot/save-grid", json={"rows": rows_14, "as_of": FIXED_TODAY})
         assert r1.status_code == 200
-        r2 = client.post("/api/pilot/save-grid", json={"rows": rows_13, "as_of": FIXED_TODAY})
+        r2 = client.post("/api/pilot/save-grid", json={"rows": rows_14, "as_of": FIXED_TODAY})
         assert r2.status_code == 200
 
         ov_all = r2.json()["overview"]
@@ -163,12 +163,13 @@ def test_cross_year_13col_idempotency_and_12col_compat():
         assert ov_all["summary"]["total_contract_wan"] == 300.0  # 绝不是 900！
         assert ov_all["summary"]["total_cost_wan"] == 195.0  # 60 + 95 + 40
         assert ov_all["summary"]["total_received_wan"] == 210.0  # 90 + 120 + 0
+        assert ov_all["items"][0]["customer_name"] == "华东某市大数据局（新）"
         assert ov_all["available_years"] == ["2026", "2025", "2024"]
 
         # 通过上传局部文件仅更新 2026 年人工（30 -> 50），验证 2024 / 2025 台账未被冲刷
         patch_2026 = [
             list(PILOT_HEADERS),
-            ["跨年云安全项目", "2026", "林致远", "待验收", 300, 220, 50, 5, 5, 10, 30, "2026-12-31", "2026 补录"],
+            ["跨年云安全项目", "华东某市大数据局（新）", "林致远", 300, 220, "2026", 50, 5, 5, 30, "待验收", 10, "2026-12-31", "2026 补录"],
         ]
         u1 = client.post(
             "/api/pilot/upload",
@@ -183,8 +184,12 @@ def test_cross_year_13col_idempotency_and_12col_compat():
         assert ov_after["summary"]["total_cost_wan"] == 215.0  # 60 + 95 + 60
         assert ov_after["summary"]["total_received_wan"] == 240.0  # 90 + 120 + 30
 
-        # 兼容旧 12 列（无统计年度列）上传 -> 自动归入 ALL 未分年，且不误删已有跨年项目
-        old_12_headers = [h for h in PILOT_HEADERS if h != "统计年度"]
+        # 兼容旧 12 列（无统计年度/无客户列、使用旧表头名）上传 -> 自动归入 ALL 未分年，且不误删已有跨年项目
+        old_12_headers = [
+            "项目名称", "负责人", "当前状态", "合同金额(万)", "目标成本/预算(万)",
+            "总人工成本(万)", "外协/分包成本(万)", "采购及其他费(万)", "预计还要花(万)",
+            "累计已回款(万)", "计划完工/验收日", "卡点/备注",
+        ]
         old_12_rows = [
             old_12_headers,
             ["老旧历史项目", "唐景行", "执行中", 120, 90, 40, 10, 10, "", 50, "2027-01-01", "旧12列导入"],
@@ -198,9 +203,32 @@ def test_cross_year_13col_idempotency_and_12col_compat():
             },
         )
         assert u2.status_code == 200
-        ov_compat = u2.json()["overview"]
-        assert ov_compat["summary"]["project_count"] == 2
+
+        # 兼容旧 13 列（含统计年度、使用旧表头名）上传
+        old_13_headers = [
+            "项目名称", "统计年度", "负责人", "当前状态", "合同金额(万)", "目标成本/预算(万)",
+            "总人工成本(万)", "外协/分包成本(万)", "采购及其他费(万)", "预计还要花(万)",
+            "累计已回款(万)", "计划完工/验收日", "卡点/备注",
+        ]
+        old_13_rows = [
+            old_13_headers,
+            ["旧13列兼容项目", "2025", "王明", "执行中", 150, 110, 30, 10, 5, 20, 60, "2027-06-01", "旧13列导入"],
+        ]
+        u3 = client.post(
+            "/api/pilot/upload",
+            json={
+                "filename": "旧13列模板.xlsx",
+                "content_base64": base64.b64encode(write_xlsx_bytes({PILOT_SHEET_NAME: old_13_rows})).decode("ascii"),
+                "as_of": FIXED_TODAY,
+            },
+        )
+        assert u3.status_code == 200
+        ov_compat = u3.json()["overview"]
+        assert ov_compat["summary"]["project_count"] == 3
         assert ov_compat["unassigned_year_count"] == 1
+        by_name = {it["name"]: it for it in ov_compat["items"]}
+        assert by_name["旧13列兼容项目"]["total_cost_wan"] == 45.0
+        assert by_name["旧13列兼容项目"]["received_wan"] == 60.0
 
         # 检查底层 service_period 存储
         db = Database(str(db_path))
@@ -212,6 +240,30 @@ def test_cross_year_13col_idempotency_and_12col_compat():
             assert periods == {"2024", "2025", "2026", "ALL"}
 
 
+def test_single_year_keeps_black_box_projects():
+    """回归测试 Bug 2：单年视图必须保留显式标记为该年度、但成本与回款全空的黑盒项目。"""
+    with tempfile.TemporaryDirectory() as tmp:
+        client, _ = _make_client(tmp)
+
+        rows = [
+            list(PILOT_HEADERS),
+            ["2026未报账黑盒项目", "某省网信办", "赵六", 180, 140, "2026", "", "", "", "", "执行中", "", "2027-06-30", "刚签约尚未报账"],
+            ["2026正常推进项目", "某城商行", "钱七", 200, 150, "2026", 40, 10, 5, 80, "执行中", 30, "2027-06-30", ""],
+        ]
+        res = client.post("/api/pilot/save-grid", json={"rows": rows, "as_of": FIXED_TODAY})
+        assert res.status_code == 200
+
+        ov_26 = client.get(f"/api/pilot/overview?year=2026&as_of={FIXED_TODAY}").json()
+        assert ov_26["summary"]["project_count"] == 2
+        assert ov_26["summary"]["missing_or_fake_count"] == 1
+        by_name = {it["name"]: it for it in ov_26["items"]}
+        assert "2026未报账黑盒项目" in by_name
+        bb = by_name["2026未报账黑盒项目"]
+        assert bb["profit_code"] == "black_box"
+        assert bb["is_missing_or_fake"] is True
+        assert bb["customer_name"] == "某省网信办"
+
+
 def test_online_rename_and_row_deletion_sync():
     """验证携带 row_meta 在线改名不产生重复项目、删单年行清理该年台账、删全部行清理项目。"""
     with tempfile.TemporaryDirectory() as tmp:
@@ -219,9 +271,9 @@ def test_online_rename_and_row_deletion_sync():
 
         init_rows = [
             list(PILOT_HEADERS),
-            ["待改名项目", "2025", "林致远", "执行中", 200, 150, 50, 10, 10, "", 80, "2026-12-31", ""],
-            ["待改名项目", "2026", "林致远", "执行中", 200, 150, 40, 5, 5, 10, 40, "2026-12-31", ""],
-            ["待删除项目", "2026", "陈志远", "执行中", 100, 80, 30, 0, 0, "", 20, "2026-12-31", ""],
+            ["待改名项目", "某国企信息中心", "林致远", 200, 150, "2025", 50, 10, 10, 80, "执行中", "", "2026-12-31", ""],
+            ["待改名项目", "某国企信息中心", "林致远", 200, 150, "2026", 40, 5, 5, 40, "执行中", 10, "2026-12-31", ""],
+            ["待删除项目", "某科技公司", "陈志远", 100, 80, "2026", 30, 0, 0, 20, "执行中", "", "2026-12-31", ""],
         ]
         client.post("/api/pilot/save-grid", json={"rows": init_rows, "as_of": FIXED_TODAY})
 
@@ -231,11 +283,11 @@ def test_online_rename_and_row_deletion_sync():
         assert len(rows) == 4  # 1 表头 + 3 数据行
         assert len(meta) == 3
 
-        # 1) 原地改名（把「待改名项目」两行均改为「已更名项目」），同时删掉「待改名项目」的 2025 行和「待删除项目」的全部行
+        # 1) 原地改名（把「待改名项目」2026 行改为「已更名项目」），同时删掉 2025 行和「待删除项目」的全部行
         kept_rows = [rows[0]]
         kept_meta = []
         for idx, r in enumerate(rows[1:]):
-            if r[0] == "待改名项目" and r[1] == "2026":
+            if r[0] == "待改名项目" and r[5] == "2026":
                 new_r = list(r)
                 new_r[0] = "已更名项目"
                 kept_rows.append(new_r)
@@ -252,6 +304,7 @@ def test_online_rename_and_row_deletion_sync():
         assert ov["summary"]["project_count"] == 1
         item = ov["items"][0]
         assert item["name"] == "已更名项目"
+        assert item["customer_name"] == "某国企信息中心"
         # 2025 行被删后，仅剩 2026 年的投入 50 万与回款 40 万
         assert item["total_cost_wan"] == 50.0
         assert item["received_wan"] == 40.0
@@ -259,7 +312,7 @@ def test_online_rename_and_row_deletion_sync():
 
 
 def test_overview_all_vs_single_year_five_metrics_and_export_xlsx():
-    """验证 6 个跨年样板在全周期 vs 2026 单年下的 5 类指标、by_owner、executive_diagnosis 与 3 表导出。"""
+    """验证 6 个跨年样板在全周期 vs 2026 单年下的 5 类指标、客户甲方透出、by_owner、executive_diagnosis 与 3 表导出。"""
     with tempfile.TemporaryDirectory() as tmp:
         client, _ = _make_client(tmp)
         reset_resp = client.post("/api/pilot/reset-demo", json={"as_of": FIXED_TODAY})
@@ -283,14 +336,19 @@ def test_overview_all_vs_single_year_five_metrics_and_export_xlsx():
         assert len(s_all["stage_distribution"]) == 5
         assert len(ov_all["by_owner"]) == 6
         assert ov_all["executive_diagnosis"]["headline"]
-        assert 1 <= len(ov_all["executive_diagnosis"]["top_actions"]) <= 3
+        top_actions = ov_all["executive_diagnosis"]["top_actions"]
+        assert 1 <= len(top_actions) <= 3
+        # 优先动作文案中自然带出客户/甲方
+        assert any("甲方：" in act["title"] for act in top_actions)
 
         items_all = {it["name"]: it for it in ov_all["items"]}
         assert items_all["云安全态势感知平台一期建设"]["profit_code"] == "settled_profit"
+        assert items_all["云安全态势感知平台一期建设"]["customer_name"] == "华东某市大数据局"
         assert items_all["政务云等保三级持续托管改造"]["profit_code"] == "high_risk_loss"
         assert items_all["金融行业零信任网关集成项目"]["profit_code"] == "confirmed_loss"
         assert "未含人工" in items_all["金融行业零信任网关集成项目"]["profit_label"]
         assert items_all["能源集团云原生安全防护体系"]["accepted_uncollected_wan"] == 256.0
+        assert items_all["能源集团云原生安全防护体系"]["customer_name"] == "某能源集团数科公司"
         assert items_all["某省厅攻防演练驻场应急保障"]["profit_code"] == "no_contract_bleed"
         assert items_all["老旧安全网关运维历史遗留账"]["profit_code"] == "missing_labor"
 
@@ -312,11 +370,12 @@ def test_overview_all_vs_single_year_five_metrics_and_export_xlsx():
         assert it_26["金融行业零信任网关集成项目"]["year_total_cost_wan"] == 92.0
         assert it_26["金融行业零信任网关集成项目"]["profit_code"] == "confirmed_loss"
 
-        # 3) 导出 Excel 诊断报告（全周期与 2026 年度均返回 3 个工作表）
+        # 3) 导出 Excel 诊断报告（全周期与 2026 年度均返回 3 个工作表，且项目诊断明细含客户/甲方列）
         exp_all = client.get(f"/api/pilot/export?year=all&as_of={FIXED_TODAY}")
         assert exp_all.status_code == 200
         sheets_all = read_xlsx_bytes(exp_all.content)
         assert list(sheets_all.keys()) == ["经营诊断总览", "项目诊断明细", "负责人汇总"]
+        assert "客户/甲方" in sheets_all["项目诊断明细"][0]
         assert len(sheets_all["项目诊断明细"]) == 7  # 1 表头 + 6 项目
         assert len(sheets_all["负责人汇总"]) == 7  # 1 表头 + 6 负责人
 
@@ -324,13 +383,14 @@ def test_overview_all_vs_single_year_five_metrics_and_export_xlsx():
         assert exp_26.status_code == 200
         sheets_26 = read_xlsx_bytes(exp_26.content)
         assert list(sheets_26.keys()) == ["经营诊断总览", "项目诊断明细", "负责人汇总"]
+        assert "客户/甲方" in sheets_26["项目诊断明细"][0]
         assert len(sheets_26["项目诊断明细"]) == 5  # 1 表头 + 4 活跃项目
 
-        # 4) 13 列模板下载验证
+        # 4) 14 列 3 分区模板下载验证
         t_blank = client.get("/api/pilot/template")
         assert t_blank.status_code == 200
         assert read_xlsx_bytes(t_blank.content)[PILOT_SHEET_NAME][0] == list(PILOT_HEADERS)
-        assert len(PILOT_HEADERS) == 13
+        assert len(PILOT_HEADERS) == 14
 
 
 def test_minimal_two_page_frontend_entry():

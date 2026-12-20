@@ -106,6 +106,7 @@ export function mountSheetEditor(container, options = {}) {
   const singleSheet = Boolean(options.singleSheet);
   const readOnly = Boolean(options.readOnly);
   const maxHeight = options.maxHeight || 360;
+  const highlightCols = new Set(Array.isArray(options.highlightCols) ? options.highlightCols : []);
   const onChange = typeof options.onChange === "function" ? options.onChange : () => {};
 
   let sheets = {};
@@ -209,8 +210,13 @@ export function mountSheetEditor(container, options = {}) {
 
     for (let dr = 0; dr < pastedRows.length; dr += 1) {
       const pr = pastedRows[dr];
+      const targetR = startR + dr;
       for (let dc = 0; dc < pr.length; dc += 1) {
-        mat[startR + dr][startC + dc] = pr[dc];
+        mat[targetR][startC + dc] = pr[dc];
+      }
+      // 整块粘贴覆盖第 0 列（项目名称）时，清空对应数据行的旧 project_id 绑定，防不同项目误合并
+      if (startC === 0 && targetR >= 1) {
+        metaArr[targetR - 1] = null;
       }
     }
     notifyChange();
@@ -252,7 +258,8 @@ export function mountSheetEditor(container, options = {}) {
                 <th class="sheet-rownum-th">#</th>
                 ${Array.from({ length: colCount }, (_, c) => {
                   const hVal = (mat[0] && mat[0][c]) || "";
-                  return `<th class="sheet-header-th">
+                  const hlCls = highlightCols.has(c) ? " sheet-col-highlight" : "";
+                  return `<th class="sheet-header-th${hlCls}">
                     <input
                       type="text"
                       class="sheet-cell-input sheet-header-input"
@@ -272,7 +279,7 @@ export function mountSheetEditor(container, options = {}) {
                 return `<tr>
                   <td class="sheet-rownum-td">${r}</td>
                   ${row.map((val, c) => `
-                    <td class="sheet-cell-td">
+                    <td class="sheet-cell-td${highlightCols.has(c) ? " sheet-col-highlight" : ""}">
                       <input
                         type="text"
                         class="sheet-cell-input"
