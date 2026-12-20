@@ -1,4 +1,4 @@
-"""极简盘账 API 路由：12 列在线盘账表、模板下载、一键幂等保存/上传、3 层诊断总览与演示样板重置。"""
+"""极简盘账 API 路由：13 列跨年在线盘账表、模板与诊断报告导出、一键幂等入库、年度切片总览与演示样板重置。"""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ router = APIRouter(prefix="/api/pilot", tags=["极简盘账"])
 class PilotSaveGridRequest(BaseModel):
     rows: Optional[List[List[Any]]] = None
     sheets: Optional[Dict[str, List[List[Any]]]] = None
+    row_meta: Optional[List[Optional[Dict[str, Any]]]] = None
     filename: str = ""
     operator: str = "云安全部"
     as_of: Optional[str] = None
@@ -52,8 +53,25 @@ def _parse_as_of(raw: Optional[str]) -> Optional[date]:
 
 
 @router.get("/overview")
-def get_pilot_overview(request: Request, as_of: Optional[str] = None):
-    return request.app.state.container.pilot.get_overview(as_of=_parse_as_of(as_of))
+def get_pilot_overview(request: Request, year: Optional[str] = None, as_of: Optional[str] = None):
+    return request.app.state.container.pilot.get_overview(
+        as_of=_parse_as_of(as_of),
+        year=year or "all",
+    )
+
+
+@router.get("/export")
+def export_pilot_diagnosis_report(request: Request, year: Optional[str] = None, as_of: Optional[str] = None):
+    data, fname = request.app.state.container.pilot.export_diagnosis_xlsx(
+        as_of=_parse_as_of(as_of),
+        year=year or "all",
+    )
+    encoded = quote(fname)
+    return Response(
+        content=data,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{encoded}"},
+    )
 
 
 @router.get("/grid")
@@ -64,7 +82,7 @@ def get_pilot_grid(request: Request):
 @router.get("/template")
 def download_pilot_template(request: Request, include_sample: bool = False):
     data = request.app.state.container.pilot.build_template_bytes(include_sample=include_sample)
-    fname = "项目盘账表_12列样板.xlsx" if include_sample else "项目盘账表_12列空白模板.xlsx"
+    fname = "项目盘账表_13列样板.xlsx" if include_sample else "项目盘账表_13列空白模板.xlsx"
     encoded = quote(fname)
     return Response(
         content=data,
@@ -78,6 +96,7 @@ def save_pilot_grid(request: Request, body: PilotSaveGridRequest):
     return request.app.state.container.pilot.save_grid(
         rows=body.rows,
         sheets=body.sheets,
+        row_meta=body.row_meta,
         filename=body.filename,
         operator=body.operator,
         as_of=_parse_as_of(body.as_of),

@@ -1,4 +1,13 @@
-"""云安全部门 6 个典型“烂账”演示样板数据（极简盘账 Demo 专用）。"""
+"""云安全部门 6 个典型跨年/“烂账”演示样板数据（13 列极简盘账 Demo 专用）。
+
+覆盖 2024 / 2025 / 2026 三个年度及 1 个未分年（历史累计）项目，完整展示：
+1. 跨年已结项盈利项目（2024 + 2025，缺 ETC 直接按已结项结算最终盈亏，且跨年合同额不翻倍）；
+2. 跨 3 年薄利/超目标成本高危 + 人工拖垮超期项目（2024 + 2025 + 2026，有 ETC 但毛利率 < 5% 且超目标成本）；
+3. 跨年外协超支铁定亏损且漏报人工项目（2025 + 2026，外协+采购已超合同额，人工留空 -> 铁定亏损优先且带漏报人工标签）；
+4. 跨年纸面盈利、严重垫资 + 已验收未回款项目（2025 + 2026，已验收未结清，已验收未回款 256 万）；
+5. 2026 新无合同纯失血项目（合同额为 0，无合同先实施）；
+6. 未分年历史遗留烂账项目（统计年度留空 -> 归入 ALL，填了合同与采购但漏报人工）。
+"""
 
 from __future__ import annotations
 
@@ -13,160 +22,222 @@ def _offset_day(base: date, days: int) -> str:
 
 
 def get_pilot_demo_specs(as_of: Optional[date] = None) -> List[Dict[str, Any]]:
-    """返回 6 个高度还原真实云安全烂账形态的样板规格（金额单位：万元）。"""
+    """返回 6 个高度还原真实云安全跨年/烂账形态的 13 列样板规格（金额单位：万元）。
+
+    列顺序：
+    [项目名称, 统计年度, 负责人, 当前状态, 合同金额(万), 目标成本/预算(万),
+     总人工成本(万), 外协/分包成本(万), 采购及其他费(万), 预计还要花(万),
+     累计已回款(万), 计划完工/验收日, 卡点/备注]
+    """
     today = as_of or date.today()
+    y_cur = today.year
+    y_prev = y_cur - 1
+    y_prev2 = y_cur - 2
+    s_cur, s_prev, s_prev2 = str(y_cur), str(y_prev), str(y_prev2)
+
     return [
-        # 1. 正常盈利项目（边界清晰、成本可控、回款正常）
+        # 1. 跨 2 年已结项盈利项目（2024 + 2025，缺 ETC，已结项直接结算盈利 70 万，毛利率 29.2%）
         {
-            "row": [
-                "云安全态势感知平台一期建设",
-                "林致远",
-                "执行中",
-                240,
-                175,
-                95,
-                25,
-                30,
-                20,
-                144,
-                _offset_day(today, 45),
-                "进度正常，按计划推进初验与二期回款",
-            ],
-            "milestones": [
-                {"name": "安全探针与平台部署上线", "planned_end": _offset_day(today, -35), "actual_end": _offset_day(today, -38), "status": "已完成"},
-                {"name": "客户初验与联调报告签收", "planned_end": _offset_day(today, 15), "actual_end": "", "status": "进行中"},
-                {"name": "终验与等保合规交付", "planned_end": _offset_day(today, 45), "actual_end": "", "status": "未开始"},
-            ],
-            "payment_plan": [
-                {"name": "首付款(30%)", "planned_date": _offset_day(today, -90), "amount": 720000, "received_amount": 720000},
-                {"name": "初验款(30%)", "planned_date": _offset_day(today, -20), "amount": 720000, "received_amount": 720000},
-                {"name": "终验款(30%)", "planned_date": _offset_day(today, 55), "amount": 720000, "received_amount": 0},
-                {"name": "质保金(10%)", "planned_date": _offset_day(today, 410), "amount": 240000, "received_amount": 0},
+            "rows": [
+                [
+                    "云安全态势感知平台一期建设",
+                    s_prev2,
+                    "林致远",
+                    "已结项",
+                    240,
+                    175,
+                    55,
+                    15,
+                    20,
+                    "",
+                    96,
+                    f"{y_prev}-11-30",
+                    "2024 年完成安全探针与平台主体部署",
+                ],
+                [
+                    "云安全态势感知平台一期建设",
+                    s_prev,
+                    "林致远",
+                    "已结项",
+                    240,
+                    175,
+                    45,
+                    15,
+                    20,
+                    "",
+                    120,
+                    f"{y_prev}-11-30",
+                    "已于去年底正式结项，尚余 24 万质保金待到期回收",
+                ],
             ],
         },
-        # 2. 人工拖垮超期项目（缺 ETC，计划终验日已过 4 个月，人工占总投入 > 70%，逼近合同额）
+        # 2. 跨 3 年薄利/超目标成本高危 + 人工拖垮超期项目（2024/2025/2026，合同 180，目标 140，累计 154 + ETC 20 = 174 -> 毛利 6 万 3.3%）
         {
-            "row": [
-                "政务云等保三级持续托管改造",
-                "周明轩",
-                "待验收",
-                180,
-                140,
-                122,
-                18,
-                14,
-                "",
-                72,
-                _offset_day(today, -125),
-                "客户需求反复变更，驻场团队滞留超 4 个月未终验，后续投入未报",
-            ],
-            "milestones": [
-                {"name": "等保差距评估与整改方案", "planned_end": _offset_day(today, -210), "actual_end": _offset_day(today, -205), "status": "已完成"},
-                {"name": "客户终验签收", "planned_end": _offset_day(today, -125), "actual_end": "", "status": "已滞后"},
-            ],
-            "payment_plan": [
-                {"name": "首付款(40%)", "planned_date": _offset_day(today, -230), "amount": 720000, "received_amount": 720000},
-                {"name": "终验款(50%)", "planned_date": _offset_day(today, -110), "amount": 900000, "received_amount": 0},
-                {"name": "质保金(10%)", "planned_date": _offset_day(today, 240), "amount": 180000, "received_amount": 0},
+            "rows": [
+                [
+                    "政务云等保三级持续托管改造",
+                    s_prev2,
+                    "周明轩",
+                    "待验收",
+                    180,
+                    140,
+                    30,
+                    6,
+                    4,
+                    "",
+                    36,
+                    _offset_day(today, -125),
+                    "2024 年启动等保差距评估与一期整改",
+                ],
+                [
+                    "政务云等保三级持续托管改造",
+                    s_prev,
+                    "周明轩",
+                    "待验收",
+                    180,
+                    140,
+                    52,
+                    8,
+                    6,
+                    "",
+                    36,
+                    _offset_day(today, -125),
+                    "2025 年客户需求反复变更导致驻场延长",
+                ],
+                [
+                    "政务云等保三级持续托管改造",
+                    s_cur,
+                    "周明轩",
+                    "待验收",
+                    180,
+                    140,
+                    40,
+                    4,
+                    4,
+                    20,
+                    0,
+                    _offset_day(today, -125),
+                    "驻场团队滞留超 4 个月未终验，预计还要花 20 万，已超目标成本且薄利高危",
+                ],
             ],
         },
-        # 3. 外协超支铁定亏损项目（已投入已超合同额，外协分包占比最高）
+        # 3. 跨 2 年外协超支铁定亏损且漏报人工项目（2025 + 2026，合同 200，外协 168 + 采购 46 = 214 > 200，人工留空）
         {
-            "row": [
-                "金融行业零信任网关集成项目",
-                "陈志远",
-                "执行中",
-                200,
-                160,
-                52,
-                126,
-                42,
-                "",
-                100,
-                _offset_day(today, 20),
-                "异构业务系统适配复杂度低估，外协二次追加导致严重超支",
-            ],
-            "milestones": [
-                {"name": "零信任网关核心部署", "planned_end": _offset_day(today, -45), "actual_end": _offset_day(today, -40), "status": "已完成"},
-                {"name": "行内 18 套应用联调验收", "planned_end": _offset_day(today, 20), "actual_end": "", "status": "进行中"},
-            ],
-            "payment_plan": [
-                {"name": "签约首付款(50%)", "planned_date": _offset_day(today, -120), "amount": 1000000, "received_amount": 1000000},
-                {"name": "终验尾款(50%)", "planned_date": _offset_day(today, 30), "amount": 1000000, "received_amount": 0},
+            "rows": [
+                [
+                    "金融行业零信任网关集成项目",
+                    s_prev,
+                    "陈志远",
+                    "执行中",
+                    200,
+                    160,
+                    "",
+                    96,
+                    26,
+                    "",
+                    100,
+                    _offset_day(today, 20),
+                    "2025 年核心网关采购与首期外协进场",
+                ],
+                [
+                    "金融行业零信任网关集成项目",
+                    s_cur,
+                    "陈志远",
+                    "执行中",
+                    200,
+                    160,
+                    "",
+                    72,
+                    20,
+                    "",
+                    0,
+                    _offset_day(today, 20),
+                    "异构系统适配复杂度低估，外协二次追加已铁定亏损，且未填报自有人工",
+                ],
             ],
         },
-        # 4. 纸面盈利、严重垫资项目（已验收未结清，账面毛利尚可但净垫资极高）
+        # 4. 跨 2 年纸面盈利、严重垫资 + 已验收未回款项目（2025 + 2026，合同 320，投入 215 + ETC 5 = 220，回款 64 -> 已验收未回款 256 万，净垫资 151 万）
         {
-            "row": [
-                "能源集团云原生安全防护体系",
-                "许清欢",
-                "已验收未结清",
-                320,
-                230,
-                115,
-                45,
-                55,
-                5,
-                64,
-                _offset_day(today, -30),
-                "已完成客户验收，但验收单在客户财务审批停滞，仅收到 20% 首付款",
-            ],
-            "milestones": [
-                {"name": "容器安全与微隔离部署", "planned_end": _offset_day(today, -75), "actual_end": _offset_day(today, -72), "status": "已完成"},
-                {"name": "客户正式验收", "planned_end": _offset_day(today, -30), "actual_end": _offset_day(today, -28), "status": "已完成"},
-            ],
-            "payment_plan": [
-                {"name": "首付款(20%)", "planned_date": _offset_day(today, -160), "amount": 640000, "received_amount": 640000},
-                {"name": "验收款(70%)", "planned_date": _offset_day(today, -15), "amount": 2240000, "received_amount": 0},
-                {"name": "质保金(10%)", "planned_date": _offset_day(today, 330), "amount": 320000, "received_amount": 0},
+            "rows": [
+                [
+                    "能源集团云原生安全防护体系",
+                    s_prev,
+                    "许清欢",
+                    "已验收未结清",
+                    320,
+                    230,
+                    70,
+                    30,
+                    40,
+                    "",
+                    64,
+                    _offset_day(today, -30),
+                    "2025 年完成容器安全主体交付并收到 20% 首付款",
+                ],
+                [
+                    "能源集团云原生安全防护体系",
+                    s_cur,
+                    "许清欢",
+                    "已验收未结清",
+                    320,
+                    230,
+                    45,
+                    15,
+                    15,
+                    5,
+                    0,
+                    _offset_day(today, -30),
+                    "已完成客户验收，但验收单在客户财务审批停滞，256 万尾款未回",
+                ],
             ],
         },
-        # 5. 无合同纯失血项目（合同额为 0，无合同先实施，已持续贴入人工与采购/差旅）
+        # 5. 2026 新无合同纯失血项目（合同额为 0，无合同先实施，已贴入 68 万）
         {
-            "row": [
-                "某省厅攻防演练驻场应急保障",
-                "陆沉舟",
-                "无合同先实施",
-                0,
-                "",
-                48,
-                8,
-                12,
-                "",
-                0,
-                _offset_day(today, -15),
-                "客户口头承诺后补协议，已派驻安全专家连续保障 3 个月",
+            "rows": [
+                [
+                    "某省厅攻防演练驻场应急保障",
+                    s_cur,
+                    "陆沉舟",
+                    "无合同先实施",
+                    0,
+                    "",
+                    48,
+                    8,
+                    12,
+                    "",
+                    0,
+                    _offset_day(today, -15),
+                    "客户口头承诺后补协议，已派驻安全专家连续保障 3 个月",
+                ],
             ],
-            "milestones": [],
-            "payment_plan": [],
         },
-        # 6. 疑似漏报人工 / 黑盒项目（填了合同和少量采购，总人工成本留空，暴露“假盈利”）
+        # 6. 未分年历史遗留烂账项目（统计年度留空 -> 归入 ALL，填了合同 150 万与采购 22 万，漏报人工）
         {
-            "row": [
-                "云安全合规审计与漏洞扫描服务",
-                "唐景行",
-                "执行中",
-                150,
-                105,
-                "",
-                0,
-                22,
-                "",
-                45,
-                _offset_day(today, 35),
-                "仅填报扫描设备采购费，尚未填报自有安全工程师人工投入",
-            ],
-            "milestones": [
-                {"name": "扫描工具部署与首轮基线审计", "planned_end": _offset_day(today, 10), "actual_end": "", "status": "进行中"},
-            ],
-            "payment_plan": [
-                {"name": "首付款(30%)", "planned_date": _offset_day(today, -40), "amount": 450000, "received_amount": 450000},
-                {"name": "终验款(70%)", "planned_date": _offset_day(today, 45), "amount": 1050000, "received_amount": 0},
+            "rows": [
+                [
+                    "老旧安全网关运维历史遗留账",
+                    "",
+                    "唐景行",
+                    "执行中",
+                    150,
+                    105,
+                    "",
+                    0,
+                    22,
+                    "",
+                    45,
+                    _offset_day(today, 35),
+                    "历史旧账未拆分年度，仅填报硬件采购费，尚未填报自有工程师人工投入",
+                ],
             ],
         },
     ]
 
 
 def get_pilot_demo_grid_rows(as_of: Optional[date] = None) -> List[List[Any]]:
-    """返回含 12 列标准表头的演示样板二维数组（金额单位：万元）。"""
-    return [list(PILOT_HEADERS), *[list(spec["row"]) for spec in get_pilot_demo_specs(as_of)]]
+    """返回含 13 列标准表头的跨年演示样板二维数组（金额单位：万元）。"""
+    rows: List[List[Any]] = [list(PILOT_HEADERS)]
+    for spec in get_pilot_demo_specs(as_of):
+        for r in spec["rows"]:
+            rows.append(list(r))
+    return rows
