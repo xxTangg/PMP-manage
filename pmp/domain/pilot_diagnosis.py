@@ -525,6 +525,7 @@ def _build_executive_diagnosis(
         m = miss_items[0]
         c_wan = m["contract_wan"] or 0.0
         cust = (m.get("customer_name") or "").strip()
+        who_desc = f"甲方：{cust}，{m['owner']}" if cust else m["owner"]
         candidates.append({
             "category": "补齐缺数",
             "category_code": "missing",
@@ -535,7 +536,7 @@ def _build_executive_diagnosis(
             "owner": m["owner"],
             "amount_wan": c_wan,
             "amount_label": f"涉及合同 {c_wan} 万",
-            "title": f"限期交底「{m['name']}」（{m['owner']}）：补齐人工/实际投入（合同 {c_wan} 万）",
+            "title": f"限期交底「{m['name']}」（{who_desc}）：补齐人工/实际投入（合同 {c_wan} 万）",
             "action": "限期交底：点名负责人 3 天内补齐人工或实际投入，否则挂牌督办",
         })
 

@@ -1,4 +1,4 @@
-"""极简盘账 API 路由：13 列跨年在线盘账表、模板与诊断报告导出、一键幂等入库、年度切片总览与演示样板重置。"""
+"""极简盘账 API 路由：14 列 3 分区跨年盘账表、4 层血缘溯源与假设试算、模板与诊断报告导出、一键幂等入库。"""
 
 from __future__ import annotations
 
@@ -43,6 +43,31 @@ class PilotResetDemoRequest(BaseModel):
     as_of: Optional[str] = None
 
 
+class PilotSimulateRequest(BaseModel):
+    """纯内存假设试算（What-If）请求体，绝不写库。
+
+    overrides 支持万元口径（labor_wan / subcontract_wan / procurement_wan / etc_wan /
+    received_wan / contract_wan / target_cost_wan）与元口径（labor_cost / subcontract_cost /
+    procurement_cost / etc_cost / received_amount / contract_amount / target_cost），
+    以及状态字段（pilot_status / planned_end_date）。
+    """
+
+    project_id: int
+    year: str = "all"
+    fiscal_year: Optional[str] = None
+    overrides: Dict[str, Any] = Field(default_factory=dict)
+    as_of: Optional[str] = None
+
+
+class PilotAIAnalyzeRequest(BaseModel):
+    """AI 经营分析师请求体（mode='diagnosis' 生成深度归因报告，mode='qa' 自由追问）。"""
+
+    mode: str = "diagnosis"
+    question: Optional[str] = None
+    year: str = "all"
+    as_of: Optional[str] = None
+
+
 def _parse_as_of(raw: Optional[str]) -> Optional[date]:
     if not raw or not raw.strip():
         return None
@@ -57,6 +82,52 @@ def get_pilot_overview(request: Request, year: Optional[str] = None, as_of: Opti
     return request.app.state.container.pilot.get_overview(
         as_of=_parse_as_of(as_of),
         year=year or "all",
+    )
+
+
+@router.get("/lineage")
+def get_pilot_lineage(
+    request: Request,
+    target: str,
+    project_id: Optional[int] = None,
+    year: Optional[str] = None,
+    as_of: Optional[str] = None,
+):
+    """向上溯源：project_id 为空返回部门级指标构成与断点；指定 project_id 返回单项目 L0→L1→L2→L3 链路。"""
+    return request.app.state.container.pilot.get_lineage(
+        target=target,
+        project_id=project_id,
+        year=year or "all",
+        as_of=_parse_as_of(as_of),
+    )
+
+
+@router.post("/simulate")
+def simulate_pilot_impact(request: Request, body: PilotSimulateRequest):
+    """纯内存假设试算（What-If，绝不写库），返回单项目与部门总盘子前后对比。"""
+    return request.app.state.container.pilot.simulate_impact(
+        project_id=body.project_id,
+        overrides=body.overrides,
+        year=body.year or "all",
+        fiscal_year=body.fiscal_year,
+        as_of=_parse_as_of(body.as_of),
+    )
+
+
+@router.get("/ai/status")
+def get_pilot_ai_status(request: Request):
+    """查询 AI 经营分析师（DeepSeek）配置状态，不触发模型调用。"""
+    return request.app.state.container.pilot_analyst.status()
+
+
+@router.post("/ai/analyze")
+def run_pilot_ai_analyze(request: Request, body: PilotAIAnalyzeRequest):
+    """调用真实 DeepSeek 执行深度经营归因报告或自由追问（未配置密钥返回 HTTP 503）。"""
+    return request.app.state.container.pilot_analyst.analyze(
+        mode=body.mode,
+        question=body.question,
+        year=body.year or "all",
+        as_of=_parse_as_of(body.as_of),
     )
 
 

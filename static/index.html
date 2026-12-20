@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>项目盘账 · 销售项目管理系统</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%232563eb'/%3E%3Cstop offset='100%25' stop-color='%230ea5e9'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Cpolygon points='16,6.5 24.5,11.2 16,15.8 7.5,11.2' fill='%23ffffff' fill-opacity='0.96'/%3E%3Cpolygon points='7.5,12.6 15.2,16.9 15.2,25.5 7.5,21.2' fill='%23dbeafe' fill-opacity='0.9'/%3E%3Cpolygon points='24.5,12.6 16.8,16.9 16.8,25.5 24.5,21.2' fill='%2393c5fd' fill-opacity='0.88'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="/styles.css?v=5.4.0" />
+  <link rel="stylesheet" href="/styles.css?v=5.6.0" />
 </head>
 <body>
   <div class="app-shell pilot-shell" id="app-shell">
@@ -32,11 +32,16 @@
         </div>
       </div>
 
-      <!-- 极简 2 导航入口 -->
+      <!-- 极简 3 导航入口 -->
       <nav class="nav-list" id="main-nav">
         <button type="button" class="nav-item active" data-view="pilot_overview" title="盘账总览">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
           <span class="nav-label">盘账总览</span>
+        </button>
+
+        <button type="button" class="nav-item" data-view="pilot_ai" title="AI 经营分析">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a4 4 0 0 1 4 4v2h2a4 4 0 0 1 0 8h-2v2a4 4 0 0 1-8 0v-2H6a4 4 0 0 1 0-8h2V6a4 4 0 0 1 4-4z"/><circle cx="12" cy="12" r="2"/></svg>
+          <span class="nav-label">AI 经营分析</span>
         </button>
 
         <button type="button" class="nav-item" data-view="pilot_sheet" title="在线盘账 / 导表">
@@ -63,6 +68,7 @@
       <div id="toast-container" class="toast-container"></div>
 
       <section id="view-pilot_overview" class="view-section active"></section>
+      <section id="view-pilot_ai" class="view-section"></section>
       <section id="view-pilot_sheet" class="view-section"></section>
     </main>
   </div>
@@ -82,6 +88,6 @@
     </div>
   </div>
 
-  <script type="module" src="/js/main.js?v=5.4.0"></script>
+  <script type="module" src="/js/main.js?v=5.6.0"></script>
 </body>
 </html>

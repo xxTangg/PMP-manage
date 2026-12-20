@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from pmp.ai.pilot_analyst import PilotAIAnalyst
 from pmp.ai.workflows import AIWorkflows
 from pmp.application.analytics_query import AnalyticsQuery
 from pmp.application.data_governance import DataGovernanceCoordinator
@@ -25,6 +26,7 @@ class AppContainer:
     commands: ProjectCommands
     imports: ExcelImportService
     pilot: PilotReconcileService
+    pilot_analyst: PilotAIAnalyst
     cases: RiskCaseService
     graph_kg: GraphKGService
     entity_resolution: EntityResolutionService
@@ -54,6 +56,7 @@ class AppContainer:
             db, on_mutation=lambda reason: governance.after_commit(project_id=None, reason=reason, reconcile_cases=False)
         )
         ai = AIWorkflows(queries, graph_kg=graph_kg, cases=cases, governance=governance)
+        pilot_analyst = PilotAIAnalyst(pilot, client=ai.client)
         proactive = ProactiveAnalysisService(db, queries, ai, graph_kg=graph_kg)
         return cls(
             db=db,
@@ -61,6 +64,7 @@ class AppContainer:
             commands=commands,
             imports=imports,
             pilot=pilot,
+            pilot_analyst=pilot_analyst,
             cases=cases,
             graph_kg=graph_kg,
             entity_resolution=entity_resolution,

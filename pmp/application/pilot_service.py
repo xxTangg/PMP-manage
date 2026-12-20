@@ -1,4 +1,4 @@
-"""极简盘账应用服务：13 列跨年分期幂等入库、年度切片与全周期对照、Excel 诊断报告导出。"""
+"""极简盘账应用服务：14 列 3 分区跨年幂等入库、年度切片与全周期对照、4 层字段血缘溯源与假设试算、Excel 诊断报告导出。"""
 
 from __future__ import annotations
 
@@ -28,6 +28,12 @@ from pmp.domain.pilot_diagnosis import (
     PILOT_STATUSES,
     diagnose_pilot_project,
     summarize_pilot_portfolio,
+)
+from pmp.domain.pilot_lineage import (
+    build_lineage_fact_packet,
+    build_project_lineage,
+    simulate_field_impact,
+    trace_upstream,
 )
 from pmp.domain.rules import determine_scale_level
 from pmp.infra.database import Database
@@ -1355,7 +1361,140 @@ class PilotReconcileService:
         return xlsx_bytes, filename
 
     # ------------------------------------------------------------------
-    # 单项目详情（分年度投入/回款拆解明细 + 三项成本构成 + 卡点备注）
+    # 4 层字段血缘溯源、纯内存假设试算（What-If）与标准事实包
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _load_batch_meta_map(
+        conn: sqlite3.Connection,
+        projects: List[Project],
+    ) -> Dict[int, Dict[str, Any]]:
+        batch_ids = sorted({int(p.last_import_batch_id) for p in projects if p.last_import_batch_id})
+        if not batch_ids:
+            return {}
+        placeholders = ",".join("?" for _ in batch_ids)
+        rows = conn.execute(
+            f"SELECT id, filename, data_as_of FROM import_batches WHERE id IN ({placeholders})",
+            batch_ids,
+        ).fetchall()
+        return {
+            int(r["id"]): {
+                "import_batch_id": int(r["id"]),
+                "filename": str(r["filename"] or ""),
+                "data_as_of": str(r["data_as_of"] or ""),
+            }
+            for r in rows
+        }
+
+    def _build_source_meta(
+        self,
+        proj: Project,
+        batch_map: Dict[int, Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        bid = int(proj.last_import_batch_id) if proj.last_import_batch_id else None
+        if bid and bid in batch_map:
+            return dict(batch_map[bid])
+        return {
+            "import_batch_id": bid,
+            "filename": "在线盘账台账",
+            "data_as_of": str(proj.data_as_of or ""),
+        }
+
+    def _collect_lineage_context(
+        self,
+        *,
+        as_of: Optional[date] = None,
+        year: Optional[str] = "all",
+    ) -> Tuple[Dict[str, Any], Dict[int, Dict[str, Any]], List[Dict[str, Any]]]:
+        ref_date = as_of or date.today()
+        selected_year = self._normalize_query_year(year)
+
+        with self.db.read_session() as conn:
+            projects = ProjectRepo.list_all(conn)
+            baselines = BaselineRepo.map_all_current(conn)
+            ledgers_map = LedgerRepo.group_all_by_project(conn)
+            batch_map = self._load_batch_meta_map(conn, projects)
+
+        overview = self.get_overview(as_of=ref_date, year=selected_year)
+        diag_by_pid = {int(it["project_id"]): it for it in overview["items"]}
+
+        project_lineages: Dict[int, Dict[str, Any]] = {}
+        all_inputs: List[Dict[str, Any]] = []
+        for proj in projects:
+            pid = int(proj.id or 0)
+            f, breakdown = self._extract_project_pilot_fields(proj, baselines.get(pid), ledgers_map.get(pid, []))
+            all_inputs.append({"fields": f, "yearly_breakdown": breakdown})
+            diag = diag_by_pid.get(pid) or diagnose_pilot_project(**f, as_of=ref_date)
+            src_meta = self._build_source_meta(proj, batch_map)
+            project_lineages[pid] = build_project_lineage(
+                f,
+                breakdown,
+                diag,
+                source_meta=src_meta,
+                year=selected_year,
+            )
+
+        return overview, project_lineages, all_inputs
+
+    def get_lineage(
+        self,
+        *,
+        target: str,
+        project_id: Optional[int] = None,
+        year: Optional[str] = "all",
+        as_of: Optional[date] = None,
+    ) -> Dict[str, Any]:
+        """向上溯源：支持部门级 KPI 指标与单项目 L0→L1→L2→L3 血缘证据链。"""
+        overview, project_lineages, _ = self._collect_lineage_context(as_of=as_of, year=year)
+        return trace_upstream(target, overview, project_lineages, project_id=project_id)
+
+    def simulate_impact(
+        self,
+        *,
+        project_id: int,
+        overrides: Dict[str, Any],
+        year: Optional[str] = "all",
+        fiscal_year: Optional[str] = None,
+        as_of: Optional[date] = None,
+    ) -> Dict[str, Any]:
+        """纯内存向下影响推演（What-If，绝不写库）。"""
+        ref_date = as_of or date.today()
+        selected_year = self._normalize_query_year(year)
+        norm_fy = None
+        if fiscal_year is not None and str(fiscal_year).strip():
+            norm_fy = _normalize_fiscal_year(fiscal_year)
+
+        with self.db.read_session() as conn:
+            projects = ProjectRepo.list_all(conn)
+            baselines = BaselineRepo.map_all_current(conn)
+            ledgers_map = LedgerRepo.group_all_by_project(conn)
+
+        all_inputs: List[Dict[str, Any]] = []
+        for proj in projects:
+            pid = int(proj.id or 0)
+            f, breakdown = self._extract_project_pilot_fields(proj, baselines.get(pid), ledgers_map.get(pid, []))
+            all_inputs.append({"fields": f, "yearly_breakdown": breakdown})
+
+        return simulate_field_impact(
+            target_project_id=project_id,
+            overrides=overrides,
+            all_project_inputs=all_inputs,
+            as_of=ref_date,
+            year=selected_year,
+            fiscal_year=norm_fy,
+        )
+
+    def get_lineage_fact_packet(
+        self,
+        *,
+        year: Optional[str] = "all",
+        as_of: Optional[date] = None,
+    ) -> Dict[str, Any]:
+        """生成标准只读血缘事实包（供阶段 B AI 经营分析师消费）。"""
+        overview, project_lineages, _ = self._collect_lineage_context(as_of=as_of, year=year)
+        return build_lineage_fact_packet(overview, project_lineages)
+
+    # ------------------------------------------------------------------
+    # 单项目详情（分年度投入/回款拆解明细 + 三项成本构成 + 4 层血缘 + 卡点备注）
     # ------------------------------------------------------------------
     def get_project_details(self, project_id: int, as_of: Optional[date] = None) -> Dict[str, Any]:
         ref_date = as_of or date.today()
@@ -1365,12 +1504,16 @@ class PilotReconcileService:
                 raise KeyError(f"项目 ID {project_id} 不存在")
             bl = BaselineRepo.get_current(conn, project_id)
             ledgers = LedgerRepo.list_by_project(conn, project_id)
+            batch_map = self._load_batch_meta_map(conn, [proj])
 
         f, breakdown = self._extract_project_pilot_fields(proj, bl, ledgers)
         diag = diagnose_pilot_project(**f, as_of=ref_date)
+        src_meta = self._build_source_meta(proj, batch_map)
+        lineage = build_project_lineage(f, breakdown, diag, source_meta=src_meta, year="all")
         return {
             "diagnosis": diag,
             "yearly_breakdown": breakdown,
+            "lineage": lineage,
             "milestones": list(bl.milestones) if bl else [],
             "payment_plan": list(bl.payment_plan) if bl else [],
         }

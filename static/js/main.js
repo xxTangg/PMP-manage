@@ -1,13 +1,15 @@
 /**
- * 极简 2 页前端入口：仅保留「盘账总览」与「在线盘账 / 导表」两个页面。
+ * 极简 3 页前端入口：「盘账总览」、「AI 经营分析」与「在线盘账 / 导表」。
  */
 
 import { toast } from "./api.js?v=5.3.0";
-import { initPilotDetailDrawer, renderPilotOverview } from "./views/pilot_overview.js?v=5.4.0";
-import { renderPilotSheet } from "./views/pilot_sheet.js?v=5.4.0";
+import { renderPilotAI } from "./views/pilot_ai.js?v=5.6.0";
+import { initPilotDetailDrawer, renderPilotOverview } from "./views/pilot_overview.js?v=5.6.0";
+import { renderPilotSheet } from "./views/pilot_sheet.js?v=5.5.0";
 
 const PAGE_TITLES = {
   pilot_overview: "盘账总览",
+  pilot_ai: "AI 经营分析",
   pilot_sheet: "在线盘账 / 导表",
 };
 
@@ -19,15 +21,25 @@ function viewFromHash(rawHash) {
   if (clean.startsWith("sheet") || clean.startsWith("pilot_sheet") || clean.startsWith("import")) {
     return "pilot_sheet";
   }
+  if (clean.startsWith("ai") || clean.startsWith("pilot_ai") || clean.startsWith("analyst")) {
+    return "pilot_ai";
+  }
   return "pilot_overview";
 }
 
 function hashForView(view) {
-  return view === "pilot_sheet" ? "#/sheet" : "#/overview";
+  if (view === "pilot_sheet") return "#/sheet";
+  if (view === "pilot_ai") return "#/ai";
+  return "#/overview";
 }
 
 export function switchView(viewName, { skipHash = false } = {}) {
-  const target = viewName === "pilot_sheet" ? "pilot_sheet" : "pilot_overview";
+  const target =
+    viewName === "pilot_sheet"
+      ? "pilot_sheet"
+      : viewName === "pilot_ai"
+        ? "pilot_ai"
+        : "pilot_overview";
   currentView = target;
 
   document.querySelectorAll(".view-section").forEach((sec) => {
@@ -58,6 +70,8 @@ export async function renderCurrentView() {
   try {
     if (currentView === "pilot_sheet") {
       await renderPilotSheet(switchView);
+    } else if (currentView === "pilot_ai") {
+      await renderPilotAI(switchView);
     } else {
       await renderPilotOverview(switchView);
     }

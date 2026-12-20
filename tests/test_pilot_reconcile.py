@@ -393,8 +393,8 @@ def test_overview_all_vs_single_year_five_metrics_and_export_xlsx():
         assert len(PILOT_HEADERS) == 14
 
 
-def test_minimal_two_page_frontend_entry():
-    """验证默认首页保持严格 2 个导航入口，无模式切换开关或多余菜单。"""
+def test_minimal_three_page_frontend_entry():
+    """验证阶段 B 默认首页保持严格 3 个导航入口（盘账总览 / AI 经营分析 / 在线盘账），绝不恢复旧版复杂菜单。"""
     with tempfile.TemporaryDirectory() as tmp:
         client, _ = _make_client(tmp)
         resp = client.get("/")
@@ -402,8 +402,284 @@ def test_minimal_two_page_frontend_entry():
         html = resp.text
 
         nav_views = re.findall(r'<button[^>]*class="nav-item[^"]*"[^>]*data-view="([^"]+)"', html)
-        assert nav_views == ["pilot_overview", "pilot_sheet"], f"期望 2 个极简入口，实际为: {nav_views}"
+        assert nav_views == ["pilot_overview", "pilot_ai", "pilot_sheet"], f"期望 3 个极简入口，实际为: {nav_views}"
         assert "盘账总览" in html
+        assert "AI 经营分析" in html
         assert "在线盘账 / 导表" in html
-        for forbidden in ("AI 经营分析", "知识图谱", "制度与口径", "工时补录", "模式切换"):
+        for forbidden in ("知识图谱", "制度与口径", "工时补录", "模式切换"):
             assert forbidden not in html
+
+
+def test_lineage_portfolio_and_project_upstream():
+    """验证 GET /api/pilot/lineage 部门级与项目级溯源，以及项目详情附带 lineage。"""
+    with tempfile.TemporaryDirectory() as tmp:
+        client, _ = _make_client(tmp)
+        reset_resp = client.post("/api/pilot/reset-demo", json={"as_of": FIXED_TODAY})
+        assert reset_resp.status_code == 200
+
+        # 1) 部门级指标向上溯源：已验收未回款
+        r_uncol = client.get(f"/api/pilot/lineage?target=accepted_uncollected&year=all&as_of={FIXED_TODAY}")
+        assert r_uncol.status_code == 200
+        d_uncol = r_uncol.json()
+        assert d_uncol["scope"] == "portfolio"
+        assert d_uncol["target"] == "accepted_uncollected"
+        assert d_uncol["value_wan"] == 280.0
+        assert d_uncol["formula"]
+        assert d_uncol["definition"]
+        assert len(d_uncol["source_batches"]) >= 1
+        assert d_uncol["source_batches"][0]["filename"] == "云安全部_跨年6个典型烂账演示样板.xlsx"
+        assert d_uncol["source_batches"][0]["data_as_of"] == FIXED_TODAY
+        # 逐项目贡献按降序排列：能源集团 256 万排第一
+        assert d_uncol["contributions"][0]["project_name"] == "能源集团云原生安全防护体系"
+        assert d_uncol["contributions"][0]["contribution_wan"] == 256.0
+        assert d_uncol["contributions"][0]["customer_name"] == "某能源集团数科公司"
+
+        # 2) 部门级指标向上溯源：2026 年度净现金流
+        r_cf = client.get(f"/api/pilot/lineage?target=year_net_cashflow&year=2026&as_of={FIXED_TODAY}")
+        assert r_cf.status_code == 200
+        d_cf = r_cf.json()
+        assert d_cf["selected_year"] == "2026"
+        assert d_cf["value_wan"] == -283.0
+        assert len(d_cf["contributions"]) == 4
+
+        # 3) 项目级 L0→L1→L2→L3 向上溯源（挑漏报人工的「老旧安全网关运维历史遗留账」）
+        ov = client.get(f"/api/pilot/overview?year=all&as_of={FIXED_TODAY}").json()
+        legacy = next(it for it in ov["items"] if it["name"] == "老旧安全网关运维历史遗留账")
+        pid = legacy["project_id"]
+
+        r_proj = client.get(f"/api/pilot/lineage?target=diagnosis&project_id={pid}&as_of={FIXED_TODAY}")
+        assert r_proj.status_code == 200
+        d_proj = r_proj.json()
+        assert d_proj["scope"] == "project"
+        assert d_proj["project_id"] == pid
+        assert d_proj["source_meta"]["filename"] == "云安全部_跨年6个典型烂账演示样板.xlsx"
+        assert len(d_proj["layers"]["L0"]) >= 3
+        assert len(d_proj["layers"]["L1"]) >= 1
+        assert any(r["rule_code"] == "missing_labor" for r in d_proj["layers"]["L2"])
+        assert len(d_proj["layers"]["L3"]) == 3
+        bp_fields = {bp["field"] for bp in d_proj["missing_breakpoints"]}
+        assert "labor_cost" in bp_fields
+        assert "etc_cost" in bp_fields
+        assert "fiscal_year" in bp_fields
+        assert len(d_proj["evidence_chain"]) == 3
+
+        # 4) GET /api/pilot/projects/{pid}/details 包含 lineage
+        det = client.get(f"/api/pilot/projects/{pid}/details?as_of={FIXED_TODAY}").json()
+        assert "lineage" in det
+        assert det["lineage"]["project_id"] == pid
+        assert len(det["lineage"]["nodes"]["L0"]) == 14
+        assert len(det["lineage"]["nodes"]["L1"]) == 10
+        assert len(det["lineage"]["evidence_chain"]) == 3
+
+
+def test_simulate_field_impact_pure_in_memory():
+    """验证 POST /api/pilot/simulate 纯内存向下推演准确，且绝不修改数据库原值。"""
+    with tempfile.TemporaryDirectory() as tmp:
+        client, _ = _make_client(tmp)
+        client.post("/api/pilot/reset-demo", json={"as_of": FIXED_TODAY})
+
+        ov_before = client.get(f"/api/pilot/overview?year=all&as_of={FIXED_TODAY}").json()
+        by_name = {it["name"]: it for it in ov_before["items"]}
+
+        # 场景 1：给漏报人工的「老旧安全网关运维历史遗留账」（合同150、目标105、采购22）补填人工 60 万 + ETC 10 万
+        # 总成本 82 + ETC 10 = 92 <= 目标 105，利润 58 万（38.7%）-> 从 missing_labor 翻转为 projected_profit
+        legacy = by_name["老旧安全网关运维历史遗留账"]
+        sim1 = client.post(
+            "/api/pilot/simulate",
+            json={
+                "project_id": legacy["project_id"],
+                "year": "all",
+                "overrides": {"labor_wan": 60, "etc_wan": 10},
+                "as_of": FIXED_TODAY,
+            },
+        )
+        assert sim1.status_code == 200
+        body1 = sim1.json()
+        assert body1["before"]["project"]["profit_code"] == "missing_labor"
+        assert body1["after"]["project"]["profit_code"] == "projected_profit"
+        assert body1["delta"]["project"]["rating_flipped"] is True
+        assert body1["after"]["project"]["projected_profit_wan"] == 58.0
+        assert body1["delta"]["portfolio"]["missing_or_fake_count"] == -1
+
+        # 场景 2：给「能源集团云原生安全防护体系」（已验收未回款 256 万，当前回款 64 万）增加回款到 264 万（+200 万）
+        # 部门净垫资同步下降 200 万，部门已验收未回款同步下降 200 万
+        energy = by_name["能源集团云原生安全防护体系"]
+        sim2 = client.post(
+            "/api/pilot/simulate",
+            json={
+                "project_id": energy["project_id"],
+                "year": "all",
+                "overrides": {"received_wan": 264},
+                "as_of": FIXED_TODAY,
+            },
+        )
+        assert sim2.status_code == 200
+        body2 = sim2.json()
+        assert body2["delta"]["project"]["net_advance_wan"] == -200.0
+        assert body2["delta"]["project"]["accepted_uncollected_wan"] == -200.0
+        assert body2["delta"]["portfolio"]["total_net_advance_wan"] == -200.0
+        assert body2["delta"]["portfolio"]["accepted_uncollected_wan"] == -200.0
+
+        # 严格校验数据库原值未被修改
+        ov_after = client.get(f"/api/pilot/overview?year=all&as_of={FIXED_TODAY}").json()
+        assert ov_after["summary"]["total_net_advance_wan"] == ov_before["summary"]["total_net_advance_wan"]
+        assert ov_after["summary"]["accepted_uncollected_wan"] == ov_before["summary"]["accepted_uncollected_wan"]
+        after_legacy = next(it for it in ov_after["items"] if it["project_id"] == legacy["project_id"])
+        assert after_legacy["profit_code"] == "missing_labor"
+        assert after_legacy["labor_wan"] is None
+
+
+def test_build_lineage_fact_packet_structure():
+    """验证 build_lineage_fact_packet 输出紧凑且结构完整（供阶段 B AI 经营分析师复用）。"""
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = Path(tmp) / "pilot_packet_test.db"
+        app = create_app(db_path=str(db_path), seed=False)
+        client = TestClient(app)
+        client.post("/api/pilot/reset-demo", json={"as_of": FIXED_TODAY})
+
+        packet = app.state.container.pilot.get_lineage_fact_packet(
+            year="all",
+            as_of=date.fromisoformat(FIXED_TODAY),
+        )
+        assert packet["schema_version"] == "1.0"
+        assert packet["as_of"] == FIXED_TODAY
+        assert packet["selected_year"] == "all"
+        assert packet["portfolio_metrics"]["project_count"] == 6
+        assert packet["portfolio_metrics"]["total_contract_wan"] == 1090.0
+        assert len(packet["projects"]) == 6
+        assert packet["missing_breakpoints_summary"]["total_count"] > 0
+        assert len(packet["missing_breakpoints_summary"]["by_field"]) >= 1
+
+        sample_proj = packet["projects"][0]
+        assert set(sample_proj.keys()) == {
+            "project_id",
+            "project_code",
+            "name",
+            "customer_name",
+            "owner",
+            "pilot_status",
+            "l0_fields",
+            "l1_metrics",
+            "l2_rules",
+            "l3_conclusion",
+            "missing_breakpoints",
+            "source_meta",
+        }
+        assert len(sample_proj["l0_fields"]) == 14
+        assert len(sample_proj["l1_metrics"]) == 10
+
+
+def test_pilot_ai_unconfigured_returns_503():
+    """验证未配置真实 DEEPSEEK_API_KEY 时：状态接口返回 disabled，分析接口严格返回 HTTP 503（绝不伪造 AI 报告）。"""
+    from pmp.ai.client import AIConfig, OpenAICompatibleClient
+
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = Path(tmp) / "pilot_ai_503.db"
+        app = create_app(db_path=str(db_path), seed=False)
+        app.state.container.pilot_analyst.client = OpenAICompatibleClient(
+            AIConfig(base_url="https://api.deepseek.com", api_key="", model="deepseek-flash")
+        )
+        client = TestClient(app)
+        client.post("/api/pilot/reset-demo", json={"as_of": FIXED_TODAY})
+
+        st = client.get("/api/pilot/ai/status")
+        assert st.status_code == 200
+        assert st.json()["enabled"] is False
+
+        res = client.post("/api/pilot/ai/analyze", json={"mode": "diagnosis", "year": "all", "as_of": FIXED_TODAY})
+        assert res.status_code == 503
+        body = res.json()
+        assert body["error_code"] == "AI_SERVICE_ERROR"
+        assert "DEEPSEEK_API_KEY" in body["error"]
+
+
+def test_pilot_ai_analyst_tools_and_simulations():
+    """验证 AI 经营分析师复用阶段 A 3 个只读血缘工具、收集 What-If 推演卡片且绝不写库。"""
+    from pmp.ai.client import AIConfig, OpenAICompatibleClient
+
+    class _StubDeepSeekClient(OpenAICompatibleClient):
+        def __init__(self, target_pid: int) -> None:
+            super().__init__(AIConfig(base_url="https://api.deepseek.com", api_key="sk-test-stub-key", model="deepseek-flash"))
+            self.target_pid = target_pid
+
+        def chat_with_tools(self, messages, tools, tool_executor, *, temperature=0.2, max_rounds=4):
+            assert max_rounds == 5
+            assert temperature == 0.2
+            tool_names = [t["function"]["name"] for t in tools]
+            assert tool_names == ["get_lineage_fact_packet", "trace_lineage", "simulate_what_if"]
+
+            pkt = tool_executor("get_lineage_fact_packet", {"year": "all"})
+            assert pkt["portfolio_metrics"]["project_count"] == 6
+
+            tr = tool_executor("trace_lineage", {"target": "accepted_uncollected", "year": "all"})
+            assert tr["value_wan"] == 280.0
+
+            sim = tool_executor(
+                "simulate_what_if",
+                {"project_id": self.target_pid, "overrides": {"received_wan": 264}, "year": "all"},
+            )
+            assert sim["delta"]["portfolio"]["accepted_uncollected_wan"] == -200.0
+
+            return {
+                "content": (
+                    f"### 核心结论\n"
+                    f"- 优先催收 [能源集团云原生安全防护体系](lineage://project/{self.target_pid})，"
+                    f"可将 [已验收未回款](lineage://kpi/accepted_uncollected) 压降 200 万。"
+                ),
+                "reasoning_content": "",
+                "tool_calls_used": [
+                    {"name": "get_lineage_fact_packet", "arguments": {"year": "all"}},
+                    {"name": "trace_lineage", "arguments": {"target": "accepted_uncollected", "year": "all"}},
+                    {"name": "simulate_what_if", "arguments": {"project_id": self.target_pid, "overrides": {"received_wan": 264}}},
+                ],
+                "model": "deepseek-flash",
+                "usage": {"total_tokens": 420},
+                "latency_ms": 120,
+            }
+
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = Path(tmp) / "pilot_ai_ok.db"
+        app = create_app(db_path=str(db_path), seed=False)
+        client = TestClient(app)
+        client.post("/api/pilot/reset-demo", json={"as_of": FIXED_TODAY})
+
+        ov_before = client.get(f"/api/pilot/overview?year=all&as_of={FIXED_TODAY}").json()
+        energy = next(it for it in ov_before["items"] if it["name"] == "能源集团云原生安全防护体系")
+        energy_pid = energy["project_id"]
+
+        app.state.container.pilot_analyst.client = _StubDeepSeekClient(energy_pid)
+
+        # 1) 状态就绪
+        st = client.get("/api/pilot/ai/status").json()
+        assert st["enabled"] is True
+        assert st["model"] == "deepseek-flash"
+
+        # 2) 深度经营归因报告（diagnosis）
+        r_diag = client.post("/api/pilot/ai/analyze", json={"mode": "diagnosis", "year": "all", "as_of": FIXED_TODAY})
+        assert r_diag.status_code == 200
+        d_diag = r_diag.json()
+        assert d_diag["mode"] == "diagnosis"
+        assert f"lineage://project/{energy_pid}" in d_diag["content"]
+        assert "lineage://kpi/accepted_uncollected" in d_diag["content"]
+        assert len(d_diag["tool_traces"]) == 3
+        assert len(d_diag["simulations"]) == 1
+        assert d_diag["simulations"][0]["delta"]["portfolio"]["total_net_advance_wan"] == -200.0
+        assert d_diag["simulations"][0]["delta"]["portfolio"]["accepted_uncollected_wan"] == -200.0
+
+        # 3) 自由追问（qa）及空问题校验
+        r_bad = client.post("/api/pilot/ai/analyze", json={"mode": "qa", "question": "   ", "year": "all"})
+        assert r_bad.status_code == 400
+
+        r_qa = client.post(
+            "/api/pilot/ai/analyze",
+            json={"mode": "qa", "question": "如果能源集团回款200万，部门垫资降多少？", "year": "all", "as_of": FIXED_TODAY},
+        )
+        assert r_qa.status_code == 200
+        assert r_qa.json()["mode"] == "qa"
+        assert len(r_qa.json()["simulations"]) == 1
+
+        # 4) 只读安全校验：数据库原值零修改
+        ov_after = client.get(f"/api/pilot/overview?year=all&as_of={FIXED_TODAY}").json()
+        assert ov_after["summary"]["accepted_uncollected_wan"] == ov_before["summary"]["accepted_uncollected_wan"]
+        assert ov_after["summary"]["total_net_advance_wan"] == ov_before["summary"]["total_net_advance_wan"]
+

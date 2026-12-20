@@ -59,6 +59,8 @@ def create_app(
             and (not path.startswith("/api/ai/") or path.startswith("/api/ai/extract-clues/"))
             and not path.startswith("/api/graph/")
             and not path.startswith("/api/imports/parse")
+            and not path.startswith("/api/pilot/simulate")
+            and not path.startswith("/api/pilot/ai/")
             and path != "/api/imports/preview"
             and not path.endswith("/compile-draft")
             and not path.endswith("/dry-run")
