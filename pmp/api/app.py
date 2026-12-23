@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 
 from pmp.ai.client import AIServiceError
 from pmp.api.deps import AppContainer
-from pmp.api.routes import ai, cases, dashboard, fields, graph_kg, imports, ontology_rules, pilot, projects, timesheets
+from pmp.api.routes import ai, cases, dashboard, fields, graph_kg, imports, ontology_rules, pilot, projects, timesheets, workspace
 from pmp.application.access_control import AccessDeniedError
 from pmp.domain.config import RULE_ENGINE_VERSION
 from pmp.domain.rules import RuleViolationError
@@ -61,6 +61,7 @@ def create_app(
             and not path.startswith("/api/imports/parse")
             and not path.startswith("/api/pilot/simulate")
             and not path.startswith("/api/pilot/ai/")
+            and not path.startswith("/api/workspace/")
             and path != "/api/imports/preview"
             and not path.endswith("/compile-draft")
             and not path.endswith("/dry-run")
@@ -121,6 +122,7 @@ def create_app(
     app.include_router(fields.router)
     app.include_router(imports.router)
     app.include_router(pilot.router)
+    app.include_router(workspace.router)
     app.include_router(ai.router)
     app.include_router(ontology_rules.router)
     app.include_router(graph_kg.router)

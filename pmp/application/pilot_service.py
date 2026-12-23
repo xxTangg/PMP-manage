@@ -385,6 +385,7 @@ class PilotReconcileService:
             "received_amount": full_amounts["received_amount"],
             "planned_end_date": proj.end_date or "",
             "note": str(cf.get("pilot_note") or ""),
+            "progress_pct": cf.get("pilot_progress_pct"),
             "cost_unsplit": full_amounts["cost_unsplit"],
             "unsplit_total_cost": full_amounts["unsplit_total_cost"],
         }
@@ -399,9 +400,18 @@ class PilotReconcileService:
 
         rows: List[List[Any]] = [list(PILOT_HEADERS)]
         row_meta: List[Optional[Dict[str, Any]]] = []
+        progress_by_project: Dict[str, Optional[int]] = {}
         for proj in projects:
             pid = int(proj.id or 0)
             f, breakdown = self._extract_project_pilot_fields(proj, baselines.get(pid), ledgers_map.get(pid, []))
+            raw_prog = f.get("progress_pct")
+            if raw_prog is not None:
+                try:
+                    progress_by_project[str(pid)] = max(0, min(100, int(round(float(raw_prog)))))
+                except (TypeError, ValueError):
+                    progress_by_project[str(pid)] = None
+            else:
+                progress_by_project[str(pid)] = None
             latest_fy = max((b["fiscal_year"] for b in breakdown), key=_year_sort_key_desc) if breakdown else FISCAL_YEAR_ALL
             for b in breakdown:
                 fy = b["fiscal_year"]
@@ -432,14 +442,26 @@ class PilotReconcileService:
             rows.append(["", "", "", "", "", str(date.today().year), "", "", "", "", "执行中", "", "", ""])
             row_meta.append(None)
 
+        owners = sorted({str(p.project_manager or "").strip() for p in projects if str(p.project_manager or "").strip()})
+        years_set = {str(date.today().year), str(date.today().year - 1), str(date.today().year + 1)}
+        for m in row_meta:
+            if isinstance(m, dict):
+                fy = str(m.get("fiscal_year") or "").strip()
+                if fy.isdigit() and len(fy) == 4:
+                    years_set.add(fy)
+
         return {
             "sheet_name": PILOT_SHEET_NAME,
             "headers": list(PILOT_HEADERS),
             "sheets": {PILOT_SHEET_NAME: rows},
             "rows": rows,
             "row_meta": row_meta,
+            "progress_by_project": progress_by_project,
             "project_count": len(projects),
             "row_count": len(rows) - 1,
+            "owner_options": owners,
+            "status_options": list(PILOT_STATUSES),
+            "year_options": sorted(years_set, reverse=True),
         }
 
     # ------------------------------------------------------------------
@@ -696,6 +718,7 @@ class PilotReconcileService:
         operator: str,
         as_of: Optional[date] = None,
         sync_deletions: bool = False,
+        progress_updates: Optional[Dict[str, Optional[float]]] = None,
     ) -> Dict[str, Any]:
         cutoff_date = as_of or date.today()
         cutoff = cutoff_date.isoformat()
@@ -811,9 +834,21 @@ class PilotReconcileService:
                 all_recv_blank = all(m.get("received_is_blank", True) for m in period_meta_map.values())
                 all_unsplit = bool(period_meta_map) and all(m.get("cost_unsplit", False) for m in period_meta_map.values())
 
+                next_progress = prev_cf.get("pilot_progress_pct")
+                if isinstance(progress_updates, dict) and proj_name in progress_updates:
+                    raw_p = progress_updates.get(proj_name)
+                    if raw_p is None or str(raw_p).strip() == "":
+                        next_progress = None
+                    else:
+                        try:
+                            next_progress = max(0, min(100, int(round(float(raw_p)))))
+                        except (TypeError, ValueError):
+                            next_progress = None
+
                 cf_updates = {
                     "pilot_status": pilot_status,
                     "pilot_note": note,
+                    "pilot_progress_pct": next_progress,
                     "pilot_contract_is_blank": contract_amt is None,
                     "pilot_target_cost_is_zero": target_cost is not None and target_cost == 0.0,
                     "pilot_labor_is_blank": all_labor_blank,
@@ -1023,11 +1058,12 @@ class PilotReconcileService:
         *,
         sheets: Optional[Dict[str, List[List[Any]]]] = None,
         row_meta: Optional[List[Optional[Dict[str, Any]]]] = None,
+        progress_updates: Optional[Dict[str, Optional[float]]] = None,
         filename: str = "",
         operator: str = "云安全部",
         as_of: Optional[date] = None,
     ) -> Dict[str, Any]:
-        """一键保存在线表格（支持 13 列跨年、改名不重复、删行同步清理）并归档 .xlsx 原件。"""
+        """一键保存在线表格（支持 14 列跨年、3 分表联动、改名不重复、删行同步清理）并归档 .xlsx 原件。"""
         grid_rows: List[List[Any]] = []
         if rows is not None:
             grid_rows = rows
@@ -1070,6 +1106,7 @@ class PilotReconcileService:
             operator=operator,
             as_of=as_of,
             sync_deletions=row_meta is not None,
+            progress_updates=progress_updates,
         )
 
     def upload_file(
@@ -1273,9 +1310,12 @@ class PilotReconcileService:
             ],
             ["已验收未回款(万)", s["accepted_uncollected_wan"], f"涉及 {s['accepted_uncollected_count']} 个已验收/已结项项目"],
             ["可预测项目总盈亏(万)", s["predictable_profit_wan"] if s["predictable_profit_wan"] is not None else "暂缺", f"整体预测毛利率 {s['overall_margin_pct']}%" if s.get("overall_margin_pct") is not None else ""],
+            ["健康灯分布（红/黄/绿）", f"红 {s.get('health_lights', {}).get('red', 0)} / 黄 {s.get('health_lights', {}).get('yellow', 0)} / 绿 {s.get('health_lights', {}).get('green', 0)}", "红灯为亏损/超预算/无合同/超期高危，黄灯为垫资/缺数/临期/待决策"],
             ["亏损 / 高危项目数", s["loss_or_risk_count"], f"风险敞口 {s['risk_exposure_wan']} 万"],
             ["缺数与假盈利项目数", s["missing_or_fake_count"], f"未分年历史项目 {ov['unassigned_year_count']} 个"],
             ["超期未验收项目数", s["overdue_count"], f"最长超期 {s['max_overdue_days']} 天"],
+            ["30天内待验收项目数", s.get("countdown", {}).get("due_within_30d_count", 0), "近期需盯紧验收签字节点"],
+            ["标记需拍板/协调项目数", s.get("countdown", {}).get("needs_decision_count", 0), "卡点备注含 [需拍板] 或 [需协调]"],
             [],
             ["三、优先拍板动作 (Top 3)", "类型", "项目与负责人", "涉及金额/口径", "建议动作"],
         ]
@@ -1306,17 +1346,18 @@ class PilotReconcileService:
                 "项目编号", "项目名称", "客户/甲方", "负责人", "当前状态", "合同额(万)",
                 f"{selected_year}投入(万)", f"{selected_year}回款(万)", f"{selected_year}净现金流(万)",
                 "全周期已投入(万)", "全周期已回款(万)", "全周期净垫资(万)",
-                "全周期盈亏判断", "亏在哪", "超期天数", "建议管理动作", "卡点/备注",
+                "全周期盈亏判断", "亏在哪", "超期天数", "建议管理动作", "卡点/备注", "健康灯", "过会标记",
             ]
         else:
             detail_headers = [
                 "项目编号", "项目名称", "客户/甲方", "负责人", "当前状态", "合同额(万)", "目标成本(万)",
                 "人工(万)", "外协(万)", "采购及其他(万)", "累计已投入(万)", "预计还要花(万)",
                 "累计已回款(万)", "净垫资(万)", "已验收未回款(万)",
-                "盈亏判断", "亏在哪", "超期天数", "建议管理动作", "卡点/备注",
+                "盈亏判断", "亏在哪", "超期天数", "建议管理动作", "卡点/备注", "健康灯", "过会标记",
             ]
         detail_rows: List[List[Any]] = [detail_headers]
         for it in ov["items"]:
+            dec_tags_str = "、".join(it.get("decision_tags") or [])
             if is_year:
                 detail_rows.append([
                     it["project_code"], it["name"], it.get("customer_name") or "", it["owner"], it["pilot_status"],
@@ -1324,7 +1365,7 @@ class PilotReconcileService:
                     it.get("year_total_cost_wan"), it.get("year_received_wan"), it.get("year_net_cashflow_wan"),
                     it["total_cost_wan"], it["received_wan"], it["net_advance_wan"],
                     it["profit_label"], it["where_lost_label"], it["overdue_days"],
-                    it["management_action"], it["note"],
+                    it["management_action"], it["note"], it.get("health_light_label") or "", dec_tags_str,
                 ])
             else:
                 detail_rows.append([
@@ -1334,7 +1375,7 @@ class PilotReconcileService:
                     it["total_cost_wan"], it["etc_wan"],
                     it["received_wan"], it["net_advance_wan"], it["accepted_uncollected_wan"],
                     it["profit_label"], it["where_lost_label"], it["overdue_days"],
-                    it["management_action"], it["note"],
+                    it["management_action"], it["note"], it.get("health_light_label") or "", dec_tags_str,
                 ])
 
         # Sheet 3: 负责人汇总
@@ -1525,20 +1566,29 @@ class PilotReconcileService:
         milestones: Optional[List[Dict[str, Any]]] = None,
         payment_plan: Optional[List[Dict[str, Any]]] = None,
         note: Optional[str] = None,
+        progress_pct: Optional[float] = None,
         operator: str = "云安全部",
     ) -> Dict[str, Any]:
-        """更新单项目卡点备注（及兼容保留的里程碑/回款节点）。"""
+        """更新单项目卡点备注与当前进度（及兼容保留的里程碑/回款节点）。"""
         with self.db.transaction() as conn:
             proj = ProjectRepo.get(conn, project_id)
             if not proj:
                 raise KeyError(f"项目 ID {project_id} 不存在")
+            cf_patch: Dict[str, Any] = {}
             if note is not None:
+                cf_patch["pilot_note"] = _clean_text(note)
+            if progress_pct is not None:
+                try:
+                    cf_patch["pilot_progress_pct"] = max(0, min(100, int(round(float(progress_pct)))))
+                except (TypeError, ValueError):
+                    pass
+            if cf_patch:
                 ProjectRepo.update(
                     conn,
                     project_id,
-                    {"custom_fields": {"pilot_note": _clean_text(note)}},
+                    {"custom_fields": cf_patch},
                     operator=operator,
-                    reason="更新极简盘账卡点备注",
+                    reason="更新极简盘账卡点备注与进度",
                 )
             if milestones is not None or payment_plan is not None:
                 bl = BaselineRepo.get_current(conn, project_id)

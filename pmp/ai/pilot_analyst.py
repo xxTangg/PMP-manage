@@ -97,9 +97,9 @@ _SYSTEM_PROMPT = """你是云安全部的「AI 经营分析师」，直接向部
 2. 必须标注可点击血缘锚点：凡提及具体项目或部门核心指标时，务必使用以下 Markdown 链接格式，前端会将其渲染为可点击的血缘穿透按钮：
    - 穿透到单项目血缘抽屉：`[项目名称](lineage://project/<project_id>)`（例如 `[能源集团云原生安全防护体系](lineage://project/4)`）
    - 穿透到部门指标血缘抽屉：`[指标名称](lineage://kpi/<target>)`（target 取自 `total_contract`、`total_cost`、`total_received`、`total_net_advance`、`accepted_uncollected`、`overall_margin_pct`、`risk_exposure`、`year_total_cost`、`year_received`、`year_net_cashflow`）
-3. 严守数据诚实：若项目存在缺失断点（如漏报人工、缺 ETC、未分年），必须明确指出断点对结论的影响，防止假盈利误导决策。
+3. 严守数据诚实：若项目存在缺失断点（如漏报人工、缺后续投入、未分年），必须明确指出断点对结论的影响，防止假盈利误导决策。
 4. 量化推演：当用户提问假设场景，或你在经营归因报告中提出最关键的 1–2 个拍板动作（如催收大额已验收未回款、给漏报人工项目补齐人工）时，主动调用 `simulate_what_if` 获取精确的部门级联改善幅度。
-5. 语言风格：面向管理层，结论先行、直接尖锐、说人话、带具体甲方/负责人/金额，不堆砌空泛套话。"""
+5. 彻底去专业术语：面向业务领导，严禁使用 SPI、CPI、TCPI、BAC、PV、EV、EMV、ETC 等英文缩写，统一用业务大白话（预计亏损、已验收未回款、预计还要花、超期天数、卡点），结论先行、直接尖锐、带具体甲方/负责人/金额。"""
 
 
 class PilotAIAnalyst:
@@ -134,10 +134,10 @@ class PilotAIAnalyst:
         year: Optional[str] = "all",
         as_of: Optional[date] = None,
     ) -> Dict[str, Any]:
-        """执行深度经营归因报告（mode='diagnosis'）或自由追问（mode='qa'）。"""
+        """执行深度经营归因报告（mode='diagnosis'）、四宫格过会汇报（mode='quadrant'）或自由追问（mode='qa'）。"""
         clean_mode = (mode or "diagnosis").strip().lower()
-        if clean_mode not in ("diagnosis", "qa"):
-            raise ValueError(f"不支持的分析模式：「{mode}」（仅支持 'diagnosis' 或 'qa'）。")
+        if clean_mode not in ("diagnosis", "quadrant", "qa"):
+            raise ValueError(f"不支持的分析模式：「{mode}」（仅支持 'diagnosis'、'quadrant' 或 'qa'）。")
 
         clean_question = (question or "").strip()
         if clean_mode == "qa" and not clean_question:
@@ -226,7 +226,21 @@ class PilotAIAnalyst:
                 "要求结构紧凑、重点突出：\n"
                 "1. **一页纸经营定性与核心矛盾**（结合跨项目、跨年度、甲方与负责人维度指出最痛的 2–3 个问题）；\n"
                 "2. **Top 3 优先拍板动作**（每条带具体项目血缘链接、甲方、负责人、金额；并至少对最关键的 1–2 个动作调用 `simulate_what_if` 量化执行后的部门净垫资/高危项数改善）；\n"
-                "3. **数据缺失断点与防假盈利核查清单**（点出缺人工/缺 ETC/未分年项目及核查底线）。\n\n"
+                "3. **数据缺失断点与防假盈利核查清单**（点出缺人工/缺后续投入/未分年项目及核查底线）。\n\n"
+                f"当前视角血缘事实包（JSON）：\n{packet_json}"
+            )
+        elif clean_mode == "quadrant":
+            user_prompt = (
+                f"请基于以下云安全部【{scope_label}】标准血缘事实包（核算日 {ref_date.isoformat()}），"
+                "生成一份可直接投屏开周会/月会的【四宫格过会汇报】，严格按以下 4 个一级标题输出，每项 3–4 条精炼要点，全程禁用专业缩写，每条附可点击血缘链接：\n\n"
+                "## ① 本期核心进展\n"
+                "（整体盘子、回款与交付推进亮点，附 KPI 与项目血缘链接）\n\n"
+                "## ② 偏差与卡点（附血缘证据）\n"
+                "（红灯亏损/超期/垫资/缺数防假盈利核查清单，点名项目、甲方与负责人）\n\n"
+                "## ③ 下期动作\n"
+                "（具体到责任人和时间节点的收口与催收动作，对最关键 1–2 项调用 `simulate_what_if` 给出量化改善幅度）\n\n"
+                "## ④ 需领导拍板/支持事项\n"
+                "（直接聚焦需要管理层当场拍板的止血、补签协议、大额催收或跨部门协调事项）\n\n"
                 f"当前视角血缘事实包（JSON）：\n{packet_json}"
             )
         else:

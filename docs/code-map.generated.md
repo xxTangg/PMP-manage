@@ -8,13 +8,13 @@
 
 | 维度 | 统计 |
 | --- | --- |
-| 后端业务模块 (`pmp/` + `run.py`) | 98 个文件 / 49378 行 |
-| FastAPI HTTP 端点 | 141 个 |
+| 后端业务模块 (`pmp/` + `run.py`) | 99 个文件 / 49851 行 |
+| FastAPI HTTP 端点 | 146 个 |
 | SQLite 核心数据表 | 31 张 |
-| 前端原生 JS (`static/js/`) | 57 个文件 / 19734 行 |
-| 前端样式 (`static/styles.css` + `static/css/`) | 7 个文件 / 8489 行 |
+| 前端原生 JS (`static/js/`) | 57 个文件 / 20605 行 |
+| 前端样式 (`static/styles.css` + `static/css/`) | 7 个文件 / 9931 行 |
 | 流程图插件源码 (`frontend-process-map/src/`) | 4 个文件 |
-| 自动化测试 (`tests/test_*.py`) | 31 个文件 / 205 个用例 |
+| 自动化测试 (`tests/test_*.py`) | 31 个文件 / 206 个用例 |
 
 ## 1. 后端模块与关键符号
 
@@ -22,7 +22,7 @@
 
 | 文件 | 行数 | 职责摘要 | 关键符号 |
 | --- | ---: | --- | --- |
-| `pmp/api/app.py` | 131 | FastAPI 应用工厂：注册全部业务路由、防前端旧模块缓存中间件与静态托管。 | `create_app()` |
+| `pmp/api/app.py` | 133 | FastAPI 应用工厂：注册全部业务路由、防前端旧模块缓存中间件与静态托管。 | `create_app()` |
 | `pmp/api/deps.py` | 74 | 应用依赖容器：集中管理 Database、读写用例、Excel 导入服务与 AI 编排实例。 | `AppContainer` |
 | `pmp/api/routes/ai.py` | 411 | AI 辅助分析路由（流式简报 / 异常整改回填 / 只读经营问数 / 决算复盘起草 / 连通检测）。 | `AssistantAskRequest`, `InvestigateRequest`, `SaveReportRequest`, `FollowupReportRequest`, `ClueExtractRequest`, `BatchTriageRequest`, `ai_status()`, `ai_test_connection()`, …(+32) |
 | `pmp/api/routes/cases.py` | 73 | 经营问题与督办闭环路由：列表、详情、人工建单、分派、提交复核、独立复核裁定。 | `list_cases()`, `get_case()`, `create_case()`, `add_case_note()`, `assign_case()`, `submit_review()`, `review_case()`, `reconcile_cases()` |
@@ -31,9 +31,10 @@
 | `pmp/api/routes/graph_kg.py` | 341 | Neo4j 语义对齐知识图谱 REST API：状态探测、全量同步与 Cypher 归因查询。 | `get_graph_status()`, `get_graph_consistency()`, `sync_graph()`, `sync_project_graph()`, `get_project_semantic_evidence()`, `get_project_loss_attribution()`, `get_project_node_compliance()`, `get_project_downstream_impact()`, …(+18) |
 | `pmp/api/routes/imports.py` | 140 | Excel 经营数据接入、字段映射确认、历史批次查询与样例模板下载路由。 | `ExcelParseRequest`, `SheetConfigInput`, `ExcelConfirmRequest`, `GridParseRequest`, `list_import_batches()`, `download_sample_template()`, `get_grid_template()`, `get_project_grid()`, …(+5) |
 | `pmp/api/routes/ontology_rules.py` | 106 | 运行态本体规则编译治理路由：状态总览 / 编译上下文 / AI编译草案 / 全库干跑 / 人工批准启用 / 停用。 | `CompileDraftRequest`, `DryRunRuleRequest`, `ActivateRuleRequest`, `DisableRuleRequest`, `get_ontology_catalog()`, `list_ontology_rule_statuses()`, `get_rule_compilation_context()`, `compile_rule_draft()`, …(+3) |
-| `pmp/api/routes/pilot.py` | 215 | 极简盘账 API 路由：14 列 3 分区跨年盘账表、4 层血缘溯源与假设试算、模板与诊断报告导出、一键幂等入库。 | `PilotSaveGridRequest`, `PilotUploadRequest`, `PilotDetailsUpdateRequest`, `PilotResetDemoRequest`, `PilotSimulateRequest`, `PilotAIAnalyzeRequest`, `get_pilot_overview()`, `get_pilot_lineage()`, …(+11) |
+| `pmp/api/routes/pilot.py` | 219 | 极简盘账 API 路由：14 列 3 分区跨年盘账表、4 层血缘溯源与假设试算、模板与诊断报告导出、一键幂等入库。 | `PilotSaveGridRequest`, `PilotUploadRequest`, `PilotDetailsUpdateRequest`, `PilotResetDemoRequest`, `PilotSimulateRequest`, `PilotAIAnalyzeRequest`, `get_pilot_overview()`, `get_pilot_lineage()`, …(+11) |
 | `pmp/api/routes/projects.py` | 289 | 项目、主档扩展、基线、收支台账、变更整改与决算路由。 | `list_projects()`, `create_project()`, `get_project_detail()`, `update_project_profile()`, `delete_opportunity_project()`, `get_project_anomaly()`, `get_project_forecast()`, `get_project_lifecycle()`, …(+26) |
 | `pmp/api/routes/timesheets.py` | 72 | 一日一填报快捷工时与审核路由。 | `TimesheetSettleBatchRequest`, `list_timesheets()`, `create_batch()`, `update_timesheet()`, `delete_timesheet()`, `review_batch()`, `settle_batch()` |
+| `pmp/api/routes/workspace.py` | 198 | 原型全字段台账工作区持久化与 AI 经营分析接口（SQLite 实时同步 + DeepSeek 过会汇报与追问）。 | `WorkspaceStatePayload`, `WorkspaceAIAnalyzePayload`, `get_workspace_state()`, `save_workspace_state()`, `reset_workspace_state()`, `get_workspace_ai_status()`, `analyze_workspace_ai()` |
 | `pmp/api/schemas.py` | 341 | Pydantic 接口入参校验契约（支持两阶段建档、11 项成本、管理字段配置与附件 17 决算归因）。 | `to_dict()`, `FieldDefinitionRequest`, `FieldDefinitionUpdateRequest`, `BaselineInput`, `ProjectCreateRequest`, `ProjectProfileUpdateRequest`, `TransitionRequest`, `ProgressUpdateRequest`, …(+15) |
 
 ### 应用服务与编排 (`pmp/application`)
@@ -54,7 +55,7 @@
 | `pmp/application/excel_tables.py` | 547 | 制度 Excel 工作表的表头、单位与表单元信息识别。 | `match_headers()`, `labor_attachment()`, `cost_ledger_attachment()`, `detect_scope()`, `extract_sheet()`, `match_pilot_headers()` |
 | `pmp/application/graph_entity_ext.py` | 2343 | Phase 2 业务实体关系图谱扩展：实体提取、Neo4j 写入语句构建、Cypher 查询与 SQLite 降级查询。 | `extract_project_business_entities()`, `build_entity_runtime_stmts()`, `query_project_entity_network_sqlite()`, `query_project_entity_network_neo4j()`, `query_cross_project_entity_links_sqlite()`, `query_cross_project_entity_links_neo4j()`, `query_project_evidence_chain_trace()` |
 | `pmp/application/graph_kg_service.py` | 2553 | 语义对齐知识图谱服务：将制度本体与项目运行态数据同步至 Neo4j，并提供确定性 Cypher 归因查询。 | `GraphKGService` |
-| `pmp/application/pilot_service.py` | 1629 | 极简盘账应用服务：14 列 3 分区跨年幂等入库、年度切片与全周期对照、4 层字段血缘溯源与假设试算、Excel 诊断报告导出。 | `PilotReconcileService` |
+| `pmp/application/pilot_service.py` | 1679 | 极简盘账应用服务：14 列 3 分区跨年幂等入库、年度切片与全周期对照、4 层字段血缘溯源与假设试算、Excel 诊断报告导出。 | `PilotReconcileService` |
 | `pmp/application/proactive_analysis_service.py` | 1057 | 主动经营分析服务：可配置触发、多维假设生成、去重、反证修订/撤回与人工复核（严禁自动整改或审批）。 | `ProactiveAnalysisService` |
 | `pmp/application/project_cmd.py` | 1183 | 事务型写用例服务（落实自动规模划档、涉密卡点、变更自动分级、可配置管理字段校验与 90 天分包借款）。 | `ProjectCommands` |
 | `pmp/application/risk_case_service.py` | 1388 | 经营问题（RiskCase）独立对象管理服务：自动归并项目预警、分派任务、独立复核闭环。 | `RiskCaseService` |
@@ -67,7 +68,7 @@
 | `pmp/ai/client.py` | 1079 | DeepSeek 官方 API 客户端（仅允许接入真实 DeepSeek API，严禁模拟或规则降级）。 | `AIServiceError`, `AIConfig`, `OpenAICompatibleClient` |
 | `pmp/ai/deterministic_qa.py` | 855 | 离线确定性经营问答与简报引擎（无大模型密钥时基于规则引擎与实时台账提供 10 段式结构化回答）。 | `answer_question_deterministically()`, `build_deterministic_briefing()` |
 | `pmp/ai/investigation_tools.py` | 2205 | Phase 1 自主经营调查 Agent 通用原语工具集（6 个基础只读原语）。 | `build_declarative_echarts_option()`, `InvestigationToolRegistry` |
-| `pmp/ai/pilot_analyst.py` | 280 | 基于 4 层字段血缘底座的「AI 经营分析师」（真实 DeepSeek Function Calling，纯只读）。 | `PilotAIAnalyst` |
+| `pmp/ai/pilot_analyst.py` | 294 | 基于 4 层字段血缘底座的「AI 经营分析师」（真实 DeepSeek Function Calling，纯只读）。 | `PilotAIAnalyst` |
 | `pmp/ai/prompts.py` | 343 | AI 场景化提示词模板（管理者视角、结论先行、正文去技术化、严禁编造数字）。 | - |
 | `pmp/ai/query_planner.py` | 1125 | AI 经营分析 Plan-and-Execute 规划器、数据预检、批量执行与上下文预算管理。 | `extract_explicit_scope_filters()`, `run_scope_preflight()`, `build_compact_planning_context()`, `validate_query_plan()`, `QueryPlanExecutor`, `build_evidence_context_packet()` |
 | `pmp/ai/report_verifier.py` | 555 | AI 调查报告后端逐条核验器：将数字核验、证据关联与正文排版解耦，支持自然语言简洁报告的严格事实校验。 | `verify_investigation_report()` |
@@ -104,7 +105,7 @@
 | `pmp/domain/ontology.py` | 721 | Local, version-pinned AutoOnto definitions and mapping contract. | `Ontology`, `load_ontology()`, `evidence_definition()`, `rule_text_hash()`, `is_placeholder_expression()`, `validate_rule_ast()`, `eval_expression()`, `eval_expression_with_evidence()`, …(+2) |
 | `pmp/domain/ontology_projection.py` | 371 | Project local records into canonical AutoOnto objects and instance relationships. | `condition_matches()`, `same_scope()`, `milestone_scope()`, `ProjectObjects`, `project_objects()` |
 | `pmp/domain/payment_nodes.py` | 48 | Shared identity for contractual payment nodes across imports, accounting and evidence. | `payment_node_key()`, `find_payment_node()`, `payment_node_links()`, `identify_plan_nodes()` |
-| `pmp/domain/pilot_diagnosis.py` | 762 | 极简盘账 3 层自动诊断引擎与部门级经营汇总（纯确定性规则，严格区分真实 0 与未填 None）。 | `diagnose_pilot_project()`, `summarize_pilot_portfolio()` |
+| `pmp/domain/pilot_diagnosis.py` | 967 | 极简盘账 3 层自动诊断引擎与部门级经营汇总（纯确定性规则，严格区分真实 0 与未填 None）。 | `diagnose_pilot_project()`, `summarize_pilot_portfolio()` |
 | `pmp/domain/pilot_lineage.py` | 1432 | 4 层字段血缘元模型与纯内存影响推演引擎（纯确定性，零 LLM 依赖）。 | `build_project_lineage()`, `trace_upstream()`, `simulate_field_impact()`, `build_lineage_fact_packet()` |
 | `pmp/domain/process_engine.py` | 637 | Evaluate published AutoOnto activities against local, scoped business facts. | `evaluate_project_process()` |
 | `pmp/domain/process_lineage.py` | 408 | 基于 9 表数据血缘字典的流程节点锚定、前置缺失倒推与后续步骤推演引擎。 | `load_process_lineage()`, `should_guard_false_completion()`, `evaluate_process_progression()` |
@@ -291,6 +292,11 @@
 | `pmp/api/routes/timesheets.py` | `POST` | `/api/timesheets/settle-batch` | `settle_batch` |
 | `pmp/api/routes/timesheets.py` | `DELETE` | `/api/timesheets/{entry_id}` | `delete_timesheet` |
 | `pmp/api/routes/timesheets.py` | `PUT` | `/api/timesheets/{entry_id}` | `update_timesheet` |
+| `pmp/api/routes/workspace.py` | `POST` | `/api/workspace/ai/analyze` | `analyze_workspace_ai` |
+| `pmp/api/routes/workspace.py` | `GET` | `/api/workspace/ai/status` | `get_workspace_ai_status` |
+| `pmp/api/routes/workspace.py` | `POST` | `/api/workspace/reset` | `reset_workspace_state` |
+| `pmp/api/routes/workspace.py` | `GET` | `/api/workspace/state` | `get_workspace_state` |
+| `pmp/api/routes/workspace.py` | `PUT` | `/api/workspace/state` | `save_workspace_state` |
 
 ## 3. SQLite 数据表与 AI 工具索引
 
@@ -315,12 +321,12 @@
 | `static/js/charts/profit_bridge.js` | 206 | `orderBridgeItems`, `renderProfitBridgeChart` |
 | `static/js/charts.js` | 13 | - |
 | `static/js/components/flowchart.js` | 521 | `roundedPolylinePath`, `polylineMidpoint`, `routeOrthogonalEdge`, `renderFlowchartCanvas`, `bindFlowchartInteractions` |
-| `static/js/main.js` | 105 | `switchView`, `renderCurrentView` |
+| `static/js/main.js` | 129 | `switchView`, `renderCurrentView` |
 | `static/js/markdown.js` | 148 | `renderMarkdown` |
 | `static/js/modals.js` | 513 | `setupNewProjectModal`, `setupAIBriefingModal` |
 | `static/js/project_summary.js` | 87 | `processHealth`, `operatingFindings`, `projectVerdictParts`, `projectVerdict`, `renderOperatingFindings` |
 | `static/js/route_context.js` | 60 | `parseHashWithContext`, `buildHashWithContext`, `getCurrentRouteContext` |
-| `static/js/sheet_editor.js` | 481 | `parseClipboardTSV`, `mountSheetEditor` |
+| `static/js/sheet_editor.js` | 635 | `parseClipboardTSV`, `mountSheetEditor` |
 | `static/js/sidebar_sync.js` | 70 | `syncImpactSidebarBadges`, `syncSidebarProjectDetail` |
 | `static/js/state.js` | 136 | `todayStr`, `addDaysStr`, `selectWorkflow`, `ALERT_COLORS`, `ROLE_PRESETS`, `VIEW_META`, `state`, `invalidateAllCaches` |
 | `static/js/views/ai_workbench.js` | 1007 | `renderAIWorkbench` |
@@ -353,9 +359,9 @@
 | `static/js/views/impact_graph.js` | 64 | `renderImpactGraphView` |
 | `static/js/views/imports.js` | 1275 | `renderImportsView` |
 | `static/js/views/ontology_explorer.js` | 81 | `renderProcessMapView`, `mountEmbeddedProcessMap`, `renderOntologyExplorer` |
-| `static/js/views/pilot_ai.js` | 421 | `renderPilotAI` |
-| `static/js/views/pilot_overview.js` | 1083 | `renderPilotOverview`, `initPilotDetailDrawer`, `openPortfolioLineageDrawer`, `openPilotDetailDrawer` |
-| `static/js/views/pilot_sheet.js` | 146 | `renderPilotSheet` |
+| `static/js/views/pilot_ai.js` | 461 | `renderPilotAI` |
+| `static/js/views/pilot_overview.js` | 1115 | `renderPilotOverview`, `initPilotDetailDrawer`, `openPortfolioLineageDrawer`, `openPilotDetailDrawer` |
+| `static/js/views/pilot_sheet.js` | 767 | `renderPilotSheet` |
 | `static/js/views/projects.js` | 279 | `renderProjectsList` |
 | `static/js/views/settings.js` | 213 | `renderSettingsView` |
 | `static/js/views/settlement.js` | 263 | `renderSettlementView` |
@@ -370,7 +376,7 @@
 | `static/css/components.css` | 1123 |
 | `static/css/layout.css` | 540 |
 | `static/css/overlays.css` | 257 |
-| `static/css/pilot.css` | 1478 |
+| `static/css/pilot.css` | 2920 |
 | `static/css/tokens.css` | 71 |
 | `static/css/views.css` | 5006 |
 
@@ -421,7 +427,7 @@
 | `tests/test_phase1_process_and_bridge.py` | 269 | 5 | Phase 1 (P0) 自动化验收测试： |
 | `tests/test_phase2_entity_graph.py` | 325 | 6 | Phase 2 实体关系图谱升级回归与契约测试。 |
 | `tests/test_phase3_clues_and_review.py` | 163 | 3 | Phase 3 自动化验收测试： |
-| `tests/test_pilot_reconcile.py` | 685 | 11 | 极简盘账（云安全部 Demo 第 2 轮升级）自动化验收测试。 |
+| `tests/test_pilot_reconcile.py` | 789 | 12 | 极简盘账（云安全部 Demo 第 2 轮升级）自动化验收测试。 |
 | `tests/test_plan_execute_investigation.py` | 666 | 9 | Plan-and-Execute AI 经营分析重构回归测试与优化前后量化对照。 |
 | `tests/test_v3_gap_fixes.py` | 196 | 5 | v3.0 缺口闭环专项回归测试（严格对照《系统升级设计方案 v3.0》12 处缺口逐项验证）。 |
 | `tests/test_v3_phase1_attribution.py` | 446 | 10 | v3.0 Phase 1（v2.9.0 归因定位与反线下循环底座）回归测试集。 |

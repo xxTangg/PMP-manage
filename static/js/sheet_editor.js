@@ -107,6 +107,12 @@ export function mountSheetEditor(container, options = {}) {
   const readOnly = Boolean(options.readOnly);
   const maxHeight = options.maxHeight || 360;
   const highlightCols = new Set(Array.isArray(options.highlightCols) ? options.highlightCols : []);
+  const columnSelects = options.columnSelects && typeof options.columnSelects === "object" ? options.columnSelects : {};
+  const columnWidths = Array.isArray(options.columnWidths) ? options.columnWidths : null;
+  const columnGroups = Array.isArray(options.columnGroups) && options.columnGroups.length ? options.columnGroups : null;
+  const freezeLeftCols = Math.max(0, Number(options.freezeLeftCols) || 0);
+  const rowNumWidth = 40;
+  const datalistPrefix = `sheet-dl-${Math.random().toString(36).slice(2, 8)}`;
   const onChange = typeof options.onChange === "function" ? options.onChange : () => {};
 
   let sheets = {};
@@ -169,7 +175,7 @@ export function mountSheetEditor(container, options = {}) {
   };
 
   const focusCell = (r, c) => {
-    const inp = container.querySelector(`input.sheet-cell-input[data-r="${r}"][data-c="${c}"]`);
+    const inp = container.querySelector(`.sheet-cell-input[data-r="${r}"][data-c="${c}"]`);
     if (inp) {
       inp.focus();
       selRow = r;
@@ -185,6 +191,18 @@ export function mountSheetEditor(container, options = {}) {
     const dataRows = Math.max(0, mat.slice(1).filter((r) => r.some((v) => String(v || "").trim() !== "")).length);
     const colLetter = String.fromCharCode(65 + (selCol % 26));
     st.textContent = `当前格 ${colLetter}${selRow + 1} · 有效数据 ${dataRows} 行${dirty ? " · 已修改（待确认入库）" : ""}`;
+  };
+
+  const makeBlankDataRow = (cols) => {
+    const row = new Array(cols).fill("");
+    Object.keys(columnSelects).forEach((colKey) => {
+      const idx = Number(colKey);
+      const spec = columnSelects[colKey];
+      if (spec && spec.allowCustom === false && Array.isArray(spec.options) && spec.options.length && idx < cols) {
+        row[idx] = spec.options[0];
+      }
+    });
+    return row;
   };
 
   const applyPasteAt = (startR, startC, pastedRows) => {
@@ -224,12 +242,96 @@ export function mountSheetEditor(container, options = {}) {
     focusCell(startR, startC);
   };
 
+  const getFrozenStyle = (c) => {
+    if (c >= freezeLeftCols) return "";
+    let left = rowNumWidth;
+    for (let i = 0; i < c; i += 1) {
+      left += (columnWidths && columnWidths[i]) || 120;
+    }
+    return ` style="left:${left}px;"`;
+  };
+
+  const getFrozenClass = (c) => {
+    if (c >= freezeLeftCols) return "";
+    return c === freezeLeftCols - 1 ? " is-frozen-col is-frozen-edge" : " is-frozen-col";
+  };
+
+  const renderCellControl = (r, c, val) => {
+    const spec = columnSelects[c];
+    const titleAttr = val ? ` title="${esc(val)}"` : "";
+    if (spec && Array.isArray(spec.options) && !readOnly) {
+      if (spec.allowCustom === false) {
+        const opts = spec.options.slice();
+        if (val && !opts.includes(val)) opts.unshift(val);
+        return `
+          <select class="sheet-cell-input sheet-cell-select" data-r="${r}" data-c="${c}"${titleAttr}>
+            ${opts.map((opt) => `<option value="${esc(opt)}" ${opt === val ? "selected" : ""}>${esc(opt)}</option>`).join("")}
+          </select>
+        `;
+      }
+      const dlId = `${datalistPrefix}-c${c}`;
+      const ph = spec.placeholder ? ` placeholder="${esc(spec.placeholder)}"` : "";
+      return `
+        <input
+          type="text"
+          class="sheet-cell-input"
+          data-r="${r}"
+          data-c="${c}"
+          list="${dlId}"
+          value="${esc(val)}"${ph}${titleAttr}
+        />
+      `;
+    }
+    return `
+      <input
+        type="text"
+        class="sheet-cell-input"
+        data-r="${r}"
+        data-c="${c}"
+        value="${esc(val)}"${titleAttr}
+        ${readOnly ? "readonly" : ""}
+      />
+    `;
+  };
+
+  const renderDatalists = () => {
+    const parts = [];
+    Object.keys(columnSelects).forEach((colKey) => {
+      const spec = columnSelects[colKey];
+      if (spec && Array.isArray(spec.options) && spec.allowCustom !== false) {
+        const dlId = `${datalistPrefix}-c${colKey}`;
+        parts.push(
+          `<datalist id="${dlId}">${spec.options.map((opt) => `<option value="${esc(opt)}"></option>`).join("")}</datalist>`
+        );
+      }
+    });
+    return parts.join("");
+  };
+
   const render = () => {
     const mat = sheets[activeSheet] || normalizeMatrix([], 2, 4);
     const colCount = mat[0] ? mat[0].length : 0;
 
+    let groupOffsets = [];
+    if (columnGroups) {
+      let curCol = 0;
+      groupOffsets = columnGroups.map((g, idx) => {
+        const startCol = curCol;
+        const span = Math.max(1, Math.min(Number(g.cols) || 1, Math.max(1, colCount - curCol)));
+        curCol += span;
+        return { ...g, idx, startCol, span };
+      });
+    }
+
+    const tableClasses = [
+      "sheet-grid-table",
+      columnWidths ? "has-col-widths" : "",
+      columnGroups ? "has-col-groups" : "",
+    ].filter(Boolean).join(" ");
+
     container.innerHTML = `
       <div class="sheet-editor">
+        ${renderDatalists()}
         <div class="sheet-toolbar">
           <div class="sheet-toolbar-left">
             ${!singleSheet ? `
@@ -239,7 +341,20 @@ export function mountSheetEditor(container, options = {}) {
                   return `<button type="button" class="sheet-tab ${name === activeSheet ? "active" : ""}" data-sheet-tab="${esc(name)}">${esc(name)} <span class="sheet-tab-cnt">${cnt}</span></button>`;
                 }).join("")}
               </div>
-            ` : `<span class="muted" style="font-weight:600; color:var(--text-secondary);">在线预览与原地编辑（选中任意格支持 Ctrl+V 粘贴）</span>`}
+            ` : `
+              <div class="sheet-toolbar-heading">
+                <span class="muted" style="font-weight:600; color:var(--text-secondary);">在线预览与原地编辑（支持 Ctrl+V 粘贴）</span>
+                ${groupOffsets.length ? `
+                  <div class="sheet-zone-jumps" role="group" aria-label="分区快速定位">
+                    ${groupOffsets.map((g, idx) => `
+                      <button type="button" class="sheet-zone-pill is-${esc(g.tone || "base")}${idx === 0 ? " active" : ""}" data-se-jump-col="${g.startCol}">
+                        ${esc(g.shortLabel || g.label)}
+                      </button>
+                    `).join("")}
+                  </div>
+                ` : ""}
+              </div>
+            `}
           </div>
           ${!readOnly ? `
             <div class="sheet-toolbar-actions">
@@ -252,14 +367,29 @@ export function mountSheetEditor(container, options = {}) {
         </div>
 
         <div class="sheet-grid-wrap" style="max-height:${maxHeight}px;">
-          <table class="sheet-grid-table">
+          <table class="${tableClasses}">
+            ${columnWidths ? `
+              <colgroup>
+                <col style="width:${rowNumWidth}px;" />
+                ${Array.from({ length: colCount }, (_, c) => `<col style="width:${columnWidths[c] || 110}px;" />`).join("")}
+              </colgroup>
+            ` : ""}
             <thead>
-              <tr>
-                <th class="sheet-rownum-th">#</th>
+              ${groupOffsets.length ? `
+                <tr class="sheet-group-row">
+                  <th class="sheet-rownum-th sheet-group-corner${freezeLeftCols > 0 ? " is-frozen-col" : ""}" style="${freezeLeftCols > 0 ? "left:0;" : ""}"></th>
+                  ${groupOffsets.map((g) => `
+                    <th colspan="${g.span}" class="sheet-group-th is-${esc(g.tone || "base")}">${esc(g.label)}</th>
+                  `).join("")}
+                </tr>
+              ` : ""}
+              <tr class="sheet-col-header-row">
+                <th class="sheet-rownum-th${freezeLeftCols > 0 ? " is-frozen-col" : ""}" style="${freezeLeftCols > 0 ? "left:0;" : ""}">#</th>
                 ${Array.from({ length: colCount }, (_, c) => {
                   const hVal = (mat[0] && mat[0][c]) || "";
                   const hlCls = highlightCols.has(c) ? " sheet-col-highlight" : "";
-                  return `<th class="sheet-header-th${hlCls}">
+                  const frzCls = getFrozenClass(c);
+                  return `<th class="sheet-header-th${hlCls}${frzCls}"${getFrozenStyle(c)}>
                     <input
                       type="text"
                       class="sheet-cell-input sheet-header-input"
@@ -267,7 +397,7 @@ export function mountSheetEditor(container, options = {}) {
                       data-c="${c}"
                       value="${esc(hVal)}"
                       ${readOnly ? "readonly" : ""}
-                      title="表头列 ${c + 1}（可编辑，也可从第 1 行直接粘贴含表头数据）"
+                      title="${esc(hVal || `表头列 ${c + 1}`)}（可编辑，也可直接粘贴含表头数据）"
                     />
                   </th>`;
                 }).join("")}
@@ -277,17 +407,10 @@ export function mountSheetEditor(container, options = {}) {
               ${mat.slice(1).map((row, idx) => {
                 const r = idx + 1;
                 return `<tr>
-                  <td class="sheet-rownum-td">${r}</td>
+                  <td class="sheet-rownum-td${freezeLeftCols > 0 ? " is-frozen-col" : ""}" style="${freezeLeftCols > 0 ? "left:0;" : ""}">${r}</td>
                   ${row.map((val, c) => `
-                    <td class="sheet-cell-td${highlightCols.has(c) ? " sheet-col-highlight" : ""}">
-                      <input
-                        type="text"
-                        class="sheet-cell-input"
-                        data-r="${r}"
-                        data-c="${c}"
-                        value="${esc(val)}"
-                        ${readOnly ? "readonly" : ""}
-                      />
+                    <td class="sheet-cell-td${highlightCols.has(c) ? " sheet-col-highlight" : ""}${getFrozenClass(c)}"${getFrozenStyle(c)}>
+                      ${renderCellControl(r, c, val)}
                     </td>
                   `).join("")}
                 </tr>`;
@@ -298,12 +421,30 @@ export function mountSheetEditor(container, options = {}) {
 
         <div class="sheet-statusbar">
           <span class="sheet-status-text muted"></span>
-          <span class="muted">提示：在 Excel / WPS / 飞书框选复制后，点击任意单元格按 Ctrl+V / ⌘V 即可自动铺开粘贴</span>
+          <span class="muted">提示：${groupOffsets.length ? "点击上方分区标签或拖动底部滚动条可查看全部列；" : ""}在 Excel / WPS / 飞书框选复制后，点击任意格按 Ctrl+V / ⌘V 即可铺开粘贴</span>
         </div>
       </div>
     `;
 
     updateStatus();
+
+    const gridWrap = container.querySelector(".sheet-grid-wrap");
+    const jumpBtns = Array.from(container.querySelectorAll("[data-se-jump-col]"));
+    if (gridWrap && jumpBtns.length) {
+      jumpBtns.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const targetCol = Number(btn.dataset.seJumpCol || 0);
+          let targetLeft = 0;
+          if (targetCol > freezeLeftCols) {
+            for (let i = freezeLeftCols; i < targetCol; i += 1) {
+              targetLeft += (columnWidths && columnWidths[i]) || 110;
+            }
+          }
+          gridWrap.scrollTo({ left: targetLeft, behavior: "smooth" });
+          jumpBtns.forEach((b) => b.classList.toggle("active", b === btn));
+        });
+      });
+    }
 
     // Sheet 页签切换
     container.querySelectorAll("[data-sheet-tab]").forEach((btn) => {
@@ -324,7 +465,7 @@ export function mountSheetEditor(container, options = {}) {
         const cols = curMat[0] ? curMat[0].length : 4;
         if (act === "add-row") {
           pushUndo();
-          curMat.push(new Array(cols).fill(""));
+          curMat.push(makeBlankDataRow(cols));
           metaArr.push(null);
           notifyChange();
           render();
@@ -349,7 +490,7 @@ export function mountSheetEditor(container, options = {}) {
           render();
         } else if (act === "clear-data") {
           pushUndo();
-          sheets[activeSheet] = [curMat[0].slice(), new Array(cols).fill("")];
+          sheets[activeSheet] = [curMat[0].slice(), makeBlankDataRow(cols)];
           rowMeta[activeSheet] = [null];
           selRow = 1;
           selCol = 0;
@@ -364,7 +505,7 @@ export function mountSheetEditor(container, options = {}) {
     if (!table) return;
 
     table.addEventListener("focusin", (e) => {
-      const inp = e.target.closest("input.sheet-cell-input");
+      const inp = e.target.closest(".sheet-cell-input");
       if (!inp) return;
       selRow = Number(inp.dataset.r);
       selCol = Number(inp.dataset.c);
@@ -385,11 +526,22 @@ export function mountSheetEditor(container, options = {}) {
 
     table.addEventListener("input", (e) => {
       if (isComposing || readOnly) return;
-      const inp = e.target.closest("input.sheet-cell-input");
+      const inp = e.target.closest(".sheet-cell-input");
       if (!inp) return;
       const r = Number(inp.dataset.r);
       const c = Number(inp.dataset.c);
       sheets[activeSheet][r][c] = inp.value;
+      notifyChange();
+      updateStatus();
+    });
+
+    table.addEventListener("change", (e) => {
+      if (readOnly) return;
+      const sel = e.target.closest("select.sheet-cell-select");
+      if (!sel) return;
+      const r = Number(sel.dataset.r);
+      const c = Number(sel.dataset.c);
+      sheets[activeSheet][r][c] = sel.value;
       notifyChange();
       updateStatus();
     });
@@ -411,10 +563,10 @@ export function mountSheetEditor(container, options = {}) {
     });
 
     table.addEventListener("keydown", (e) => {
-      const inp = e.target.closest("input.sheet-cell-input");
-      if (!inp || isComposing) return;
-      const r = Number(inp.dataset.r);
-      const c = Number(inp.dataset.c);
+      const ctrl = e.target.closest(".sheet-cell-input");
+      if (!ctrl || isComposing) return;
+      const r = Number(ctrl.dataset.r);
+      const c = Number(ctrl.dataset.c);
       const curMat = sheets[activeSheet];
       const maxR = curMat.length - 1;
       const maxC = (curMat[0] ? curMat[0].length : 1) - 1;
@@ -433,12 +585,14 @@ export function mountSheetEditor(container, options = {}) {
         return;
       }
 
+      if (ctrl.tagName !== "INPUT") return;
+
       if (e.key === "Enter") {
         e.preventDefault();
         const nextR = e.shiftKey ? Math.max(0, r - 1) : r + 1;
         if (nextR > maxR && !readOnly) {
           pushUndo();
-          curMat.push(new Array(maxC + 1).fill(""));
+          curMat.push(makeBlankDataRow(maxC + 1));
           (rowMeta[activeSheet] || (rowMeta[activeSheet] = [])).push(null);
           notifyChange();
           render();

@@ -19,6 +19,7 @@ class PilotSaveGridRequest(BaseModel):
     rows: Optional[List[List[Any]]] = None
     sheets: Optional[Dict[str, List[List[Any]]]] = None
     row_meta: Optional[List[Optional[Dict[str, Any]]]] = None
+    progress_updates: Optional[Dict[str, Optional[float]]] = None
     filename: str = ""
     operator: str = "云安全部"
     as_of: Optional[str] = None
@@ -35,6 +36,7 @@ class PilotDetailsUpdateRequest(BaseModel):
     milestones: Optional[List[Dict[str, Any]]] = None
     payment_plan: Optional[List[Dict[str, Any]]] = None
     note: Optional[str] = None
+    progress_pct: Optional[float] = None
     operator: str = "云安全部"
 
 
@@ -168,6 +170,7 @@ def save_pilot_grid(request: Request, body: PilotSaveGridRequest):
         rows=body.rows,
         sheets=body.sheets,
         row_meta=body.row_meta,
+        progress_updates=body.progress_updates,
         filename=body.filename,
         operator=body.operator,
         as_of=_parse_as_of(body.as_of),
@@ -211,5 +214,6 @@ def update_pilot_project_details(request: Request, project_id: int, body: PilotD
         milestones=body.milestones,
         payment_plan=body.payment_plan,
         note=body.note,
+        progress_pct=body.progress_pct,
         operator=body.operator,
     )

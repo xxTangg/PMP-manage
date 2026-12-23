@@ -7,7 +7,7 @@
  */
 
 import { api, esc, toast } from "../api.js?v=5.3.0";
-import { openPilotDetailDrawer, openPortfolioLineageDrawer } from "./pilot_overview.js?v=5.6.0";
+import { openPilotDetailDrawer, openPortfolioLineageDrawer } from "./pilot_overview.js?v=6.0.0";
 
 const aiState = {
   year: "all",
@@ -222,9 +222,17 @@ export async function renderPilotAI(switchView) {
     toast(err.message || "初始化失败", "err");
   }
 
+  const pendingJump = window.__pilotAiPendingMode || null;
+  window.__pilotAiPendingMode = null;
+  if (pendingJump && pendingJump.year) {
+    aiState.year = pendingJump.year;
+  }
+
   if (aiState.year !== "all" && !availableYears.includes(aiState.year)) {
     aiState.year = "all";
   }
+
+  let triggerAnalyze = null;
 
   const draw = () => {
     const isYear = aiState.year !== "all";
@@ -243,6 +251,9 @@ export async function renderPilotAI(switchView) {
           <span class="pilot-ai-status-pill ${statusData.enabled ? "is-ready" : "is-unconfigured"}">
             ${statusData.enabled ? `● DeepSeek 已就绪 (${esc(statusData.model)})` : "● 未配置 DEEPSEEK_API_KEY"}
           </span>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-ai-run-quadrant" ${aiState.loading ? "disabled" : ""}>
+            ${aiState.loading ? "生成中..." : "生成四宫格过会汇报"}
+          </button>
           <button type="button" class="btn btn-primary btn-sm" id="btn-ai-run-diagnosis" ${aiState.loading ? "disabled" : ""}>
             ${aiState.loading ? "正在基于血缘推演..." : "一键生成经营归因报告"}
           </button>
@@ -251,7 +262,7 @@ export async function renderPilotAI(switchView) {
 
       ${!statusData.enabled ? `
         <div class="pilot-unassigned-banner">
-          <span><strong>尚未配置真实 DeepSeek API Key：</strong>${esc(statusData.message)}（系统严禁伪造 LLM 回复，配置后即可使用一键归因报告与自由追问。）</span>
+          <span><strong>尚未配置真实 DeepSeek API Key：</strong>${esc(statusData.message)}（系统严禁伪造 LLM 回复，配置后即可使用一键归因报告、四宫格过会汇报与自由追问。）</span>
         </div>
       ` : ""}
 
@@ -291,12 +302,15 @@ export async function renderPilotAI(switchView) {
         <div class="pilot-panel pilot-ai-report-card">
           <div class="pilot-ai-report-head">
             <div>
-              <span class="pilot-pill pilot-pill-ok">${res.mode === "qa" ? "自由追问" : "深度经营归因报告"}</span>
+              <span class="pilot-pill pilot-pill-ok">${res.mode === "qa" ? "自由追问" : res.mode === "quadrant" ? "四宫格过会汇报" : "深度经营归因报告"}</span>
               <span class="muted" style="margin-left:8px; font-size:12.5px;">
                 视角：${res.selected_year === "all" ? "全周期" : `${esc(res.selected_year)} 年度`} · 模型：${esc(res.model)} · 耗时 ${Math.round((res.latency_ms || 0) / 100) / 10}s
               </span>
             </div>
-            <span class="muted" style="font-size:12px;">点击正文蓝色/青色徽章可直达字段血缘抽屉</span>
+            <div style="display:flex; align-items:center; gap:8px;">
+              <span class="muted" style="font-size:12px;">点击正文蓝色/青色徽章可直达字段血缘抽屉</span>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-ai-copy-report">一键复制汇报</button>
+            </div>
           </div>
 
           ${res.question ? `<div class="pilot-ai-asked-q"><strong>提问：</strong>${esc(res.question)}</div>` : ""}
@@ -324,7 +338,7 @@ export async function renderPilotAI(switchView) {
             当前在盘 ${projectCount} 个项目已接入 4 层血缘底座
           </div>
           <div class="muted" style="font-size:13px; margin-bottom:14px;">
-            点击右上角「一键生成经营归因报告」，或在上方输入业务问题，AI 将自动调用血缘溯源与假设试算工具给出带穿透锚点的管理层结论。
+            点击右上角「生成四宫格过会汇报」或「一键生成经营归因报告」，也可直接提问，AI 将自动调用血缘溯源与假设试算工具给出带穿透锚点的管理层结论。
           </div>
           <button type="button" class="btn btn-secondary btn-sm" id="btn-ai-back-overview">先看盘账总览 →</button>
         </div>
@@ -375,6 +389,25 @@ export async function renderPilotAI(switchView) {
       runAnalyze("diagnosis");
     });
 
+    container.querySelector("#btn-ai-run-quadrant")?.addEventListener("click", () => {
+      runAnalyze("quadrant");
+    });
+
+    triggerAnalyze = runAnalyze;
+
+    container.querySelector("#btn-ai-copy-report")?.addEventListener("click", async () => {
+      const plain = String(aiState.lastResult?.content || "").replace(
+        /\[([^\]]+)\]\(lineage:\/\/(?:project|kpi)\/[a-zA-Z0-9_-]+\)/g,
+        "$1"
+      );
+      try {
+        await navigator.clipboard.writeText(plain);
+        toast("已复制汇报正文（已自动去除内部链接标记）", "ok");
+      } catch {
+        toast("复制失败，请手动选中复制", "err");
+      }
+    });
+
     const qInput = container.querySelector("#pilot-ai-question-input");
     qInput?.addEventListener("input", (e) => {
       aiState.question = e.target.value;
@@ -418,4 +451,11 @@ export async function renderPilotAI(switchView) {
   };
 
   draw();
+  if (pendingJump && pendingJump.mode) {
+    if (statusData.enabled && typeof triggerAnalyze === "function") {
+      triggerAnalyze(pendingJump.mode);
+    } else if (!statusData.enabled) {
+      toast("未配置 DEEPSEEK_API_KEY，无法调用 AI 深度生成；盘账总览页已提供免模型即时四宫格", "err");
+    }
+  }
 }

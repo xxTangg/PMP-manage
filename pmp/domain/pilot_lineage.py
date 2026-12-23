@@ -41,7 +41,7 @@ L0_FIELD_SPECS: Tuple[Tuple[str, str, str, bool], ...] = (
     ("procurement_cost", "采购及其他费", "本年发生区", True),
     ("received_amount", "回款金额", "本年发生区", True),
     ("pilot_status", "当前状态", "当前收口区", False),
-    ("etc_cost", "预计还要花(ETC)", "当前收口区", True),
+    ("etc_cost", "预计还要花", "当前收口区", True),
     ("planned_end_date", "计划完工/验收日", "当前收口区", False),
     ("note", "卡点/备注", "当前收口区", False),
 )
@@ -103,7 +103,7 @@ PORTFOLIO_METRIC_SPECS: Dict[str, Dict[str, Any]] = {
     "overall_margin_pct": {
         "label": "整体预测毛利率",
         "formula": "可预测项目总预计盈亏 ÷ 可预测项目合同总额 × 100%",
-        "definition": "仅纳入已具备完整成本预测（含 ETC 或已结项/已铁定亏损）且有合同的项目，防缺数失真。",
+        "definition": "仅纳入已具备完整成本预测（已填后续投入或已结项/已铁定亏损）且有合同的项目，防缺数失真。",
         "summary_key": "overall_margin_pct",
         "summary_wan_key": None,
         "is_money": False,
@@ -304,7 +304,7 @@ def build_project_lineage(
     if project_fields.get("etc_cost") is None and pilot_status != "已结项" and has_contract and has_cost:
         missing_breakpoints.append({
             "field": "etc_cost",
-            "label": "预计还要花(ETC)",
+            "label": "预计还要花",
             "status": "missing",
             "impact": "缺少后续完工成本，无法测算最终毛利率，盈亏判断降级为剩余空间/隐性高危",
             "severity": "warning",
@@ -435,20 +435,20 @@ def build_project_lineage(
     eac = diagnosis.get("eac_cost")
     eac_degraded: List[str] = []
     if project_fields.get("etc_cost") is None and pilot_status != "已结项":
-        eac_degraded.append("预计还要花(ETC)")
+        eac_degraded.append("预计还要花")
     if "人工成本" in tc_degraded:
         eac_degraded.append("人工成本")
     eac_formula = (
         "已结项直接按累计已投入结算"
         if (pilot_status == "已结项" and project_fields.get("etc_cost") is None)
-        else "累计已投入 + 预计还要花(ETC)"
+        else "累计已投入 + 预计还要花"
     )
     _add_l1(
         "eac_cost",
-        "完工总成本(EAC)",
+        "预计完工总成本",
         eac,
         _to_wan(eac),
-        _fmt_wan(eac, "暂缺（缺 ETC）"),
+        _fmt_wan(eac, "暂缺（缺后续投入）"),
         [_node_id(pid, "L1", "total_cost"), _node_id(pid, "L0", "etc_cost"), _node_id(pid, "L0", "pilot_status")],
         eac_formula,
         eac_degraded,
@@ -466,7 +466,7 @@ def build_project_lineage(
         _to_wan(proj_profit),
         _fmt_signed_wan(proj_profit, "暂无法测算"),
         [_node_id(pid, "L0", "contract_amount"), _node_id(pid, "L1", "eac_cost")],
-        "合同金额 − 完工总成本(EAC)",
+        "合同金额 − 预计完工总成本",
         pp_degraded,
     )
 
@@ -593,9 +593,9 @@ def build_project_lineage(
             "projected_loss",
             "预计亏损",
             "danger",
-            "完工总成本(EAC) > 合同金额",
-            f"EAC {_fmt_wan(eac)} > 合同 {_fmt_wan(contract_val)}（预计亏 {_fmt_wan(abs(proj_profit or 0.0))}）",
-            f"EAC ≤ 合同额 {_fmt_wan(contract_val)}",
+            "预计完工总成本 > 合同金额",
+            f"预计完工总成本 {_fmt_wan(eac)} > 合同 {_fmt_wan(contract_val)}（预计亏 {_fmt_wan(abs(proj_profit or 0.0))}）",
+            f"预计完工总成本 ≤ 合同额 {_fmt_wan(contract_val)}",
             [_node_id(pid, "L1", "eac_cost"), _node_id(pid, "L0", "contract_amount"), _node_id(pid, "L1", "projected_profit")],
         )
     elif profit_code == "high_risk_loss":
@@ -611,7 +611,7 @@ def build_project_lineage(
             "high_risk_loss",
             "薄利/超目标成本高危",
             "danger",
-            f"预计毛利率 < {THIN_MARGIN_THRESHOLD_PCT:.0f}% 或 完工成本 > 目标成本（缺 ETC 时已投入 ≥ 合同 80%）",
+            f"预计毛利率 < {THIN_MARGIN_THRESHOLD_PCT:.0f}% 或 预计完工总成本 > 目标成本（未填后续投入时已投入 ≥ 合同 80%）",
             "；".join(actual_parts),
             f"毛利率 ≥ {THIN_MARGIN_THRESHOLD_PCT:.0f}% 且 成本 ≤ 目标预算",
             [_node_id(pid, "L1", "projected_margin_pct"), _node_id(pid, "L1", "eac_cost"), _node_id(pid, "L0", "target_cost"), _node_id(pid, "L1", "total_cost")],
@@ -830,7 +830,7 @@ def _item_contribution_for_target(target: str, item: Dict[str, Any]) -> Tuple[fl
     if target == "overall_margin_pct":
         pp = item.get("projected_profit")
         if pp is None:
-            return 0.0, "未纳入毛利率测算（缺 ETC 或无合同）"
+            return 0.0, "未纳入毛利率测算（未填后续投入或无合同）"
         mp = item.get("projected_margin_pct")
         return float(pp), f"单项目毛利率 {mp:.1f}%" if mp is not None else "可预测"
     if target == "risk_exposure":

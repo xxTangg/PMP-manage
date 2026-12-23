@@ -683,3 +683,107 @@ def test_pilot_ai_analyst_tools_and_simulations():
         assert ov_after["summary"]["accepted_uncollected_wan"] == ov_before["summary"]["accepted_uncollected_wan"]
         assert ov_after["summary"]["total_net_advance_wan"] == ov_before["summary"]["total_net_advance_wan"]
 
+        # 5) 四宫格过会汇报模式（mode='quadrant'）
+        r_quad = client.post("/api/pilot/ai/analyze", json={"mode": "quadrant", "year": "all", "as_of": FIXED_TODAY})
+        assert r_quad.status_code == 200
+        assert r_quad.json()["mode"] == "quadrant"
+
+
+def test_meeting_dashboard_lights_countdown_decisions_quadrant_and_grid_options():
+    """验证“一屏清”过会驾驶舱：红黄绿灯、30天倒计时、[需拍板]/[需协调]待决策议题、四宫格与在线表下拉选项。"""
+    with tempfile.TemporaryDirectory() as tmp:
+        client, _ = _make_client(tmp)
+
+        rows = [
+            list(PILOT_HEADERS),
+            # 红灯 + 已超期 + 无合同 + 显式 [需拍板]
+            ["省厅应急项目", "某省厅", "张三", 0, 50, "2026", 30, 10, 0, 0, "无合同先实施", "", "2026-11-20", "[需拍板] 无合同继续垫资需领导定是否止损"],
+            # 黄灯（30天内待验收 + 显式 [需协调]）
+            ["国企二期项目", "某国企", "李四", 200, 150, "2026", 60, 20, 10, 120, "待验收", 10, "2027-01-10", "[需协调] 甲方验收签字卡在信息中心"],
+            # 黄灯（缺人工）
+            ["历史运维项目", "某银行", "张三", 150, 110, "2026", "", 10, 10, 60, "执行中", "", "2027-06-30", "人工成本待补"],
+            # 绿灯（正常推进，毛利健康、未超期且无待决策标记）
+            ["标杆受控项目", "某央企", "李四", 200, 150, "2026", 50, 10, 10, 100, "执行中", 30, "2027-08-30", "正常推进"],
+        ]
+        res = client.post("/api/pilot/save-grid", json={"rows": rows, "as_of": FIXED_TODAY})
+        assert res.status_code == 200
+
+        ov = res.json()["overview"]
+        s = ov["summary"]
+        by_name = {it["name"]: it for it in ov["items"]}
+
+        # 1) 红黄绿灯分类与负责人红黄绿灯统计
+        assert by_name["省厅应急项目"]["health_light"] == "red"
+        assert by_name["国企二期项目"]["health_light"] == "yellow"
+        assert by_name["历史运维项目"]["health_light"] == "yellow"
+        assert by_name["标杆受控项目"]["health_light"] == "green"
+        assert s["health_lights"] == {"red": 1, "yellow": 2, "green": 1}
+
+        owners = {o["owner"]: o for o in ov["by_owner"]}
+        assert owners["张三"]["red_count"] == 1
+        assert owners["张三"]["yellow_count"] == 1
+        assert owners["张三"]["overdue_count"] == 1
+        assert owners["李四"]["yellow_count"] == 1
+        assert owners["李四"]["green_count"] == 1
+
+        # 2) 30天验收倒计时与过会倒计时条
+        assert by_name["省厅应急项目"]["days_to_acceptance"] == -30
+        assert by_name["国企二期项目"]["days_to_acceptance"] == 21
+        assert by_name["国企二期项目"]["is_due_within_30d"] is True
+        assert s["countdown"]["overdue_count"] == 1
+        assert s["countdown"]["max_overdue_days"] == 30
+        assert s["countdown"]["due_within_30d_count"] == 1
+        assert s["countdown"]["no_contract_count"] == 1
+        assert s["countdown"]["needs_decision_count"] == 2
+
+        # 3) [需拍板]/[需协调] 标记与待决策议题专区 + 过滤桶
+        assert by_name["省厅应急项目"]["decision_tags"] == ["需拍板"]
+        assert by_name["国企二期项目"]["decision_tags"] == ["需协调"]
+        assert "needs_decision" in by_name["国企二期项目"]["filter_buckets"]
+        assert "due_30d" in by_name["国企二期项目"]["filter_buckets"]
+        assert "no_contract" in by_name["省厅应急项目"]["filter_buckets"]
+        assert "light_red" in by_name["省厅应急项目"]["filter_buckets"]
+        assert "light_green" in by_name["标杆受控项目"]["filter_buckets"]
+
+        dec_names = [d["project_name"] for d in s["decision_items"]]
+        assert "省厅应急项目" in dec_names
+        assert "国企二期项目" in dec_names
+
+        # 4) 确定性四宫格汇报结构
+        mq = s["meeting_quadrant"]
+        assert set(mq.keys()) == {"progress", "issues", "next_actions", "support_needed"}
+        assert len(mq["issues"]) >= 1
+        assert len(mq["support_needed"]) >= 1
+
+        # 5) GET /api/pilot/grid 返回下拉选项（状态锁定 5 枚举 + 负责人/年度候选）
+        grid = client.get("/api/pilot/grid").json()
+        assert grid["status_options"] == ["执行中", "待验收", "已验收未结清", "已结项", "无合同先实施"]
+        assert "张三" in grid["owner_options"]
+        assert "李四" in grid["owner_options"]
+        assert "2026" in grid["year_options"]
+
+        # 6) 导出 Excel 包含健康灯分布、30天内待验收、需拍板/协调统计，以及明细表健康灯与过会标记列
+        exp = client.get(f"/api/pilot/export?year=all&as_of={FIXED_TODAY}")
+        assert exp.status_code == 200
+        exp_sheets = read_xlsx_bytes(exp.content)
+        ov_sheet_text = "\n".join(str(cell) for row in exp_sheets["经营诊断总览"] for cell in row)
+        assert "健康灯分布（红/黄/绿）" in ov_sheet_text
+        assert "30天内待验收项目数" in ov_sheet_text
+        assert "标记需拍板/协调项目数" in ov_sheet_text
+        detail_headers = exp_sheets["项目诊断明细"][0]
+        assert "健康灯" in detail_headers
+        assert "过会标记" in detail_headers
+
+        # 7) 血缘展示文案零 ETC / EAC 缩写
+        hist_pid = by_name["历史运维项目"]["project_id"]
+        lin = client.get(f"/api/pilot/lineage?target=diagnosis&project_id={hist_pid}&as_of={FIXED_TODAY}").json()
+        for step in lin["evidence_chain"]:
+            for it in step.get("items") or []:
+                for k in ("label", "value", "formula", "actual", "threshold"):
+                    val = str(it.get(k) or "")
+                    assert "ETC" not in val and "EAC" not in val, f"血缘文案残留术语: {val}"
+        for bp in lin["missing_breakpoints"]:
+            assert "ETC" not in bp["label"] and "EAC" not in bp["label"]
+
+
+

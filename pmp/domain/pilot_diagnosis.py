@@ -54,6 +54,27 @@ def _calc_overdue_days(planned_end_date: str, pilot_status: str, as_of: date) ->
     return delta if delta > 0 else 0
 
 
+def _calc_days_to_acceptance(planned_end_date: str, pilot_status: str, as_of: date) -> Optional[int]:
+    """计算距离计划完工/验收日的剩余天数（负数为已超期，0..30 为 30 天内待验收，已验收/结项返回 None）。"""
+    if pilot_status in ("已结项", "已验收未结清"):
+        return None
+    end_dt = _parse_date(planned_end_date)
+    if end_dt is None:
+        return None
+    return (end_dt - as_of).days
+
+
+def _extract_decision_tags(note: str) -> List[str]:
+    """从卡点/备注中提取结构化过会标签（[需拍板] / [需协调]）。"""
+    text = str(note or "")
+    tags: List[str] = []
+    if "[需拍板]" in text or "【需拍板】" in text or "需拍板" in text:
+        tags.append("需拍板")
+    if "[需协调]" in text or "【需协调】" in text or "需协调" in text:
+        tags.append("需协调")
+    return tags
+
+
 def diagnose_pilot_project(
     *,
     project_id: int,
@@ -71,6 +92,7 @@ def diagnose_pilot_project(
     received_amount: Optional[float],
     planned_end_date: str,
     note: str = "",
+    progress_pct: Optional[float] = None,
     cost_unsplit: bool = False,
     unsplit_total_cost: Optional[float] = None,
     as_of: Optional[date] = None,
@@ -311,16 +333,47 @@ def diagnose_pilot_project(
         action_code = "normal_track"
         management_action = "正常推进：按计划盯紧验收与回款节点"
 
-    # 筛选胶囊归属
+    # 筛选胶囊归属与红黄绿健康灯
     is_loss_or_risk = profit_code in ("no_contract_bleed", "confirmed_loss", "projected_loss", "high_risk_loss")
     is_missing_or_fake = profit_code in ("missing_labor", "black_box") or also_missing_labor
-    filter_buckets: List[str] = ["all"]
+    days_to_acceptance = _calc_days_to_acceptance(planned_end_date, status, ref_date)
+    is_due_within_30d = days_to_acceptance is not None and 0 <= days_to_acceptance <= 30
+    decision_tags = _extract_decision_tags(note)
+    needs_decision = bool(decision_tags)
+
+    if is_loss_or_risk or overdue_days > 30:
+        health_light = "red"
+        health_light_label = "红灯"
+    elif (
+        is_missing_or_fake
+        or is_heavy_advance
+        or overdue_days > 0
+        or profit_level == "warning"
+        or accepted_uncollected > 0
+        or is_due_within_30d
+        or needs_decision
+    ):
+        health_light = "yellow"
+        health_light_label = "黄灯"
+    else:
+        health_light = "green"
+        health_light_label = "绿灯"
+
+    filter_buckets: List[str] = ["all", f"light_{health_light}"]
     if is_loss_or_risk:
         filter_buckets.append("loss_or_risk")
     if is_heavy_advance:
         filter_buckets.append("heavy_advance")
     if is_missing_or_fake:
         filter_buckets.append("missing_or_fake")
+    if overdue_days > 0:
+        filter_buckets.append("overdue")
+    if is_due_within_30d:
+        filter_buckets.append("due_30d")
+    if status == "无合同先实施" or profit_code == "no_contract_bleed":
+        filter_buckets.append("no_contract")
+    if needs_decision:
+        filter_buckets.append("needs_decision")
 
     # 风险敞口额（元）：无合同按已贴入计，铁定/预计亏损按亏损额计，超目标成本高危按超预算额计
     if profit_code == "no_contract_bleed":
@@ -349,6 +402,21 @@ def diagnose_pilot_project(
     if is_heavy_advance and sort_rank > 6:
         sort_rank = 6
 
+    default_progress_map = {
+        "已结项": 100,
+        "已验收未结清": 95,
+        "待验收": 85,
+        "执行中": 50,
+        "无合同先实施": 35,
+    }
+    explicit_progress: Optional[int] = None
+    if progress_pct is not None:
+        try:
+            explicit_progress = max(0, min(100, int(round(float(progress_pct)))))
+        except (TypeError, ValueError):
+            explicit_progress = None
+    display_progress = explicit_progress if explicit_progress is not None else default_progress_map.get(status, 50)
+
     return {
         "project_id": project_id,
         "project_code": project_code,
@@ -356,8 +424,16 @@ def diagnose_pilot_project(
         "customer_name": (customer_name or "").strip(),
         "owner": owner,
         "pilot_status": status,
+        "progress_pct": explicit_progress,
+        "display_progress_pct": display_progress,
         "planned_end_date": planned_end_date or "",
         "overdue_days": overdue_days,
+        "days_to_acceptance": days_to_acceptance,
+        "is_due_within_30d": is_due_within_30d,
+        "health_light": health_light,
+        "health_light_label": health_light_label,
+        "decision_tags": decision_tags,
+        "needs_decision": needs_decision,
         "note": note or "",
         "cost_unsplit": bool(cost_unsplit),
         # 元口径（精确存储/计算口径）
@@ -681,8 +757,81 @@ def summarize_pilot_portfolio(
     overdue_items = [x for x in items if int(x.get("overdue_days") or 0) > 0]
     overdue_count = len(overdue_items)
     max_overdue_days = max((int(x["overdue_days"]) for x in overdue_items), default=0)
+    due_within_30d_items = [x for x in items if x.get("is_due_within_30d")]
+    due_within_30d_count = len(due_within_30d_items)
+    no_contract_items = [
+        x for x in items
+        if x.get("pilot_status") == "无合同先实施" or x.get("profit_code") == "no_contract_bleed"
+    ]
+    no_contract_count = len(no_contract_items)
+    needs_decision_count = sum(1 for x in items if x.get("needs_decision"))
 
-    # 5) 按负责人汇总 by_owner
+    health_lights = {
+        "red": sum(1 for x in items if x.get("health_light") == "red"),
+        "yellow": sum(1 for x in items if x.get("health_light") == "yellow"),
+        "green": sum(1 for x in items if x.get("health_light") == "green"),
+    }
+    countdown = {
+        "overdue_count": overdue_count,
+        "max_overdue_days": max_overdue_days,
+        "due_within_30d_count": due_within_30d_count,
+        "no_contract_count": no_contract_count,
+        "needs_decision_count": needs_decision_count,
+    }
+
+    # 待决策议题专区（自动置顶触发红线或备注含 [需拍板]/[需协调] 的项目）
+    decision_items: List[Dict[str, Any]] = []
+    for x in items:
+        triggers: List[str] = []
+        urgency = 0
+        for dt in x.get("decision_tags") or []:
+            triggers.append(dt)
+            urgency += 500
+        if x.get("profit_code") == "no_contract_bleed" or x.get("pilot_status") == "无合同先实施":
+            triggers.append("无合同先实施")
+            urgency += 400
+        if x.get("is_loss_or_risk") and x.get("profit_code") != "no_contract_bleed":
+            triggers.append("亏损/高危")
+            urgency += 300
+        if float(x.get("accepted_uncollected") or 0.0) >= HEAVY_ADVANCE_MIN_YUAN:
+            triggers.append("已验收大额未回款")
+            urgency += 240
+        if int(x.get("overdue_days") or 0) > 0:
+            triggers.append(f"超期 {int(x['overdue_days'])} 天")
+            urgency += 180 if int(x["overdue_days"]) > 30 else 100
+        if not triggers:
+            continue
+
+        if x.get("profit_code") == "no_contract_bleed":
+            amt_label = f"已贴入 {x.get('total_cost_wan') or 0} 万"
+        elif float(x.get("accepted_uncollected") or 0.0) >= HEAVY_ADVANCE_MIN_YUAN:
+            amt_label = f"已验未回 {x.get('accepted_uncollected_wan') or 0} 万"
+        elif float(x.get("risk_exposure") or 0.0) > 0:
+            amt_label = f"风险敞口 {x.get('risk_exposure_wan') or 0} 万"
+        else:
+            amt_label = f"净垫资 {x.get('net_advance_wan') or 0} 万"
+
+        issue_parts = [x.get("profit_label") or ""]
+        if x.get("where_lost_label") and x.get("where_lost_label") != "成本与回款结构正常":
+            issue_parts.append(x["where_lost_label"])
+        decision_items.append({
+            "project_id": x["project_id"],
+            "project_name": x["name"],
+            "customer_name": x.get("customer_name") or "",
+            "owner": x.get("owner") or "未指定",
+            "health_light": x.get("health_light") or "yellow",
+            "trigger_tags": triggers,
+            "issue_summary": " · ".join(p for p in issue_parts if p),
+            "amount_label": amt_label,
+            "suggested_action": x.get("management_action") or "",
+            "note": x.get("note") or "",
+            "_urgency": urgency + float(x.get("risk_exposure") or 0.0) / 10000.0 + float(x.get("accepted_uncollected") or 0.0) / 20000.0,
+        })
+    decision_items.sort(key=lambda r: (-r["_urgency"], r["project_name"]))
+    for d_item in decision_items:
+        d_item.pop("_urgency", None)
+
+    # 5) 按负责人汇总 by_owner（补充红黄绿健康灯与超期统计）
     by_owner: List[Dict[str, Any]] = []
     for owner in owners:
         o_items = [x for x in items if x.get("owner") == owner]
@@ -709,8 +858,12 @@ def summarize_pilot_portfolio(
             "accepted_uncollected_wan": _to_wan(o_uncol),
             "loss_or_risk_count": sum(1 for x in o_items if x["is_loss_or_risk"]),
             "missing_or_fake_count": sum(1 for x in o_items if x["is_missing_or_fake"]),
+            "red_count": sum(1 for x in o_items if x.get("health_light") == "red"),
+            "yellow_count": sum(1 for x in o_items if x.get("health_light") == "yellow"),
+            "green_count": sum(1 for x in o_items if x.get("health_light") == "green"),
+            "overdue_count": sum(1 for x in o_items if int(x.get("overdue_days") or 0) > 0),
         })
-    by_owner.sort(key=lambda r: (-(r["loss_or_risk_count"]), -(r["net_advance_wan"] or 0.0), r["owner"]))
+    by_owner.sort(key=lambda r: (-(r["red_count"]), -(r["loss_or_risk_count"]), -(r["net_advance_wan"] or 0.0), r["owner"]))
 
     summary: Dict[str, Any] = {
         "selected_year": selected_year,
@@ -754,9 +907,61 @@ def summarize_pilot_portfolio(
         "stage_distribution": stage_distribution,
         "overdue_count": overdue_count,
         "max_overdue_days": max_overdue_days,
+        # 一屏清过会驾驶舱专属聚合：健康灯、里程碑倒计时、待决策议题
+        "health_lights": health_lights,
+        "countdown": countdown,
+        "decision_items": decision_items,
         # 指标 5：按负责人汇总
         "owners": owners,
         "by_owner": by_owner,
     }
-    summary["executive_diagnosis"] = _build_executive_diagnosis(items, summary, selected_year)
+    exec_diag = _build_executive_diagnosis(items, summary, selected_year)
+    summary["executive_diagnosis"] = exec_diag
+
+    # 确定性即时版四宫格过会汇报（无需等待 LLM 即可直接投屏/复制）
+    green_items = [x for x in items if x.get("health_light") == "green"]
+    settled_or_accepted = [x for x in items if x.get("pilot_status") in ("已结项", "已验收未结清")]
+    progress_lines: List[str] = []
+    if is_year:
+        progress_lines.append(
+            f"{selected_year} 年活跃项目 {len(items)} 个，当年回款 {summary['year_received_wan'] or 0} 万、投入 {summary['year_total_cost_wan'] or 0} 万"
+        )
+    else:
+        col_txt = f"（整体回款率 {collection_rate_pct}%）" if collection_rate_pct is not None else ""
+        progress_lines.append(
+            f"在盘 {len(items)} 个项目（合同盘子 {summary['total_contract_wan'] or 0} 万），累计回款 {summary['total_received_wan'] or 0} 万{col_txt}"
+        )
+    if settled_or_accepted:
+        progress_lines.append(
+            f"已验收/已结项 {len(settled_or_accepted)} 项：" + "、".join(x["name"] for x in settled_or_accepted[:3])
+        )
+    if green_items:
+        progress_lines.append(
+            f"绿灯受控 {len(green_items)} 项，红灯 {health_lights['red']} 项，黄灯 {health_lights['yellow']} 项"
+        )
+
+    issue_lines: List[str] = []
+    for x in [i for i in items if i.get("health_light") == "red" or i.get("is_missing_or_fake")][:4]:
+        issue_lines.append(
+            f"「{x['name']}」（{x['owner']}）：{x['profit_label']}；{x['where_lost_label']}"
+        )
+    if not issue_lines:
+        issue_lines.append("当前视角无红灯或明显缺数断点，整体运行平稳。")
+
+    next_lines = [
+        f"P{a['priority']} [{a['category']}] {a['title']} → {a['action']}"
+        for a in (exec_diag.get("top_actions") or [])
+    ] or ["按既定计划跟踪验收与回款节点。"]
+
+    support_lines = [
+        f"[{'/'.join(d['trigger_tags'][:2])}] 「{d['project_name']}」（{d['owner']}，{d['amount_label']}）：{d['note'] or d['suggested_action']}"
+        for d in decision_items[:4]
+    ] or ["当前无触发红线或标记「需拍板/需协调」的待决策议题。"]
+
+    summary["meeting_quadrant"] = {
+        "progress": progress_lines,
+        "issues": issue_lines,
+        "next_actions": next_lines,
+        "support_needed": support_lines,
+    }
     return summary
