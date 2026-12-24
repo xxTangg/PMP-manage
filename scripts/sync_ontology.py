@@ -10,6 +10,8 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
+BUNDLE_PATH = ROOT / "pmp" / "domain" / "knowledge" / "business_knowledge.json"
+BINDINGS_PATH = ROOT / "pmp" / "domain" / "knowledge" / "data_bindings.json"
 sys.path.insert(0, str(ROOT))
 from pmp.domain.ontology import Ontology  # noqa: E402
 
@@ -290,7 +292,7 @@ def main():
     parser.add_argument("--rebind", action="store_true", help="当 AutoOnto 重建模型导致 ID 变更时，按业务名称迁移本地映射")
     parser.add_argument("--verify", type=Path, help="将显式指定的单个校验请求交给本机 AutoOnto")
     args = parser.parse_args()
-    config = json.loads((ROOT / "autoonto-bindings.json").read_text(encoding="utf-8"))
+    config = json.loads(BINDINGS_PATH.read_text(encoding="utf-8"))
     mcp = LocalMCP(config["autoontoBaseUrl"], _load_token(ROOT))
     if args.verify:
         payload = json.loads(args.verify.read_text(encoding="utf-8"))
@@ -298,7 +300,7 @@ def main():
         print(json.dumps(mcp.tool("autoonto_verify", **payload), ensure_ascii=False, indent=2))
         return 0
     bundle = fetch(mcp, config, allow_rebind=args.rebind)
-    local = json.loads((ROOT / "ontology_bundle.json").read_text(encoding="utf-8"))
+    local = json.loads(BUNDLE_PATH.read_text(encoding="utf-8"))
     changed = config["models"] != bundle["models"] or local["handoffs"] != bundle["handoffs"]
     versions = {entry["modelId"]: entry for entry in config["models"]}
     for anchor in bundle["models"]:
@@ -316,8 +318,8 @@ def main():
     if args.check:
         print("发现已发布规格变化。" if changed else "本地锚定与已发布流程持有的版本一致。")
         return int(changed)
-    replace_json(ROOT / "ontology_bundle.json", bundle)
-    replace_json(ROOT / "autoonto-bindings.json", new_config)
+    replace_json(BUNDLE_PATH, bundle)
+    replace_json(BINDINGS_PATH, new_config)
     print(f'已同步 {len(bundle["processes"])} 条流程、{len(bundle["objects"])} 个本体对象。')
     return 0
 

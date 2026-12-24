@@ -98,7 +98,7 @@ def _extract_routes() -> list[tuple[str, str, str, str]]:
     results: list[tuple[str, str, str, str]] = []
     if not routes_dir.is_dir():
         return results
-    for path in sorted(routes_dir.glob("*.py")):
+    for path in sorted(routes_dir.glob("*.py"), key=_rel):
         if path.name == "__init__.py":
             continue
         src = _read_text(path)
@@ -130,7 +130,7 @@ def _collect_backend_files() -> dict[str, list[Path]]:
     if run_py.is_file():
         groups["root"].append(run_py)
     pmp_dir = ROOT / "pmp"
-    for path in sorted(pmp_dir.rglob("*.py")):
+    for path in sorted(pmp_dir.rglob("*.py"), key=_rel):
         if "__pycache__" in path.parts or path.name == "__init__.py":
             continue
         rel_parts = path.relative_to(pmp_dir).parts
@@ -144,7 +144,7 @@ def _collect_js_files() -> list[tuple[str, int, list[str]]]:
     rows: list[tuple[str, int, list[str]]] = []
     if not js_dir.is_dir():
         return rows
-    for path in sorted(js_dir.rglob("*.js")):
+    for path in sorted(js_dir.rglob("*.js"), key=_rel):
         src = _read_text(path)
         exports = [f"`{m}`" for m in JS_EXPORT_RE.findall(src)]
         if len(exports) > 8:
@@ -160,7 +160,7 @@ def _collect_css_files() -> list[tuple[str, int]]:
         rows.append((_rel(root_css), _line_count(_read_text(root_css))))
     css_dir = ROOT / "static" / "css"
     if css_dir.is_dir():
-        for path in sorted(css_dir.rglob("*.css")):
+        for path in sorted(css_dir.rglob("*.css"), key=_rel):
             rows.append((_rel(path), _line_count(_read_text(path))))
     return rows
 
@@ -170,7 +170,7 @@ def _collect_process_map_src() -> list[tuple[str, int]]:
     rows: list[tuple[str, int]] = []
     if not src_dir.is_dir():
         return rows
-    for path in sorted(src_dir.rglob("*")):
+    for path in sorted(src_dir.rglob("*"), key=_rel):
         if path.is_file() and path.suffix in (".ts", ".tsx", ".css", ".js", ".jsx"):
             rows.append((_rel(path), _line_count(_read_text(path))))
     return rows
@@ -181,7 +181,7 @@ def _collect_tests() -> list[tuple[str, int, int, str]]:
     rows: list[tuple[str, int, int, str]] = []
     if not tests_dir.is_dir():
         return rows
-    for path in sorted(tests_dir.glob("test_*.py")):
+    for path in sorted(tests_dir.glob("test_*.py"), key=_rel):
         src = _read_text(path)
         lines = _line_count(src)
         tree = ast.parse(src, filename=str(path))
@@ -200,7 +200,7 @@ def _collect_scripts() -> list[tuple[str, int, str]]:
     rows: list[tuple[str, int, str]] = []
     if not scripts_dir.is_dir():
         return rows
-    for path in sorted(scripts_dir.iterdir()):
+    for path in sorted(scripts_dir.iterdir(), key=_rel):
         if not path.is_file() or path.name.startswith("."):
             continue
         src = _read_text(path)
@@ -263,7 +263,7 @@ def generate_markdown() -> str:
         "",
         "> 本文件由 `python3 scripts/gen_code_map.py` 自动生成，请勿手工编辑。",
         "> 校验命令：`python3 scripts/gen_code_map.py --check`（已接入 `scripts/verify.sh`）。",
-        "> 默认排除：`docs/archive/`、`static/vendor/`、`data/`、`node_modules/`、`__pycache__/`。",
+        "> 默认排除：`static/vendor/`、`data/`、`node_modules/`、`__pycache__/`。",
         "",
         "## 规模概览",
         "",

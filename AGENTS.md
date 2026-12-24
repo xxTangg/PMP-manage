@@ -7,18 +7,24 @@
 ## 上下文读取规范（控制 Token 成本）
 
 1. **先读本文件**定位业务域和修改红线。
-2. **按需读架构**：涉及跨模块联动、数据流或前后端映射时，读取 `docs/architecture.md`。
+2. **按需读共识与架构**：涉及产品字段、预警口径、双视角分析或 AI 问数设计时，先读 `docs/product-consensus.md`；涉及跨模块联动、数据流或前后端映射时，读取 `docs/architecture.md`。
 3. **按需查索引**：定位具体路由、符号、表名或测试文件时，检索 `docs/code-map.generated.md`（优先按关键字检索，避免整仓扫描）。
 4. **默认排除目录**（除非用户显式要求，否则禁止扫描或引用）：
-   - `docs/archive/`（历史 v2/v3/v4 设计稿、旧验收报告、一次性 Prompt 与旧截图）
    - `static/vendor/`（离线第三方库与编译产物，如 `echarts.min.js`、`process-map.js`）
    - `data/`（运行期 SQLite、Neo4j 数据卷与上传目录）
    - `node_modules/`、`__pycache__/`、`.pytest_cache/`、`.git/`
 
 ## 业务功能快速路由
 
+> **前端入口现状说明（修改前端前必看，避免改错未挂载文件）**：当前仓库存在三层前端代码，其中仅第一层挂载于 `/` 首页：
+> 1. **当前生效首页入口 (`/`)**：`static/index.html`（自包含单页原型全字段台账工作区，含 `portfolio` / `overview_pdf` / `workbook` / `ai_report` 视图，对接 `pmp/api/routes/workspace.py` 的 `/api/workspace/*` 与 SQLite `prototype_workspace_state` 表）。
+> 2. **试点版 5 入口模块（独立 ES Modules，当前未被 `static/index.html` 引入）**：`static/js/main.js`、`static/js/views/pilot_overview.js` / `pilot_sheet.js` / `pilot_ai.js`，对接 `pmp/api/routes/pilot.py`、`pmp/application/pilot_service.py`、`pmp/domain/pilot_diagnosis.py` / `pilot_lineage.py`、`pmp/ai/pilot_analyst.py`。
+> 3. **完整版企业经营模块（后端路由与服务均处于激活状态，前端 `static/js/views/*.js` 当前未挂载在 `/` 首页）**：见下表完整版业务域映射。
+
 | 业务域 / 页面入口 | 前端核心文件 | 后端路由 | 核心服务 / 领域模块 |
 | --- | --- | --- | --- |
+| 原型全字段台账工作区（**当前 `/` 生效入口**） | `static/index.html`（`portfolio` / `overview_pdf` / `workbook` / `ai_report`） | `pmp/api/routes/workspace.py` | SQLite `prototype_workspace_state` 表、`pmp/ai/client.py`（DeepSeek 过会汇报与追问） |
+| 试点版 5 入口盘账（独立模块，未挂载于 `/`） | `static/js/main.js`、`static/js/views/pilot_overview.js`、`static/js/views/pilot_sheet.js`、`static/js/views/pilot_ai.js` | `pmp/api/routes/pilot.py` | `pmp/application/pilot_service.py`、`pmp/domain/pilot_diagnosis.py`、`pmp/domain/pilot_lineage.py`、`pmp/ai/pilot_analyst.py`、`pmp/infra/pilot_seed.py` |
 | 经营驾驶舱 (`dashboard`) | `static/js/views/dashboard.js`、`static/js/charts/dashboard.js` | `pmp/api/routes/dashboard.py` | `pmp/application/analytics/dashboard.py`、`pmp/domain/diagnosis/` |
 | 风险诊断与问题闭环 (`cases`) | `static/js/views/cases.js`、`static/js/case_drawer.js` | `pmp/api/routes/cases.py` | `pmp/application/risk_case_service.py`、`pmp/domain/risk_semantics.py` |
 | 项目全景与单项目工作区 (`projects` / `detail`) | `static/js/views/projects.js`、`static/js/views/detail.js`、`static/js/views/detail/*.js` | `pmp/api/routes/projects.py` | `pmp/application/project_cmd.py`、`pmp/application/analytics/project_views.py`、`pmp/domain/attribution/`、`pmp/domain/forecast/` |
@@ -33,34 +39,21 @@
 
 1. **双存储与计算分工**：SQLite（`data/pmp_lifecycle.db`）保存原始业务事实与核算依据；Neo4j 保存实体、事件、关系与证据图谱；所有金额/比率/规则判定由确定性 Python 引擎计算，AI 只负责调查编排、证据核验与解释，不得开放任意代码执行沙箱。
 2. **只读查询与结论核验**：AI 深度调查使用 `pmp/ai/investigation_tools.py` 中的最小收敛工具集，动态 SQL/Cypher 必须经过 `pmp/ai/sql_guard.py` 只读护栏，报告输出经 `pmp/ai/report_verifier.py` 校验。
-3. **独立业务知识库**：运行态默认从 `pmp/domain/knowledge/` 加载业务知识与数据绑定，不依赖外部 AutoOnto 运行时（根目录遗留的 `ontology_bundle.json` / `autoonto-bindings.json` / `scripts/sync_ontology.py` 仅作可选覆盖与既有测试兼容保留）。
-4. **产品边界与界面风格**：聚焦经营数据接入、诊断、调查与证据核验，避免 OA 化（不要新增多级审批流或派单流转）；前端保持传统企业 ERP 风格，原生 ES Modules，不引入重型前端框架。
+3. **独立业务知识库**：`pmp/domain/knowledge/` 是唯一内置业务知识库（`business_knowledge.json`、`data_bindings.json`、`process_data_lineage.json`），不依赖外部 AutoOnto 运行时；已移除根目录重复的 `ontology_bundle.json` / `autoonto-bindings.json`，`scripts/sync_ontology.py` 如需同步也直接读写该目录。
+4. **产品边界与界面风格**：聚焦经营数据接入、诊断、调查与证据核验，避免 OA 化（不要新增多级审批流或派单流转）；整体保持传统企业 ERP 风格。当前首页 `static/index.html` 为自包含单页原型（Tailwind/Chart.js CDN + 内联脚本），`static/js/` 下试点版与完整版模块保持原生 ES Modules，修改前端前需先确认目标入口。
 5. **数据与测试隔离**：测试必须使用独立临时库（`tempfile.TemporaryDirectory()`），严禁触碰或污染 `data/pmp_lifecycle.db` 及生产 Neo4j 图库；严禁将密钥、真实业务明细或盖章原件外发至外部模型。
-6. **变更自动同步**：`pmp/api/app.py` 的 `auto_sync_graph_on_mutation` 中间件会在业务写操作成功后推进 `data_revision` 并触发 `graph_kg.schedule_sync`，新增写接口时需保持路径与状态码语义一致。
+6. **变更自动同步**：`pmp/api/app.py` 的 `auto_sync_graph_on_mutation` 中间件会在业务写操作成功后推进 `data_revision` 并触发 `graph_kg.schedule_sync`；新增写接口时需保持路径与状态码语义一致。`/api/workspace/*`、`/api/pilot/simulate`、`/api/pilot/ai/*` 已从该中间件豁免（避免原型状态或只读试算触发图谱全量同步）。
 
-## 试点版共识（贴合业务领导偏好 · 14 列主表与“一屏清”过会驾驶舱）
+## 产品共识摘要（V1 最小功能闭环 · 详见 `docs/product-consensus.md`）
 
-面向非计算机背景、习惯 Excel 的业务领导，试点版（`pilot_overview.js` / `pilot_sheet.js` / `pilot_ai.js`）定位为**“保留 Excel 填报手感、填平权限/公式/并发/手工汇总四大痛点”的轻量演进版**，遵循以下已敲定共识：
+面向非计算机背景的业务领导与一线人员，当前处于方案打磨定稿阶段，核心共识如下（完整字段表、制度映射与分析矩阵以 `docs/product-consensus.md` 为准）：
 
-### 1. 核心产品口径（留什么 / 砍什么）
-- **极简优先，渐进明细**：以 1 张 14 列主表打底跑通盘账；原型 v3.3 中的 WBS、变更签证、风险登记、回款计划等 7 张底表降级为**单项目抽屉内的可选明细**，绝不作为填报前置门槛。
-- **彻底去专业术语**：面向领导的界面、导出报告与 AI 汇报禁用 `SPI/CPI/TCPI/BAC/EV/EMV` 等 PMP/EVM 缩写，统一使用业务白话（如“预计亏损”“已验收未回款”“超期天数”“进度偏差”“卡在哪”）。
-- **数出同源、严禁手改**：总览看板全部由确定性引擎（L0→L3 四层字段血缘）自动算出并锁死只读，点击任意指标/红灯可溯源至底表字段；堵住“过会前突击改数”。
-
-### 2. 14 列 3 分区主表微调规范（不增列，保兼容）
-表头顺序与键名以 `pmp/application/excel_tables.py` 的 `PILOT_HEADERS` 为准，行唯一键为 `(项目名称, 统计年度)`：
-- **项目底盘区（列 0–4，同名跨年去重）**：`项目名称`、`客户/甲方`、`负责人`（**下拉锁定**，防手打断链）、`合同金额(万)`、`目标成本/预算(万)`。
-- **本年发生区（列 5–9，浅蓝高亮）**：`统计年度`（**下拉/4 位年份**，留空表示未分年累计 `ALL`）、`本年人工(万)`、`本年外协(万)`、`本年采购及其他(万)`、`本年回款(万)`；严格区分留空（`None`/缺数）与真实 `0`。
-- **当前收口区（列 10–13，取最新年度行）**：`当前状态`（**下拉锁定 5 枚举**：`执行中`/`待验收`/`已验收未结清`/`已结项`/`无合同先实施`）、`预计还要花(万)`、`计划完工/验收日`、`卡点/备注`（支持 `[需拍板]` / `[需协调]` 结构化标签前缀，或抽屉内标记，零新增列即可自动捞入过会“待决策议题”）。
-- **协同演进红线**：后续补齐轻量权限隔离——各负责人只看/只改本人负责行（或导出个人填报模板回传自动合并），管理总览全员只读。
-
-### 3. “一屏清”过会驾驶舱页面结构（`pilot_overview.js`，3 分钟看清全局）
-1. **顶栏控制区**：统计视角切换（全周期 / 具体年度）、核算截止日、只读防篡改标识、一键导出 3-sheet Excel 诊断报告。
-2. **第一层｜一屏总览与里程碑倒计时**：1 句话经营总定性 + **红/黄/绿健康灯分布** + 关键节点倒计时卡（`已超期` / `30天内待验收` / `无合同先实施`，点击直达筛选）+ 核心财务底盘 KPI（合同额、投入/回款、净垫资/净现金流、已验收未回款、可预测总盈亏）。
-3. **第二层｜阶段漏斗与重点项目明细**：阶段流转分布（执行中→待验收→已验收未结清→已结项，及“无合同先实施”异常通道）+ 带红黄绿灯、亏在哪、超期天数与血缘溯源入口的项目明细表。
-4. **第三层｜按负责人透视与成本结构**：按负责人透视（谁手里压了几个红灯、多少未回款、卡在哪）+ 三类成本结构占比（人工 / 外协 / 采购及其他 / 未拆结构）。
-5. **第四层｜待决策议题专区（直击过会）**：自动置顶触发红线（预计亏损、无合同先实施、严重超期、已验收大额未回款、备注含 `[需拍板]`/`[需协调]`）的事项，支持现场唤起 **What-If 纯内存试算**（不污染底表）与血缘证据抽屉。
-6. **第五层｜四宫格过会汇报（联动 `pilot_ai.js`）**：按项目或部门一键生成标准四宫格结构——**① 本期核心进展 ② 偏差与卡点（附血缘证据） ③ 下期动作 ④ 需领导拍板/支持事项**，可直接投屏或复制过会。
+- **双重使命与阶段边界**：盘点数据不全的历史老项目 + 用新发布的《销售项目管理办法》红线照旧数据（自我复盘 + 推动新制度落地）；V1 仅要求 **1 个人跑通完整闭环**（免登录，领导认可后再下推多人权限）。
+- **复用底座与统一口径**：优先复用现有 SQLite 表（`projects` / `baseline_plans` / `cost_and_cash_ledger` / `change_and_risk_records`）与 `pmp/domain/config.py` 制度常量；金额统一默认 **万元（含税）**；严格区分留空（`None`）与真实 `0`，数出同源、看板只读严禁手改。
+- **3 张轻量小表 + 16 核心字段 + 抽屉渐进明细**：拒绝大宽表与强制前置 WBS，拆为 **01 项目档案与合同盘 / 02 进度与卡点周打卡 / 03 投入与回款台账**（默认每项目 1 行累计口径 + Excel 批量导入导出，含 `暂停/搁置` 第 6 态、`累计已开票`、`项目归类`、`数据盘清度`）；`分支机构`、`战略性`、`实际验收年月` 与专业明细收进单项目抽屉按需开启。
+- **方案 A 新制度四级预警**：全系统统一使用 **红（总办会）/ 橙（项目管理部）/ 黄（分支机构）/ 蓝（项目经理）+ 绿（正常）+ 灰（数据不全）**，直接照透第 2–3、5–7、17、37、44、49–51、52 条核心红线。
+- **极简 / 专业双视角（同一套 16 字段，零打架）**：默认极简白话模式（禁用缩写，但直接以白话展示「剩余投入疑似低估」双轨测谎与「常规推进极难挽回」预警）；右上角开启「专业模式」透出宏观 PMP 指标（`CPI`/`SPI`/双轨 `EAC`/`TCPI`/`EDAC`/PPM 四象限），**缺 `目标成本(BAC)` 采用方案 2 降级试算**（按 `合同额 × (1 − 业务基准毛利率)` 或合同额保本底线，强制显性标注参考值）。
+- **AI 能力规范**：① 一键生成四宫格过会汇报（先离线底稿，后真实 DeepSeek 润色）；② 智能问数必须采用 **固定确定性取数函数 + AI 只填参数**（严禁截断大 JSON 让模型心算或开放自由 SQL），查空返回枚举自纠偏、聚合强带覆盖率与缺数清单、支持点击血缘穿透。
 
 ## 增量文档维护规范
 

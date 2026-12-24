@@ -12,13 +12,14 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from pmp.domain.knowledge import BUSINESS_KNOWLEDGE_PATH, DATA_BINDINGS_PATH
 from pmp.domain.ontology import Ontology, build_ontology_catalog, load_ontology
 from scripts.sync_ontology import _load_token, rebind_config
 
 
 def _load_raw():
-    bundle = json.loads((ROOT / "ontology_bundle.json").read_text(encoding="utf-8"))
-    bindings = json.loads((ROOT / "autoonto-bindings.json").read_text(encoding="utf-8"))
+    bundle = json.loads(BUSINESS_KNOWLEDGE_PATH.read_text(encoding="utf-8"))
+    bindings = json.loads(DATA_BINDINGS_PATH.read_text(encoding="utf-8"))
     return bundle, bindings
 
 

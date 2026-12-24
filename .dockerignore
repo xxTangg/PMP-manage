@@ -15,5 +15,3 @@ docker-compose*.yml
 README.md
 frontend-process-map/
 node_modules/
-autoonto-bindings.json
-ontology_bundle.json

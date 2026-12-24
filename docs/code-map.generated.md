@@ -2,7 +2,7 @@
 
 > 本文件由 `python3 scripts/gen_code_map.py` 自动生成，请勿手工编辑。
 > 校验命令：`python3 scripts/gen_code_map.py --check`（已接入 `scripts/verify.sh`）。
-> 默认排除：`docs/archive/`、`static/vendor/`、`data/`、`node_modules/`、`__pycache__/`。
+> 默认排除：`static/vendor/`、`data/`、`node_modules/`、`__pycache__/`。
 
 ## 规模概览
 
@@ -314,12 +314,12 @@
 | `static/js/api.js` | 244 | `getOperator`, `toWan`, `fmtMoney`, `fmtFullMoney`, `esc`, `shortName`, `alertBadge`, `toast`, …(+5) |
 | `static/js/assistant.js` | 646 | `refreshAIAssistantContext`, `initAIAssistant` |
 | `static/js/case_drawer.js` | 474 | `initCaseDrawer`, `closeCaseDrawer`, `openCaseDrawer` |
+| `static/js/charts.js` | 13 | - |
 | `static/js/charts/base.js` | 48 | `disposeChart`, `initChart`, `wrapLabel` |
 | `static/js/charts/breakdown.js` | 210 | `renderCostStructureChart`, `renderSimpleRankingChart`, `renderSixDimRadarChart` |
 | `static/js/charts/dashboard.js` | 382 | `renderRiskMatrixChart`, `renderOverdueAgingChart`, `renderDashboardForecastCharts`, `renderMonthlyTrendChart`, `renderOverdueClimbingChart`, `renderCommercialFunnelChart` |
 | `static/js/charts/gantt.js` | 217 | `renderProjectGanttChart` |
 | `static/js/charts/profit_bridge.js` | 206 | `orderBridgeItems`, `renderProfitBridgeChart` |
-| `static/js/charts.js` | 13 | - |
 | `static/js/components/flowchart.js` | 521 | `roundedPolylinePath`, `polylineMidpoint`, `routeOrthogonalEdge`, `renderFlowchartCanvas`, `bindFlowchartInteractions` |
 | `static/js/main.js` | 129 | `switchView`, `renderCurrentView` |
 | `static/js/markdown.js` | 148 | `renderMarkdown` |
@@ -333,6 +333,7 @@
 | `static/js/views/analytics_center.js` | 226 | `renderAnalyticsCenter` |
 | `static/js/views/cases.js` | 706 | `renderCasesView`, `renderProjectCasesTab`, `syncCasesSidebarBadge` |
 | `static/js/views/dashboard.js` | 936 | `renderDashboard` |
+| `static/js/views/detail.js` | 223 | `renderProjectDetail` |
 | `static/js/views/detail/ai_analysis_tab.js` | 1013 | `renderAiAnalysisTab` |
 | `static/js/views/detail/analytics_tab.js` | 188 | `renderAnalyticsTab` |
 | `static/js/views/detail/business_panorama.js` | 266 | `renderBusinessPanorama`, `bindBusinessPanorama` |
@@ -350,7 +351,6 @@
 | `static/js/views/detail/rectification.js` | 189 | `renderRectificationTab` |
 | `static/js/views/detail/settlement_tab.js` | 491 | `renderSettlementTab` |
 | `static/js/views/detail/swimlane.js` | 244 | `renderSwimlane`, `bindSwimlane` |
-| `static/js/views/detail.js` | 223 | `renderProjectDetail` |
 | `static/js/views/entity_graph.js` | 512 | `renderEntityGraphSection` |
 | `static/js/views/governance.js` | 704 | `renderGovernanceView` |
 | `static/js/views/impact/portfolio.js` | 217 | `renderPortfolioSection` |
@@ -396,7 +396,7 @@
 | 文件 | 行数 | 说明 |
 | --- | ---: | --- |
 | `scripts/gen_code_map.py` | 411 | Generate or verify the deterministic code map at docs/code-map.generated.md. |
-| `scripts/sync_ontology.py` | 329 | Refresh or check locally pinned AutoOnto definitions over the local MCP endpoint. |
+| `scripts/sync_ontology.py` | 331 | Refresh or check locally pinned AutoOnto definitions over the local MCP endpoint. |
 | `scripts/verify.sh` | 47 | Full verification script: code map freshness, JS syntax, Python compile, and pytest. |
 
 ### 回归测试 (`tests/test_*.py`)
@@ -411,7 +411,7 @@
 | `tests/test_global_data_authenticity_and_consistency.py` | 465 | 5 | 全局数据真实性、口径一致性、防重与联动回归测试（完全基于临时隔离库，不修改生产库）。 |
 | `tests/test_lifecycle.py` | 746 | 29 | - |
 | `tests/test_neo4j_kg_integration.py` | 519 | 4 | - |
-| `tests/test_ontology_sync_and_bindings.py` | 132 | 5 | Regression tests for AutoOnto MCP binding integrity and name-based rebinding. |
+| `tests/test_ontology_sync_and_bindings.py` | 133 | 5 | Regression tests for AutoOnto MCP binding integrity and name-based rebinding. |
 | `tests/test_p01_rules_and_tools.py` | 210 | 7 | P0-1 核心单元测试：数据缺失识别、未知科目隔离、自然月逾期、节点精准匹配、历史时点隔离、里程碑优先、AI 工具契约。 |
 | `tests/test_p0_native_import.py` | 217 | 5 | - |
 | `tests/test_p0_trustworthiness_and_security.py` | 410 | 6 | P0 阶段自动化验收测试：数据一致性、指标口径与筛选聚合、制度溯源、权限隔离与预算护栏。 |
